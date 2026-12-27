@@ -1,0 +1,272 @@
+/* Design tokens: locked cream / Didone / serif campaign-poster direction. */
+:root {
+  --paper: #f6eee0;
+  --paper-2: #f7f0e2;
+  --paper-hover: #fffefb;
+  --surface-hover: #f1e7d5;
+  --card: #fffdf8;
+  --hairline: #ddd0b8;
+  --hairline-strong: #c9b99f;
+  --ink: #241423;
+  --ink-hover: #35232f;
+  --plum-ink: #241423;
+  --plum: #1b0e19;
+  --plum-2: #2a1826;
+  --label: #8a7a5c;
+  --label-ink: #6b5c43;
+  --gold: #c9a227;
+  --red: #b3232a;
+  --red-deep: #8a1b21;
+  --blue: #1d4e9e;
+  --blue-deep: #173d7c;
+  --cream: #f6eee0;
+  --on-ink-soft: #f0e6d8;
+
+  /* Controls, tracks and shadows. */
+  --dash-off: #e4d8c2;
+  --track: #e2d5bf;
+  --track-soft: #ebe1cf;
+  --thumb-disabled: #a4977f;
+  --shadow-hard: #0d060c;
+  --popover-scrim: rgba(21, 11, 19, 0.8);
+
+  /* Stage tones (cream ink on dark plum). */
+  --stage-ink-soft: #c4b4a7;
+  --stage-ink-bright: #eadfd1;
+  --stage-ink-muted: #cfc0b4;
+  --stage-ink-dim: #a8968a;
+  --stage-joke-ink: #eadbc8;
+  --stage-line: rgba(246, 238, 224, 0.24);
+  --stage-line-soft: rgba(246, 238, 224, 0.16);
+  --stage-chip-ring: rgba(246, 238, 224, 0.45);
+  --stage-chip-ring-soft: rgba(246, 238, 224, 0.34);
+  --stage-chip-bg: rgba(246, 238, 224, 0.1);
+  --stage-outline: rgba(36, 20, 35, 0.25);
+
+  /* Paper-cut figure palette. */
+  --fig-shadow: rgba(11, 5, 10, 0.42);
+  --fig-suit-deepest: #150a13;
+  --fig-skin: #f0c5a3;
+  --fig-blaster: #2c1a2a;
+  --fig-hair-blond: #e5c16b;
+  --fig-hair-grey: #a8a3a0;
+  --fig-hair-white: #f3efe6;
+  --fig-hair-dark: #2b1c29;
+
+  /* HUD cards over the 3D view. */
+  --hud-panel: rgba(246, 238, 224, 0.97);
+  --hud-chip-border: rgba(246, 238, 224, 0.3);
+  --hud-chip-border-strong: rgba(246, 238, 224, 0.32);
+  --hud-shadow: rgba(15, 7, 13, 0.55);
+  --hud-shadow-strong: rgba(15, 7, 13, 0.85);
+  --hud-outline: rgba(24, 12, 22, 0.85);
+  --hud-scrim: rgba(24, 12, 22, 0.36);
+
+  --font-display: "Playfair Display", Georgia, "Times New Roman", serif;
+  --font-sans: "Instrument Sans Variable", "Instrument Sans", system-ui, "Helvetica Neue", Arial,
+    sans-serif;
+  --font-script: "Caveat", "Segoe Script", cursive;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-swift: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.team-red {
+  --team: var(--red);
+  --team-deep: var(--red-deep);
+  --team-ink: var(--cream);
+}
+
+.team-blue {
+  --team: var(--blue);
+  --team-deep: var(--blue-deep);
+  --team-ink: var(--cream);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+html {
+  color-scheme: light;
+  background: var(--paper);
+}
+
+body {
+  margin: 0;
+  overflow: clip;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  -webkit-tap-highlight-color: transparent;
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+dl,
+dd {
+  margin: 0;
+}
+
+ul,
+ol {
+  padding: 0;
+  list-style: none;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+svg {
+  display: block;
+}
+
+::selection {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.app {
+  height: 100%;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.micro-label {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  line-height: 1.2;
+  text-transform: uppercase;
+  color: var(--label-ink);
+}
+
+.meta-slash {
+  margin: 0 0.45em;
+  color: var(--label);
+}
+
+.script-note {
+  font-family: var(--font-script);
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.party-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  color: var(--cream);
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 750;
+  line-height: 1;
+  letter-spacing: 0;
+}
+
+.party-chip--red {
+  background: var(--red);
+}
+
+.party-chip--blue {
+  background: var(--blue);
+}
+
+.keycap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 5px;
+  background: var(--card);
+  box-shadow: inset 0 -2px 0 var(--hairline);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.keycap--dark {
+  border-color: var(--stage-chip-ring-soft);
+  background: var(--stage-chip-bg);
+  box-shadow: inset 0 -2px 0 var(--stage-chip-ring-soft);
+  color: var(--cream);
+}
+
+.keycap--onink {
+  border-color: var(--stage-chip-ring);
+  background: transparent;
+  box-shadow: inset 0 -2px 0 var(--stage-chip-ring-soft);
+  color: var(--cream);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

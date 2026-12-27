@@ -1,0 +1,309 @@
+import type { GameSettings, Quality } from "../state/settings";
+import {
+  publishHud,
+  pulseHit,
+  snapshotFromSimulation,
+  type HitKind,
+} from "../state/hudStore";
+import { InputController } from "./input";
+import { Renderer, type RenderStats } from "./render/Renderer";
+import type { CharacterDebugStats } from "./render/operative";
+import {
+  FIXED_DT,
+  createSimulation,
+  currentWeapon,
+  setBaseFov,
+  stepSimulation,
+} from "./simulation";
+import type { PoliticianLoadout, SimulationState } from "./types";
+import { clamp } from "./math";
+
+const HUD_INTERVAL = 1 / 20;
+
+export interface EngineCallbacks {
+  onPauseRequest: () => void;
+  onLockChange: (locked: boolean) => void;
+  onHit?: (kind: HitKind) => void;
+}
+
+export interface EngineDebugStats {
+  fps: number;
+  frameMs: number;
+  drawCalls: number;
+  triangles: number;
+  pixelRatio: number;
+  shadows: boolean;
+  fog: boolean;
+  quality: Quality;
+  paused: boolean;
+  locked: boolean;
+  simTime: number;
+  steps: number;
+  fov: number;
+  baseFov: number;
+  cameraDist: number;
+  position: { x: number; y: number; z: number };
+  yaw: number;
+  pitch: number;
+  speed: number;
+  grounded: boolean;
+  crouching: boolean;
+  sliding: boolean;
+  sprinting: boolean;
+  aiming: boolean;
+  weaponSlot: number;
+  weaponId: string;
+  ammo: number;
+  reserve: number;
+  reloading: boolean;
+  reloadTimer: number;
+  abilityTimer: number;
+  hitmarkers: number;
+  camera: { x: number; y: number; z: number };
+  character: CharacterDebugStats;
+  dummies: Array<{
+    id: number;
+    hp: number;
+    active: boolean;
+    respawn: number;
+    recoil: number;
+    flash: number;
+  }>;
+}
+
+export class GameEngine {
+  readonly canvas: HTMLCanvasElement;
+  readonly sim: SimulationState;
+  private readonly input: InputController;
+  private readonly renderer: Renderer;
+  private readonly callbacks: EngineCallbacks;
+
+  private paused = false;
+  private raf = 0;
+  private lastTime = 0;
+  private accumulator = 0;
+  private hudAccumulator = HUD_INTERVAL;
+  private destroying = false;
+  private hadLock = false;
+  private needsRender = true;
+
+  private fpsFrames = 0;
+  private fpsElapsed = 0;
+  private fps = 0;
+  private frameMs = 0;
+  private hitCount = 0;
+  private renderStats: RenderStats;
+
+  constructor(
+    canvas: HTMLCanvasElement,
+    loadout: PoliticianLoadout,
+    settings: GameSettings,
+    callbacks: EngineCallbacks,
+  ) {
+    this.canvas = canvas;
+    this.callbacks = callbacks;
+    this.sim = createSimulation(loadout, settings.fov);
+    this.input = new InputController(canvas);
+    // The arena starts unpaused, so input must start enabled before the first setPaused() call.
+    this.input.setEnabled(true);
+    this.renderer = new Renderer(canvas, loadout.politician, settings.quality);
+    this.renderStats = this.renderer.getStats();
+
+    this.applySettings(settings);
+    publishHud(snapshotFromSimulation(this.sim));
+
+    document.addEventListener("pointerlockchange", this.onPointerLockChange);
+    document.addEventListener("pointerlockerror", this.onPointerLockError);
+    window.addEventListener("blur", this.onWindowBlur);
+  }
+
+  start(): void {
+    if (this.raf) return;
+    this.lastTime = performance.now();
+    this.raf = requestAnimationFrame(this.frame);
+  }
+
+  applySettings(settings: GameSettings): void {
+    this.input.setSensitivity(settings.sensitivity);
+    setBaseFov(this.sim, settings.fov);
+    this.renderer.setQuality(settings.quality);
+    this.needsRender = true;
+  }
+
+  setPaused(paused: boolean): void {
+    if (this.paused === paused) return;
+    this.paused = paused;
+    this.input.setEnabled(!paused);
+    this.accumulator = 0;
+    this.hudAccumulator = HUD_INTERVAL;
+    this.lastTime = performance.now();
+    this.needsRender = true;
+    if (!paused) {
+      publishHud(snapshotFromSimulation(this.sim));
+    }
+  }
+
+  isPaused(): boolean {
+    return this.paused;
+  }
+
+  requestPointerLock(): void {
+    if (document.pointerLockElement === this.canvas) return;
+    try {
+      const result = this.canvas.requestPointerLock() as unknown;
+      if (result && typeof (result as Promise<void>).catch === "function") {
+        (result as Promise<void>).catch(() => {
+          if (!this.destroying) this.callbacks.onLockChange(false);
+        });
+      }
+    } catch {
+      this.callbacks.onLockChange(false);
+    }
+  }
+
+  private onPointerLockChange = (): void => {
+    const locked = document.pointerLockElement === this.canvas;
+    this.input.onPointerLockChange(locked);
+    if (locked) {
+      this.hadLock = true;
+      this.callbacks.onLockChange(true);
+      return;
+    }
+    const shouldPause = this.hadLock && !this.paused && !this.destroying;
+    this.hadLock = false;
+    this.callbacks.onLockChange(false);
+    if (shouldPause) this.callbacks.onPauseRequest();
+  };
+
+  private onPointerLockError = (): void => {
+    if (!this.destroying) this.callbacks.onLockChange(false);
+  };
+
+  private onWindowBlur = (): void => {
+    if (!this.paused && !this.destroying) this.callbacks.onPauseRequest();
+  };
+
+  private frame = (now: number): void => {
+    this.raf = requestAnimationFrame(this.frame);
+    const delta = (now - this.lastTime) / 1000;
+    this.lastTime = now;
+    const realDt = clamp(Number.isFinite(delta) ? delta : 0, 0, 0.1);
+
+    if (this.paused) {
+      if (this.needsRender) {
+        this.needsRender = false;
+        this.renderer.render(this.sim, 0, 1 / 60);
+        this.renderStats = this.renderer.getStats();
+      }
+      return;
+    }
+
+    // Rolling FPS over half-second windows.
+    this.fpsFrames++;
+    this.fpsElapsed += realDt;
+    this.frameMs = realDt * 1000;
+    if (this.fpsElapsed >= 0.5) {
+      this.fps = this.fpsFrames / this.fpsElapsed;
+      this.fpsFrames = 0;
+      this.fpsElapsed = 0;
+    }
+
+    this.accumulator += realDt;
+    let steps = 0;
+    while (this.accumulator >= FIXED_DT && steps < 5) {
+      const stepInput = this.input.buildStepInput();
+      stepSimulation(this.sim, stepInput, FIXED_DT);
+      for (const event of this.sim.events) {
+        if (event.type === "hitmarker") {
+          this.hitCount++;
+          pulseHit(event.kind);
+          this.callbacks.onHit?.(event.kind);
+        } else {
+          this.renderer.onSimEvent(event);
+        }
+      }
+      this.accumulator -= FIXED_DT;
+      steps++;
+    }
+    if (steps === 5 && this.accumulator >= FIXED_DT) {
+      this.accumulator = 0;
+    }
+
+    const alpha = clamp(this.accumulator / FIXED_DT, 0, 1);
+    this.renderer.render(this.sim, alpha, realDt);
+    this.renderStats = this.renderer.getStats();
+
+    this.hudAccumulator += realDt;
+    if (this.hudAccumulator >= HUD_INTERVAL) {
+      this.hudAccumulator %= HUD_INTERVAL;
+      publishHud(snapshotFromSimulation(this.sim));
+    }
+  };
+
+  getDebugStats(): EngineDebugStats {
+    const p = this.sim.player;
+    const cam = this.sim.camera;
+    return {
+      fps: Number(this.fps.toFixed(1)),
+      frameMs: Number(this.frameMs.toFixed(2)),
+      drawCalls: this.renderStats.calls,
+      triangles: this.renderStats.triangles,
+      pixelRatio: this.renderStats.pixelRatio,
+      shadows: this.renderStats.shadows,
+      fog: this.renderStats.fog,
+      quality: this.renderStats.quality,
+      paused: this.paused,
+      locked: this.input.isLocked(),
+      simTime: Number(this.sim.time.toFixed(3)),
+      steps: this.sim.steps,
+      fov: Number(cam.fov.toFixed(2)),
+      baseFov: this.sim.baseFov,
+      cameraDist: Number(p.cameraDist.toFixed(2)),
+      position: { x: Number(p.x.toFixed(2)), y: Number(p.y.toFixed(2)), z: Number(p.z.toFixed(2)) },
+      yaw: Number(p.yaw.toFixed(3)),
+      pitch: Number(p.pitch.toFixed(3)),
+      speed: Number(p.speed.toFixed(2)),
+      grounded: p.grounded,
+      crouching: p.crouching,
+      sliding: p.sliding,
+      sprinting: p.sprinting,
+      aiming: p.aiming,
+      weaponSlot: p.weaponSlot,
+      weaponId: currentWeapon(this.sim).id,
+      ammo: p.ammo[p.weaponSlot],
+      reserve: p.reserve[p.weaponSlot],
+      reloading: p.reloading,
+      reloadTimer: Number(p.reloadTimer.toFixed(2)),
+      abilityTimer: Number(p.abilityTimer.toFixed(2)),
+      hitmarkers: this.hitCount,
+      camera: { x: Number(cam.x.toFixed(2)), y: Number(cam.y.toFixed(2)), z: Number(cam.z.toFixed(2)) },
+      character: this.renderer.getCharacterDebugStats(),
+      dummies: this.sim.dummies.map((d) => ({
+        id: d.id,
+        hp: Number(d.hp.toFixed(1)),
+        active: d.active,
+        respawn: Number(d.respawnTimer.toFixed(2)),
+        recoil: Number(Math.hypot(d.recoilX, d.recoilZ).toFixed(2)),
+        flash: Number(d.flashTimer.toFixed(2)),
+      })),
+    };
+  }
+
+  dispose(): void {
+    this.destroying = true;
+    cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    document.removeEventListener("pointerlockchange", this.onPointerLockChange);
+    document.removeEventListener("pointerlockerror", this.onPointerLockError);
+    window.removeEventListener("blur", this.onWindowBlur);
+    this.input.dispose();
+    if (document.pointerLockElement === this.canvas) {
+      try {
+        document.exitPointerLock();
+      } catch {
+        // The browser may have already released the lock.
+      }
+    }
+    this.renderer.dispose();
+  }
+}

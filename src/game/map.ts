@@ -1,0 +1,235 @@
+import type { Team } from "../data/roster";
+
+export interface Solid {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minZ: number;
+  maxZ: number;
+  tag: string;
+}
+
+export interface Ramp {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  /** World X where the ramp starts at y = 0. */
+  lowX: number;
+  /** World X where the ramp reaches the deck. */
+  highX: number;
+  yHigh: number;
+}
+
+export interface DistrictZone {
+  id: string;
+  label: string;
+  x: number;
+  z: number;
+  radius: number;
+  team?: Team;
+}
+
+export interface DummySpawn {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  team: Team;
+  facing: number;
+}
+
+export const DECK = { minX: -16, maxX: 16, minZ: -13, maxZ: -7, y: 4.5 };
+export const PLAY_BOUNDS = { minX: -47.4, maxX: 47.4, minZ: -27.4, maxZ: 27.4 };
+
+export const RAMPS: readonly Ramp[] = [
+  { minX: -24, maxX: -16, minZ: -12, maxZ: -8, lowX: -24, highX: -16, yHigh: DECK.y },
+  { minX: 16, maxX: 24, minZ: -12, maxZ: -8, lowX: 24, highX: 16, yHigh: DECK.y },
+];
+
+export const SPAWNS = {
+  blue: { x: -37, y: 0, z: 0, yaw: -Math.PI / 2 },
+  red: { x: 37, y: 0, z: 0, yaw: Math.PI / 2 },
+} as const;
+
+export const SPAWN_SAFE_ZONE: DistrictZone = {
+  id: "blue-hq",
+  label: "Blue HQ",
+  x: -37,
+  z: 0,
+  radius: 4.8,
+  team: "blue",
+};
+
+export const ZONES: readonly DistrictZone[] = [
+  { id: "blue-hq", label: "Blue HQ", x: -37, z: 0, radius: 4.8, team: "blue" },
+  { id: "library", label: "Library", x: -20, z: 18.4, radius: 3.4 },
+  { id: "town-hall", label: "Town Hall", x: 0, z: 0, radius: 10.6 },
+  { id: "diner", label: "Diner", x: 20, z: 18.4, radius: 3.4 },
+  { id: "red-hq", label: "Red HQ", x: 37, z: 0, radius: 4.8, team: "red" },
+];
+
+export const DUMMY_SPAWNS: readonly DummySpawn[] = [
+  { id: 0, x: -27, y: 0, z: 0, team: "red", facing: Math.PI / 2 },
+  { id: 1, x: 27, y: 0, z: 0, team: "blue", facing: Math.PI / 2 },
+  { id: 2, x: -20, y: 0, z: -19, team: "red", facing: Math.PI / 2 },
+  { id: 3, x: 20, y: 0, z: -19, team: "blue", facing: Math.PI / 2 },
+  { id: 4, x: -20, y: 0, z: 18.4, team: "blue", facing: Math.PI / 2 },
+  { id: 5, x: 20, y: 0, z: 18.4, team: "red", facing: Math.PI / 2 },
+  { id: 6, x: -11.5, y: 0, z: 4.1, team: "red", facing: Math.PI / 2 },
+  { id: 7, x: 11.5, y: 0, z: 4.1, team: "blue", facing: Math.PI / 2 },
+  { id: 8, x: -4, y: DECK.y, z: -10, team: "red", facing: Math.PI / 2 },
+  { id: 9, x: 4, y: DECK.y, z: -10, team: "blue", facing: Math.PI / 2 },
+];
+
+function solid(
+  minX: number,
+  maxX: number,
+  minY: number,
+  maxY: number,
+  minZ: number,
+  maxZ: number,
+  tag: string,
+): Solid {
+  return { minX, maxX, minY, maxY, minZ, maxZ, tag };
+}
+
+/** A symmetric mirror around x = 0. */
+function mirrorX(parts: [number, number, number, number, number, number, string][]): Solid[] {
+  return parts.flatMap(([minX, maxX, minY, maxY, minZ, maxZ, tag]) => [
+    solid(minX, maxX, minY, maxY, minZ, maxZ, tag),
+    solid(-maxX, -minX, minY, maxY, minZ, maxZ, tag),
+  ]);
+}
+
+function buildSolids(): Solid[] {
+  const solids: Solid[] = [];
+
+  // Center civic block and the low annex that carries the rooftop lane.
+  solids.push(solid(-7.5, 7.5, 0, 8.2, -5, 5, "town-hall"));
+  solids.push(solid(-16, 16, 0, DECK.y, -13, -7, "rooftop-annex"));
+
+  // Library (west) and Diner (east) sit as the two mid blocks.
+  solids.push(solid(-26, -14, 0, 6.2, 8, 15, "library"));
+  solids.push(solid(14, 26, 0, 5.4, 8, 15, "diner"));
+
+  // HQ buildings behind strong-point plazas.
+  solids.push(solid(-48.2, -42.6, 0, 8.4, -8.5, 8.5, "blue-hq"));
+  solids.push(solid(42.6, 48.2, 0, 8.4, -8.5, 8.5, "red-hq"));
+
+  // North residential row.
+  solids.push(
+    solid(-38, -32, 0, 4.8, -28, -23, "house-blue-n1"),
+    solid(-28, -22, 0, 4.2, -27.5, -23.2, "house-blue-n2"),
+    solid(-10, -4, 0, 4.6, -28, -23.5, "house-blue-n3"),
+    solid(4, 10, 0, 4.6, -28, -23.5, "house-blue-n4"),
+    solid(22, 28, 0, 4.2, -27.5, -23.2, "house-red-n2"),
+    solid(32, 38, 0, 4.8, -28, -23, "house-red-n1"),
+  );
+
+  // South residential row.
+  solids.push(
+    solid(-38, -32, 0, 4.6, 22.5, 27.5, "house-blue-s1"),
+    solid(-27, -22.5, 0, 4.0, 23, 27.5, "house-blue-s2"),
+    solid(22.5, 27, 0, 4.0, 23, 27.5, "house-red-s2"),
+    solid(32, 38, 0, 4.6, 22.5, 27.5, "house-red-s1"),
+  );
+
+  // Low cover blocks, all mirror-symmetric around x = 0.
+  solids.push(
+    ...mirrorX([
+      [33.0, 35.2, 0, 1.05, 5.8, 7.0, "hq-planter-s"],
+      [33.0, 35.2, 0, 1.05, -7.0, -5.8, "hq-planter-n"],
+      [9.7, 11.3, 0, 1.05, -1.3, 1.3, "town-cover"],
+      [26.4, 28.0, 0, 1.05, -1.5, 1.5, "lane-cover"],
+      [18.2, 21.8, 0, 0.95, 5.6, 6.6, "civic-planter"],
+      [8.6, 10.6, 0, 1.1, -20.0, -18.3, "north-cover"],
+      [28.5, 30.7, 0, 1.35, -20.5, -18.5, "north-crates"],
+      [9.8, 12.0, 0, 1.05, 18.4, 19.6, "south-cover"],
+      [29.0, 31.0, 0, 1.25, 17.4, 19.4, "south-crates"],
+    ]),
+  );
+
+  // Rooftop cover and parapets. Parapets have a center gap on both long edges.
+  solids.push(
+    solid(-16, -5, DECK.y, DECK.y + 0.85, -13.2, -12.95, "roof-parapet-n"),
+    solid(5, 16, DECK.y, DECK.y + 0.85, -13.2, -12.95, "roof-parapet-n"),
+    solid(-16, -5, DECK.y, DECK.y + 0.85, -7.05, -6.8, "roof-parapet-s"),
+    solid(5, 16, DECK.y, DECK.y + 0.85, -7.05, -6.8, "roof-parapet-s"),
+    solid(-9.6, -7.6, DECK.y, DECK.y + 0.65, -10.9, -9.5, "roof-ac"),
+    solid(7.6, 9.6, DECK.y, DECK.y + 0.65, -10.9, -9.5, "roof-ac"),
+  );
+
+  return solids;
+}
+
+export const SOLIDS: readonly Solid[] = buildSolids();
+
+/**
+ * Visual-only HQ canopy columns. They do not block movement or shots, so the
+ * camera gets its own blockers to stay out of them and keep them out of view.
+ */
+export const CANOPY_COLUMNS = [
+  { x: -40.1, z: -3.5 },
+  { x: -40.1, z: 3.5 },
+  { x: 40.1, z: -3.5 },
+  { x: 40.1, z: 3.5 },
+] as const;
+export const CANOPY_HEIGHT = 4.25;
+// The visible column has a 0.2 m radius. The camera footprint adds 0.12 m of padding
+// so the near plane keeps a clear gap from the column surface.
+const CANOPY_RADIUS = 0.32;
+
+/** Camera-only blockers for thin visual geometry that is not gameplay cover. */
+export const CAMERA_OCCLUDERS: readonly Solid[] = CANOPY_COLUMNS.map((column) =>
+  solid(
+    column.x - CANOPY_RADIUS,
+    column.x + CANOPY_RADIUS,
+    0,
+    CANOPY_HEIGHT,
+    column.z - CANOPY_RADIUS,
+    column.z + CANOPY_RADIUS,
+    "hq-canopy-column",
+  ),
+);
+
+export function insideDeck(x: number, z: number): boolean {
+  return x >= DECK.minX && x <= DECK.maxX && z >= DECK.minZ && z <= DECK.maxZ;
+}
+
+export function rampHeightAt(x: number, z: number): number | null {
+  for (const ramp of RAMPS) {
+    if (x >= ramp.minX && x <= ramp.maxX && z >= ramp.minZ && z <= ramp.maxZ) {
+      const t = Math.abs(x - ramp.lowX) / Math.abs(ramp.highX - ramp.lowX);
+      return Math.min(ramp.yHigh, Math.max(0, t * ramp.yHigh));
+    }
+  }
+  return null;
+}
+
+/** Height a player or dummy can stand on at this XZ, given their current feet height. */
+export function supportHeightAt(x: number, z: number, feetY: number): number {
+  let height = 0;
+  const ramp = rampHeightAt(x, z);
+  if (ramp !== null) height = Math.max(height, ramp);
+  if (insideDeck(x, z) && feetY >= DECK.y - 0.55) height = Math.max(height, DECK.y);
+  return height;
+}
+
+export function locationAt(x: number, y: number, z: number): string {
+  if (insideDeck(x, z) && y > DECK.y - 0.6) return "Rooftop Lane";
+  let nearest = ZONES[0];
+  let nearestDist = Infinity;
+  for (const zone of ZONES) {
+    const dist = Math.hypot(x - zone.x, z - zone.z);
+    if (dist < nearestDist) {
+      nearest = zone;
+      nearestDist = dist;
+    }
+  }
+  if (nearestDist <= nearest.radius + 2.2) return nearest.label;
+  if (z < -14.5) return "Residential Lane";
+  if (z > 14.5) return "Maple Avenue";
+  return "Maple Green";
+}

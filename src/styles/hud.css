@@ -1,0 +1,752 @@
+/* Arena HUD: cream label cards, flat ink chips, one gold "ready" pip. */
+
+.arena {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: var(--plum);
+}
+
+.arena.is-locked {
+  cursor: none;
+}
+
+.arena-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.hud {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  color: var(--ink);
+  pointer-events: none;
+  animation: hud-in 420ms 100ms var(--ease-out) both;
+}
+
+.hud-topleft,
+.hud-topcenter,
+.hud-topright,
+.hud-bottomleft,
+.hud-bottomcenter,
+.hud-bottomright {
+  position: absolute;
+  display: flex;
+}
+
+.hud-topleft {
+  top: 18px;
+  left: 20px;
+}
+
+.hud-topcenter {
+  top: 14px;
+  left: 50%;
+  justify-content: center;
+  max-width: 58vw;
+  transform: translateX(-50%);
+}
+
+.hud-topright {
+  top: 18px;
+  right: 20px;
+}
+
+.hud-bottomleft {
+  bottom: 18px;
+  left: 20px;
+}
+
+.hud-bottomcenter {
+  bottom: 18px;
+  left: 50%;
+  justify-content: center;
+  transform: translateX(-50%);
+}
+
+.hud-bottomright {
+  right: 20px;
+  bottom: 18px;
+}
+
+.hud-panel {
+  border: 1px solid var(--hairline-strong);
+  border-radius: 6px;
+  background: var(--hud-panel);
+  box-shadow: 3px 3px 0 var(--hud-shadow);
+}
+
+.hud-micro {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.1em;
+  line-height: 1.2;
+  text-transform: uppercase;
+  color: var(--label-ink);
+}
+
+/* Location, top left */
+
+.hud-location {
+  min-width: 0;
+  padding: 4px 12px 8px;
+}
+
+.hud-loc-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.hud-team-square {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--team);
+}
+
+.hud-location-name {
+  margin-top: 1px;
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: clamp(17px, 1.35vw, 19px);
+  line-height: 1.05;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+/* Scoreboard, top center */
+
+.hud-scoreboard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.score-panel {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  border: 1px solid var(--ink);
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: 3px 3px 0 var(--hud-shadow);
+}
+
+.score-num {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 27px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.score-num--red {
+  color: var(--red);
+}
+
+.score-num--blue {
+  color: var(--blue);
+}
+
+.score-sep {
+  color: var(--label);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.score-clock {
+  min-width: 58px;
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 23px;
+  line-height: 1;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.score-rule {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  margin-top: 4px;
+  padding: 0 8px;
+  border-radius: 4px;
+  background: var(--ink);
+  color: var(--cream);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.1em;
+  line-height: 1;
+}
+
+.district-pills {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.district-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--hud-chip-border);
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--on-ink-soft);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.045em;
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.district-pill.is-active {
+  border-color: var(--card);
+  background: var(--card);
+  color: var(--ink);
+  font-weight: 750;
+}
+
+.district-mark {
+  width: 7px;
+  height: 7px;
+  border: 1px solid var(--card);
+  border-radius: 50%;
+}
+
+.district-mark--red {
+  background: var(--red);
+}
+
+.district-mark--blue {
+  background: var(--blue);
+}
+
+.district-pill.is-active .district-mark {
+  border-color: var(--stage-outline);
+}
+
+/* Knockout feed, top right */
+
+.hud-feed {
+  width: 208px;
+  padding: 8px 12px 12px;
+  border-top: 3px solid var(--ink);
+}
+
+.feed-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.feed-badge {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  color: var(--cream);
+  font-family: var(--font-sans);
+  font-size: 9px;
+  font-weight: 750;
+  line-height: 1;
+}
+
+.feed-badge--red {
+  background: var(--red);
+}
+
+.feed-badge--blue {
+  background: var(--blue);
+}
+
+.feed-line {
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+/* Crosshair */
+
+.crosshair {
+  --gap: 7px;
+  --len: 7px;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 0;
+  height: 0;
+}
+
+.crosshair-dot {
+  position: absolute;
+  top: -2px;
+  left: -2px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--hud-outline);
+}
+
+.crosshair-tick {
+  position: absolute;
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--hud-outline);
+  transition:
+    transform 140ms var(--ease-swift),
+    opacity 140ms var(--ease-swift);
+}
+
+.crosshair-tick--top,
+.crosshair-tick--bottom {
+  left: -1px;
+  width: 2px;
+  height: var(--len);
+}
+
+.crosshair-tick--left,
+.crosshair-tick--right {
+  top: -1px;
+  width: var(--len);
+  height: 2px;
+}
+
+.crosshair-tick--top {
+  top: calc(-1 * (var(--gap) + var(--len)));
+}
+
+.crosshair-tick--bottom {
+  top: var(--gap);
+}
+
+.crosshair-tick--left {
+  left: calc(-1 * (var(--gap) + var(--len)));
+}
+
+.crosshair-tick--right {
+  left: var(--gap);
+}
+
+.crosshair.is-aiming {
+  --gap: 3px;
+}
+
+.crosshair.is-sliding .crosshair-tick--left,
+.crosshair.is-sliding .crosshair-tick--right {
+  opacity: 0.35;
+}
+
+/* Hit marker */
+
+.hitmarker {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 0;
+  height: 0;
+  animation: hitmarker-pop 260ms var(--ease-out) forwards;
+}
+
+.hitmarker--knockout {
+  animation-duration: 360ms;
+}
+
+.hitmarker-tick {
+  position: absolute;
+  top: -18px;
+  left: -1.5px;
+  width: 3px;
+  height: 11px;
+  border: 1px solid var(--ink);
+  border-radius: 1px;
+  background: var(--card);
+  transform-origin: 50% 18px;
+}
+
+.hitmarker-tick:nth-child(1) {
+  transform: rotate(45deg);
+}
+
+.hitmarker-tick:nth-child(2) {
+  transform: rotate(135deg);
+}
+
+.hitmarker-tick:nth-child(3) {
+  transform: rotate(225deg);
+}
+
+.hitmarker-tick:nth-child(4) {
+  transform: rotate(315deg);
+}
+
+.hitmarker--knockout .hitmarker-tick {
+  top: -21px;
+  left: -2px;
+  width: 4px;
+  height: 14px;
+  transform-origin: 50% 21px;
+  background: var(--red);
+}
+
+/* Approval, bottom left */
+
+.hud-approval {
+  width: 260px;
+  padding: 12px 16px;
+}
+
+.hud-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.hud-ticket {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1;
+  text-transform: uppercase;
+  color: var(--label-ink);
+}
+
+.hud-ticket .feed-badge {
+  width: 16px;
+  height: 16px;
+  font-size: 8.5px;
+}
+
+.approval-figure {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.approval-num {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 44px;
+  line-height: 0.95;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.approval-max {
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+  color: var(--label-ink);
+}
+
+.approval-bar {
+  height: 8px;
+  margin-top: 8px;
+  overflow: hidden;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 3px;
+  background: var(--track);
+}
+
+.approval-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--team);
+  transform-origin: left center;
+  transition: transform 160ms linear;
+}
+
+/* Ammo, bottom right */
+
+.hud-ammo {
+  width: 296px;
+  padding: 12px 16px;
+}
+
+.ammo-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ammo-title-wrap {
+  min-width: 0;
+}
+
+.ammo-weapon {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 21px;
+  line-height: 1.05;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+.ammo-kicker {
+  margin-top: 2px;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+.ammo-slot {
+  flex: none;
+  padding: 4px 8px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 4px;
+  background: var(--card);
+  color: var(--label-ink);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.07em;
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.ammo-figure {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.ammo-num {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 44px;
+  line-height: 0.95;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.ammo-num.is-empty {
+  color: var(--red-deep);
+}
+
+.ammo-reserve {
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+  color: var(--label-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.ammo-hint {
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.045em;
+  line-height: 1.2;
+  text-transform: uppercase;
+  color: var(--label-ink);
+}
+
+.reload-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.reload-label {
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  line-height: 1;
+  text-transform: uppercase;
+  color: var(--team-deep);
+}
+
+.reload-track {
+  flex: 1;
+  height: 6px;
+  overflow: hidden;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 2px;
+  background: var(--track);
+}
+
+.reload-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--team-deep);
+  transform-origin: left center;
+}
+
+/* Campaign event pips, bottom center */
+
+.hud-events {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.event-pip {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--hud-chip-border-strong);
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--on-ink-soft);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.07em;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.event-pip--ready {
+  border-color: var(--ink);
+  background: var(--gold);
+  color: var(--ink);
+}
+
+/* Click-to-capture prompt */
+
+.arena-lock {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  background: var(--hud-scrim);
+}
+
+.lock-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  padding: 16px 28px 20px;
+  border: 1px solid var(--ink);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 5px 5px 0 var(--hud-shadow-strong);
+  pointer-events: auto;
+  transition:
+    box-shadow 160ms var(--ease-swift),
+    transform 160ms var(--ease-swift);
+}
+
+.lock-card:hover {
+  box-shadow: 8px 8px 0 var(--hud-shadow-strong);
+  transform: translate(-2px, -2px);
+}
+
+.lock-card:active {
+  box-shadow: 2px 2px 0 var(--hud-shadow-strong);
+  transform: translate(2px, 2px);
+}
+
+.lock-card-title {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 27px;
+  line-height: 1.05;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+.lock-card-sub {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.025em;
+  line-height: 1.3;
+  white-space: nowrap;
+  color: var(--label-ink);
+}
+
+@keyframes hud-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes hitmarker-pop {
+  0% {
+    opacity: 1;
+    transform: scale(0.72);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.16);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hitmarker,
+  .hitmarker--knockout {
+    animation: hitmarker-fade 360ms linear forwards !important;
+  }
+}
+
+@keyframes hitmarker-fade {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@media (max-width: 1120px) {
+  .hud-feed {
+    display: none;
+  }
+
+  .hud-topcenter {
+    max-width: 66vw;
+  }
+}

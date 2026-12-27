@@ -1,0 +1,233 @@
+import type { SimulationInput } from "./types";
+import { EMPTY_INPUT } from "./simulation";
+
+const LOOK_RADIANS_PER_PIXEL = 0.0022;
+const PREVENT_KEYS = new Set([
+  "KeyW",
+  "KeyA",
+  "KeyS",
+  "KeyD",
+  "KeyC",
+  "KeyR",
+  "KeyQ",
+  "Space",
+  "ShiftLeft",
+  "ShiftRight",
+  "Digit1",
+  "Digit2",
+]);
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+}
+
+/**
+ * Owns keyboard and mouse capture for the arena.
+ * Mouse look and firing only work while the arena canvas holds pointer lock.
+ */
+export class InputController {
+  private readonly canvas: HTMLCanvasElement;
+  private readonly keys = new Set<string>();
+  private sensitivity = 1;
+  private enabled = false;
+
+  private locked = false;
+  private lockAcquiredAt = 0;
+  private ignoreMouseUntil = 0;
+
+  private mouseLeft = false;
+  private mouseRight = false;
+
+  private pendingJump = false;
+  private pendingCrouch = false;
+  private pendingReload = false;
+  private pendingAbility = false;
+  private pendingFire = false;
+  private pendingSlot: 0 | 1 | null = null;
+  private lookDX = 0;
+  private lookDY = 0;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    window.addEventListener("keydown", this.onKeyDown, { passive: false });
+    window.addEventListener("keyup", this.onKeyUp);
+    window.addEventListener("mousedown", this.onMouseDown);
+    window.addEventListener("mouseup", this.onMouseUp);
+    window.addEventListener("mousemove", this.onMouseMove);
+    window.addEventListener("blur", this.onWindowBlur);
+    document.addEventListener("visibilitychange", this.onVisibilityChange);
+    window.addEventListener("contextmenu", this.onContextMenu);
+  }
+
+  dispose(): void {
+    window.removeEventListener("keydown", this.onKeyDown);
+    window.removeEventListener("keyup", this.onKeyUp);
+    window.removeEventListener("mousedown", this.onMouseDown);
+    window.removeEventListener("mouseup", this.onMouseUp);
+    window.removeEventListener("mousemove", this.onMouseMove);
+    window.removeEventListener("blur", this.onWindowBlur);
+    document.removeEventListener("visibilitychange", this.onVisibilityChange);
+    window.removeEventListener("contextmenu", this.onContextMenu);
+  }
+
+  setSensitivity(value: number): void {
+    this.sensitivity = Math.min(2.5, Math.max(0.3, value));
+  }
+
+  setEnabled(enabled: boolean): void {
+    if (this.enabled === enabled) return;
+    this.enabled = enabled;
+    if (!enabled) {
+      this.clearHeld();
+      this.clearPending();
+    }
+  }
+
+  onPointerLockChange(locked: boolean): void {
+    this.locked = locked;
+    if (locked) {
+      this.lockAcquiredAt = performance.now();
+      // A click that acquires or recaptures the lock must never fire a shot.
+      this.ignoreMouseUntil = this.lockAcquiredAt + 160;
+      this.clearHeld();
+      this.clearPending();
+      this.lookDX = 0;
+      this.lookDY = 0;
+    } else {
+      this.clearHeld();
+      this.clearPending();
+      this.lookDX = 0;
+      this.lookDY = 0;
+    }
+  }
+
+  isLocked(): boolean {
+    return this.locked;
+  }
+
+  private clearHeld(): void {
+    this.keys.clear();
+    this.mouseLeft = false;
+    this.mouseRight = false;
+  }
+
+  private clearPending(): void {
+    this.pendingJump = false;
+    this.pendingCrouch = false;
+    this.pendingReload = false;
+    this.pendingAbility = false;
+    this.pendingFire = false;
+    this.pendingSlot = null;
+  }
+
+  private onKeyDown = (event: KeyboardEvent): void => {
+    if (!this.enabled) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (isEditableTarget(event.target)) return;
+    if (PREVENT_KEYS.has(event.code)) event.preventDefault();
+    if (event.repeat) return;
+
+    this.keys.add(event.code);
+    switch (event.code) {
+      case "Space":
+        this.pendingJump = true;
+        break;
+      case "KeyC":
+        this.pendingCrouch = true;
+        break;
+      case "KeyR":
+        this.pendingReload = true;
+        break;
+      case "KeyQ":
+        this.pendingAbility = true;
+        break;
+      case "Digit1":
+        this.pendingSlot = 0;
+        break;
+      case "Digit2":
+        this.pendingSlot = 1;
+        break;
+      default:
+        break;
+    }
+  };
+
+  private onKeyUp = (event: KeyboardEvent): void => {
+    this.keys.delete(event.code);
+  };
+
+  private onMouseDown = (event: MouseEvent): void => {
+    if (!this.enabled || !this.locked) return;
+    if (event.target !== this.canvas && document.pointerLockElement !== this.canvas) return;
+    if (performance.now() < this.ignoreMouseUntil) return;
+    if (performance.now() - this.lockAcquiredAt < 160) return;
+
+    if (event.button === 0) {
+      event.preventDefault();
+      this.mouseLeft = true;
+      this.pendingFire = true;
+    } else if (event.button === 2) {
+      event.preventDefault();
+      this.mouseRight = true;
+    }
+  };
+
+  private onMouseUp = (event: MouseEvent): void => {
+    if (event.button === 0) this.mouseLeft = false;
+    if (event.button === 2) this.mouseRight = false;
+  };
+
+  private onMouseMove = (event: MouseEvent): void => {
+    if (!this.enabled || !this.locked) return;
+    if (performance.now() < this.ignoreMouseUntil) return;
+    const mx = Math.max(-140, Math.min(140, event.movementX || 0));
+    const my = Math.max(-140, Math.min(140, event.movementY || 0));
+    this.lookDX += mx * LOOK_RADIANS_PER_PIXEL * this.sensitivity;
+    this.lookDY += my * LOOK_RADIANS_PER_PIXEL * this.sensitivity;
+  };
+
+  private onContextMenu = (event: MouseEvent): void => {
+    if (this.locked || event.target === this.canvas) event.preventDefault();
+  };
+
+  private onWindowBlur = (): void => {
+    this.clearHeld();
+  };
+
+  private onVisibilityChange = (): void => {
+    if (document.hidden) this.clearHeld();
+  };
+
+  /** Snapshot for one fixed simulation step. Presses and look deltas are consumed once. */
+  buildStepInput(): SimulationInput {
+    if (!this.enabled) return { ...EMPTY_INPUT, slotPressed: null };
+    const input: SimulationInput = {
+      moveX: (this.keys.has("KeyD") ? 1 : 0) - (this.keys.has("KeyA") ? 1 : 0),
+      moveZ: (this.keys.has("KeyW") ? 1 : 0) - (this.keys.has("KeyS") ? 1 : 0),
+      sprint: this.keys.has("ShiftLeft") || this.keys.has("ShiftRight"),
+      jumpHeld: this.keys.has("Space"),
+      crouchHeld: this.keys.has("KeyC"),
+      aimHeld: this.mouseRight,
+      fireHeld: this.mouseLeft,
+      jumpPressed: this.pendingJump,
+      crouchPressed: this.pendingCrouch,
+      reloadPressed: this.pendingReload,
+      firePressed: this.pendingFire,
+      slotPressed: this.pendingSlot,
+      abilityPressed: this.pendingAbility,
+      lookDX: this.lookDX,
+      lookDY: this.lookDY,
+    };
+    this.pendingJump = false;
+    this.pendingCrouch = false;
+    this.pendingReload = false;
+    this.pendingAbility = false;
+    this.pendingFire = false;
+    this.pendingSlot = null;
+    this.lookDX = 0;
+    this.lookDY = 0;
+    return input;
+  }
+}

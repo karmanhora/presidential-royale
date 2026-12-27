@@ -1,0 +1,482 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
+import {
+  CAMPAIGN_CLASSES,
+  POLITICIANS,
+  getCampaignClass,
+  getPolitician,
+  scattergunNameFor,
+  type ClassId,
+} from "../data/roster";
+import { CONTROL_LEGEND } from "../data/controls";
+import { clamp } from "../game/math";
+import { CandidateFigure } from "./CandidateFigure";
+import { DeployButton } from "./DeployButton";
+import { CheckIcon, DragIcon, LockIcon } from "./Icons";
+import { StatBars, type Stat } from "./StatBars";
+
+interface LoadoutScreenProps {
+  politicianId: string;
+  classId: ClassId;
+  onSelectPolitician: (id: string) => void;
+  onSelectClass: (id: ClassId) => void;
+  onDeploy: () => void;
+  deploying: boolean;
+}
+
+const RIFLE_STATS: readonly Stat[] = [
+  { label: "Impact", value: 5, max: 7 },
+  { label: "Cadence", value: 6, max: 7 },
+  { label: "Range", value: 6, max: 7 },
+  { label: "Stability", value: 5, max: 7 },
+];
+
+function WeaponGlyph() {
+  return (
+    <svg
+      className="weapon-glyph"
+      viewBox="0 0 132 48"
+      width="112"
+      height="40"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M8 26h20l7-8h52l5 8h32v7h-9v6h-7v-6H82l-5 7h-9l3-7H44l-5 9h-9l3-9H8z" />
+      <path d="M46 18V11h18v7" />
+      <path d="M88 26l6-8h7l2 8" />
+      <path d="M68 29v9h8v-9" />
+      <path d="M116 33v8" />
+    </svg>
+  );
+}
+
+export function LoadoutScreen({
+  politicianId,
+  classId,
+  onSelectPolitician,
+  onSelectClass,
+  onDeploy,
+  deploying,
+}: LoadoutScreenProps) {
+  const politician = getPolitician(politicianId);
+  const classDef = getCampaignClass(classId);
+  const initials = `${politician.firstName.charAt(0)}${politician.lastName.charAt(0)}`;
+
+  const stageRef = useRef<HTMLDivElement>(null);
+  const figureRef = useRef<HTMLDivElement>(null);
+  const radioRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const classRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [dragging, setDragging] = useState(false);
+  const drag = useRef({
+    active: false,
+    pointerId: -1,
+    lastX: 0,
+    lastY: 0,
+    rotX: 0,
+    rotY: 0,
+  });
+
+  const applyTilt = useCallback(() => {
+    const el = figureRef.current;
+    if (!el) return;
+    el.style.setProperty("--fig-rx", `${drag.current.rotX.toFixed(2)}deg`);
+    el.style.setProperty("--fig-ry", `${drag.current.rotY.toFixed(2)}deg`);
+  }, []);
+
+  // Reset the inspect pose when a different candidate steps onto the stage.
+  useEffect(() => {
+    drag.current.rotX = 0;
+    drag.current.rotY = 0;
+    drag.current.active = false;
+    setDragging(false);
+    applyTilt();
+  }, [politicianId, applyTilt]);
+
+  // Deploy on Enter, except when a focused control needs Enter for its own action.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Enter" || event.repeat) return;
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (
+        target?.closest(
+          'button, a, input, select, textarea, [role="radio"], [role="tab"], [role="slider"]',
+        )
+      ) {
+        return;
+      }
+      event.preventDefault();
+      if (!deploying) onDeploy();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [deploying, onDeploy]);
+
+  const handlePresidentKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      nextIndex = (index + 1) % POLITICIANS.length;
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      nextIndex = (index - 1 + POLITICIANS.length) % POLITICIANS.length;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = POLITICIANS.length - 1;
+    }
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const next = POLITICIANS[nextIndex];
+    onSelectPolitician(next.id);
+    window.requestAnimationFrame(() => radioRefs.current[next.id]?.focus());
+  };
+
+  const handleClassKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      nextIndex = (index + 1) % CAMPAIGN_CLASSES.length;
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      nextIndex = (index - 1 + CAMPAIGN_CLASSES.length) % CAMPAIGN_CLASSES.length;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = CAMPAIGN_CLASSES.length - 1;
+    }
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const next = CAMPAIGN_CLASSES[nextIndex];
+    onSelectClass(next.id);
+    window.requestAnimationFrame(() => classRefs.current[next.id]?.focus());
+  };
+
+  const onStagePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    const target = event.target as HTMLElement;
+    if (target.closest("button, a, input")) return;
+    drag.current.active = true;
+    drag.current.pointerId = event.pointerId;
+    drag.current.lastX = event.clientX;
+    drag.current.lastY = event.clientY;
+    stageRef.current?.setPointerCapture(event.pointerId);
+    setDragging(true);
+  };
+
+  const onStagePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!drag.current.active || drag.current.pointerId !== event.pointerId) return;
+    const dx = event.clientX - drag.current.lastX;
+    const dy = event.clientY - drag.current.lastY;
+    drag.current.lastX = event.clientX;
+    drag.current.lastY = event.clientY;
+    drag.current.rotY = clamp(drag.current.rotY + dx * 0.28, -28, 28);
+    drag.current.rotX = clamp(drag.current.rotX - dy * 0.18, -10, 10);
+    applyTilt();
+  };
+
+  const endStageDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!drag.current.active || drag.current.pointerId !== event.pointerId) return;
+    drag.current.active = false;
+    if (stageRef.current?.hasPointerCapture(event.pointerId)) {
+      stageRef.current.releasePointerCapture(event.pointerId);
+    }
+    setDragging(false);
+  };
+
+  const onStageKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      drag.current.rotY = clamp(
+        drag.current.rotY + (event.key === "ArrowRight" ? 8 : -8),
+        -28,
+        28,
+      );
+      applyTilt();
+    } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+      event.preventDefault();
+      drag.current.rotX = clamp(drag.current.rotX + (event.key === "ArrowUp" ? 4 : -4), -10, 10);
+      applyTilt();
+    } else if (event.key === "Home" || event.key === "0") {
+      event.preventDefault();
+      drag.current.rotX = 0;
+      drag.current.rotY = 0;
+      applyTilt();
+    }
+  };
+
+  const resetInspect = () => {
+    drag.current.rotX = 0;
+    drag.current.rotY = 0;
+    applyTilt();
+  };
+
+  const shellClass = `loadout-shell team-${politician.team}${deploying ? " is-deploying" : ""}`;
+  const secondaryWeapon = scattergunNameFor(politician.team);
+
+  return (
+    <div className={shellClass}>
+      <header className="loadout-header">
+        <div className="masthead">
+          <h1 className="logo" aria-label="Republicans vs Democrats">
+            <span className="logo-red">Republicans</span>
+            <span className="logo-vs">vs</span>
+            <span className="logo-blue">Democrats</span>
+          </h1>
+          <div className="mode-tabs" role="tablist" aria-label="Game mode">
+            <button
+              type="button"
+              role="tab"
+              aria-selected="true"
+              className="mode-tab is-selected"
+              onClick={() => undefined}
+            >
+              Skirmish
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected="false"
+              aria-disabled="true"
+              tabIndex={-1}
+              className="mode-tab is-locked"
+              title="Campaign mode is not part of M0"
+              onClick={(event) => event.preventDefault()}
+            >
+              <LockIcon />
+              Campaign
+              <span className="mode-later">Later</span>
+            </button>
+          </div>
+        </div>
+
+        <aside className="representing" aria-label="Representing candidate">
+          <div className="representing-copy">
+            <p className="micro-label">Representing</p>
+            <p className="representing-name">{politician.name}</p>
+            <p className="representing-meta">
+              <span className={`party-chip party-chip--${politician.team}`}>{politician.party}</span>
+              {politician.teamName}
+              <span className="meta-slash">/</span>
+              {politician.slogan}
+            </p>
+          </div>
+          <div className="badge-pin" aria-hidden="true">
+            <span>{initials}</span>
+          </div>
+          <span className="script-note representing-note">always on message</span>
+        </aside>
+      </header>
+
+      <main className="loadout-body">
+        <div className="loadout-column">
+          <section className="loadout-section section-presidents">
+            <div className="section-head">
+              <span className="section-no" aria-hidden="true">
+                01
+              </span>
+              <h2 id="presidents-heading">Your president</h2>
+            </div>
+            <div
+              className="president-grid"
+              role="radiogroup"
+              aria-labelledby="presidents-heading"
+            >
+              {POLITICIANS.map((candidate, index) => {
+                const selected = candidate.id === politician.id;
+                return (
+                  <button
+                    key={candidate.id}
+                    ref={(node) => {
+                      radioRefs.current[candidate.id] = node;
+                    }}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    tabIndex={selected ? 0 : -1}
+                    className={`president-card party-edge--${candidate.team}${selected ? " is-selected" : ""}`}
+                    onClick={() => onSelectPolitician(candidate.id)}
+                    onKeyDown={(event) => handlePresidentKeyDown(event, index)}
+                  >
+                    <span className="president-card-top">
+                      <span className={`party-chip party-chip--${candidate.team}`}>
+                        {candidate.party}
+                      </span>
+                      {selected && (
+                        <span className="president-check" aria-hidden="true">
+                          <CheckIcon />
+                        </span>
+                      )}
+                    </span>
+                    <span className="president-name">{candidate.name}</span>
+                    <span className="president-slogan">{candidate.slogan}</span>
+                    <span className="sr-only">{selected ? "Selected. " : ""}{candidate.trait}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="loadout-section section-class">
+            <div className="section-head">
+              <span className="section-no" aria-hidden="true">
+                02
+              </span>
+              <h2 id="class-heading">Class</h2>
+            </div>
+            <div className="class-tabs" role="tablist" aria-labelledby="class-heading">
+              {CAMPAIGN_CLASSES.map((campaignClass, index) => {
+                const selected = campaignClass.id === classId;
+                return (
+                  <button
+                    key={campaignClass.id}
+                    ref={(node) => {
+                      classRefs.current[campaignClass.id] = node;
+                    }}
+                    id={`class-tab-${campaignClass.id}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    aria-controls="inspect-stage"
+                    tabIndex={selected ? 0 : -1}
+                    className={`class-tab${selected ? " is-selected" : ""}`}
+                    onClick={() => onSelectClass(campaignClass.id)}
+                    onKeyDown={(event) => handleClassKeyDown(event, index)}
+                  >
+                    {campaignClass.name}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="class-note">
+              {classDef.line} <span className="class-flavor">Flavor only in M0.</span>
+            </p>
+          </section>
+
+          <section className="loadout-section section-weapon">
+            <div className="section-head">
+              <span className="section-no" aria-hidden="true">
+                03
+              </span>
+              <h2 id="weapon-heading">Primary</h2>
+            </div>
+            <div className="weapon-card" aria-labelledby="weapon-heading">
+              <div className="weapon-card-head">
+                <div className="weapon-copy">
+                  <h3 className="weapon-name">Talking Point Rifle</h3>
+                  <p className="weapon-kicker">Automatic / 24-round mag</p>
+                </div>
+                <WeaponGlyph />
+              </div>
+              <StatBars stats={RIFLE_STATS} compact />
+              <div className="weapon-secondary">
+                <span className="slot-chip">2</span>
+                <span>
+                  <strong>{secondaryWeapon}</strong>
+                  <span className="secondary-detail">9 pellets / close-range knockback</span>
+                </span>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <section
+          ref={stageRef}
+          id="inspect-stage"
+          className={`inspect-stage${dragging ? " is-dragging" : ""}`}
+          aria-label={`Inspect stage for ${politician.name}. Drag or use the left and right arrow keys to rotate the figure.`}
+          tabIndex={0}
+          onPointerDown={onStagePointerDown}
+          onPointerMove={onStagePointerMove}
+          onPointerUp={endStageDrag}
+          onPointerCancel={endStageDrag}
+          onKeyDown={onStageKeyDown}
+          onDoubleClick={resetInspect}
+        >
+          <div className="stage-watermark" aria-hidden="true">
+            {politician.lastName.toUpperCase()}
+          </div>
+          <div className="stage-disc" aria-hidden="true" />
+          <div className="stage-ring" aria-hidden="true" />
+          <div className="stage-topline">
+            <p className="stage-class">
+              <span>Class</span>
+              {classDef.name}
+            </p>
+            <p className="stage-party">
+              <span className={`party-chip party-chip--${politician.team}`}>{politician.party}</span>
+              {politician.teamName} ticket
+            </p>
+          </div>
+
+          <div className="stage-figure-wrap">
+            <div className="stage-figure" ref={figureRef}>
+              <CandidateFigure politician={politician} />
+            </div>
+          </div>
+
+          <div className="stage-nameplate">
+            <h2 className="stage-name">{politician.name}</h2>
+            <p className="stage-slogan">
+              &ldquo;{politician.slogan}&rdquo;
+              <span className="meta-slash">/</span>
+              {classDef.name}
+            </p>
+            <p className="stage-note">{classDef.stageNote}</p>
+          </div>
+
+          <div className="stage-inspect-hint" aria-hidden="true">
+            <DragIcon />
+            <span>DRAG TO INSPECT</span>
+            <span className="stage-keys">
+              <kbd className="keycap keycap--dark">&larr;</kbd>
+              <kbd className="keycap keycap--dark">&rarr;</kbd>
+            </span>
+          </div>
+          <span className="script-note stage-joke" aria-hidden="true">
+            ask me about my approval rating
+          </span>
+        </section>
+      </main>
+
+      <footer className="loadout-footer">
+        <div className="footer-left">
+          <ul className="control-legend" aria-label="Controls">
+            {CONTROL_LEGEND.map((control) => (
+              <li key={control.keys} className="legend-item">
+                <kbd className="keycap">{control.keys}</kbd>
+                <span>{control.action}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="parody-disclaimer">
+            A work of parody. Any resemblance to actual presidents is purely coincidental and
+            extremely funny.
+          </p>
+        </div>
+        <div className="footer-deploy">
+          <DeployButton onClick={onDeploy} disabled={deploying} busy={deploying}>
+            {deploying ? "Deploying" : "Deploy"}
+          </DeployButton>
+        </div>
+      </footer>
+
+      {deploying && (
+        <div className="deploy-wipe" aria-hidden="true">
+          <div className="deploy-wipe-inner">
+            <p className="deploy-wipe-kicker">GREYBOX / M0</p>
+            <p className="deploy-wipe-title">Maple Heights</p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+

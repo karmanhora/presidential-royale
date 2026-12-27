@@ -1,0 +1,98 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { PoliticianLoadout } from "../game/types";
+import { GameEngine } from "../game/GameEngine";
+import { resetHits } from "../state/hudStore";
+import type { GameSettings } from "../state/settings";
+import { Hud } from "./Hud";
+
+interface ArenaProps {
+  loadout: PoliticianLoadout;
+  settings: GameSettings;
+  paused: boolean;
+  onPauseRequest: () => void;
+}
+
+export function Arena({ loadout, settings, paused, onPauseRequest }: ArenaProps) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const engineRef = useRef<GameEngine | null>(null);
+  const onPauseRef = useRef(onPauseRequest);
+  onPauseRef.current = onPauseRequest;
+  const initialRef = useRef({ loadout, settings });
+  const prevPaused = useRef(paused);
+  const [ready, setReady] = useState(false);
+  const [locked, setLocked] = useState(false);
+
+  // Create the engine once per arena visit. React state updates are the only way the shell talks to it.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    resetHits();
+    const engine = new GameEngine(canvas, initialRef.current.loadout, initialRef.current.settings, {
+      onPauseRequest: () => onPauseRef.current(),
+      onLockChange: (nextLocked) => setLocked(nextLocked),
+    });
+    engineRef.current = engine;
+    window.__RVD_DEBUG__ = { engine };
+    engine.start();
+    setReady(true);
+    // Chrome needs a user gesture for pointer lock. The Deploy click may still count; if not, the
+    // arena shows one click-to-capture prompt and never fires a shot from that click.
+    engine.requestPointerLock();
+
+    return () => {
+      if (window.__RVD_DEBUG__?.engine === engine) delete window.__RVD_DEBUG__;
+      engineRef.current = null;
+      engine.dispose();
+      resetHits();
+    };
+  }, []);
+
+  // Pause/resume and the pointer-lock request on resume.
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const wasPaused = prevPaused.current;
+    prevPaused.current = paused;
+    engine.setPaused(paused);
+    if (wasPaused && !paused) engine.requestPointerLock();
+  }, [paused]);
+
+  // Live-apply settings changes made in the pause card.
+  useEffect(() => {
+    engineRef.current?.applySettings(settings);
+  }, [settings]);
+
+  // Escape should pause even when the pointer is not locked (for example after a denied lock request).
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      onPauseRef.current();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const requestLock = useCallback(() => {
+    engineRef.current?.requestPointerLock();
+  }, []);
+
+  return (
+    <div className={`arena team-${loadout.politician.team}${locked ? " is-locked" : ""}`}>
+      <canvas
+        ref={canvasRef}
+        className="arena-canvas"
+        aria-label="Maple Heights arena"
+        tabIndex={-1}
+      />
+      {ready && <Hud />}
+      {ready && !locked && !paused && (
+        <div className="arena-lock">
+          <button type="button" className="lock-card" onClick={requestLock}>
+            <span className="lock-card-title">Click to capture mouse</span>
+            <span className="lock-card-sub">WASD moves. Mouse aims. Esc pauses.</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
