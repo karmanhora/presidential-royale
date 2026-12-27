@@ -122,7 +122,7 @@ Built with TypeScript, React 19, Three.js and Vite.
 - **Game art:** all models and textures are generated in code from Three.js primitives and canvas textures. No external models or texture files are used. The operative is built in `src/game/render/operative.ts`.
 - **Fonts:** Caveat, Playfair Display and Instrument Sans, bundled through `@fontsource` (SIL Open Font License).
 - **Libraries:** Three.js, React, Vite and motion (MIT licenses).
-- **License:** this repository has no license file yet. Add one before reusing the code.
+- **License:** MIT. See [LICENSE](LICENSE).
 
 ## Known limits in M0
 
@@ -131,3 +131,7 @@ Built with TypeScript, React 19, Three.js and Vite.
 - Backpedaling while facing the camera measures about 21% of screen height.
 - The operative has no facial or finger animation, and the reload has no detaching magazine.
 - Tested on desktop Chrome on macOS only.
+
+## License
+
+Released under the [MIT License](LICENSE). Copyright (c) 2026 Karman Hora.
