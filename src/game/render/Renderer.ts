@@ -380,8 +380,9 @@ export class Renderer {
   private readonly operative: OperativeRig;
 
   // First-person mode: separate viewmodel scene/camera drawn over the world pass. Toggling
-  // dollies the camera between the third-person rig and the eye over 250 ms; nothing in the
-  // simulation changes, so speed, hitbox, damage and spread are identical in both views.
+  // dollies the camera between the third-person rig and the eye over 250 ms. The simulation
+  // keeps the same movement, hitbox, damage and spread; it only reads sim.aimFromEye to start
+  // hitscan rays at the eye (see SimulationState.aimFromEye).
   private readonly viewmodel: FirstPersonViewModel;
   private readonly fpPass: RenderPass;
   private firstPerson = false;
@@ -1389,8 +1390,11 @@ export class Renderer {
       this.lastFov = fov;
     }
 
-    // Hide the own body once the camera passes into the operative (its shadow disc stays).
-    const hideBody = fpEase > 0.5;
+    // Fade the own operative out over the second half of the dolly (no midpoint pop) and hide
+    // it once the camera is at the eye. The contact-shadow disc stays in the arena.
+    const fpFade = fpEase <= 0 ? 1 : clamp((0.88 - fpEase) / 0.36, 0, 1);
+    this.operative.setFade(Math.round(fpFade * 100) / 100);
+    const hideBody = fpEase > 0.88;
     if (hideBody !== this.bodyHidden) {
       this.bodyHidden = hideBody;
       this.operative.setHidden(hideBody);
@@ -1633,6 +1637,7 @@ export class Renderer {
 
   setFirstPerson(firstPerson: boolean): void {
     this.firstPerson = firstPerson;
+    this.viewHold = false;
   }
 
   /**

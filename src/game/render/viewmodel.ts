@@ -521,6 +521,8 @@ export class FirstPersonViewModel {
       barrelLoad: null,
       materials,
     };
+    // Cloned rifle materials are owned by this viewmodel and freed in dispose().
+    this.rigMaterials.push(...materials);
     this.guns.set("rifle", gun);
     this.weaponPivot.add(root);
     root.visible = false;
@@ -884,9 +886,9 @@ export class FirstPersonViewModel {
       const micT = clamp(1 - p.micFlash / MIC_FLASH_TIME, 0, 1);
       const popIn = easeOutCubic(clamp(micT / 0.17, 0, 1));
       const popOut = 1 - smoothstep(0.72, 1, micT);
-      this.micGroup.scale.setScalar(Math.max(0.001, 0.36 * (0.2 + 1.05 * popIn) * popOut));
-      this.micGroup.position.set(0.2, -0.12 + 0.14 * easeOutCubic(micT), -0.52);
-      this.micGroup.rotation.set(0.22, -0.5, -0.55 + 0.55 * micT);
+      this.micGroup.scale.setScalar(Math.max(0.001, 0.3 * (0.2 + 1.05 * popIn) * popOut));
+      this.micGroup.position.set(0.1, -0.15 + 0.1 * easeOutCubic(micT), -0.62);
+      this.micGroup.rotation.set(0.16, 0.28, -0.45 + 0.5 * micT);
       if (this.micBurstMat) this.micBurstMat.opacity = 0.9 * popOut;
     }
 

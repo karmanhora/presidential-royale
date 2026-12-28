@@ -74,6 +74,7 @@ export class OperativeRig {
   private glb: GlbOperative | null = null;
   private disposed = false;
   private hidden = false;
+  private fade = 1;
 
   constructor(politician: Politician, options: OperativeOptions = {}) {
     this.plate = createNameplate(politician);
@@ -129,6 +130,19 @@ export class OperativeRig {
     this.hidden = hidden;
     this.root.visible = !hidden;
     this.nameplate.visible = !hidden;
+  }
+
+  /**
+   * Presentation fade for the first-person camera dolly (1 = solid, 0 = gone). Fades the GLB
+   * body materials (including the held weapon) and the nameplate sprite so the dolly never
+   * pops the operative out mid-flight; the caller hides the rig with setHidden() at 0.
+   */
+  setFade(alpha: number): void {
+    const a = Math.max(0, Math.min(1, alpha));
+    if (a === this.fade) return;
+    this.fade = a;
+    if (this.glb) this.glb.setDollyFade(a);
+    (this.nameplate.material as THREE.SpriteMaterial).opacity = a;
   }
 
   update(

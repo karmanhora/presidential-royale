@@ -137,7 +137,7 @@ export class InputController {
     this.pendingSlot = null;
   }
 
-  /** One-shot camera toggle (B). Presentation only, so the simulation never sees it. */
+  /** One-shot camera toggle (B). The engine applies it and syncs sim.aimFromEye; it is not part of SimulationInput. */
   consumeViewToggle(): boolean {
     const pending = this.pendingViewToggle;
     this.pendingViewToggle = false;

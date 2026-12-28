@@ -335,6 +335,8 @@ export class GlbOperative {
   private lastTaunt = 0;
   private lastRedacted = false;
   private lastAlterEgo = false;
+  /** Presentation fade during the first-person camera dolly (1 = solid, 0 = gone). */
+  private dollyFade = 1;
 
   // Presentation state.
   private bodyYaw = 0;
@@ -1329,12 +1331,7 @@ export class GlbOperative {
     const redacted = p.redactedTimer > 0;
     if (redacted !== this.lastRedacted) {
       this.lastRedacted = redacted;
-      for (const mat of this.bodyMats) {
-        const sm = mat as THREE.MeshStandardMaterial;
-        sm.transparent = redacted;
-        sm.opacity = redacted ? 0.4 : 1;
-        sm.depthWrite = !redacted;
-      }
+      this.applyBodyOpacity();
     }
     this.redactBars.visible = redacted;
     this.nameplateRedacted.visible = redacted;
@@ -1391,14 +1388,33 @@ export class GlbOperative {
     this.tauntKind = 0;
     this.lastTaunt = 0;
     this.lastAlterEgo = false;
-    if (this.lastRedacted) {
-      this.lastRedacted = false;
-      for (const mat of this.bodyMats) {
-        const sm = mat as THREE.MeshStandardMaterial;
-        sm.transparent = false;
-        sm.opacity = 1;
-        sm.depthWrite = true;
-      }
+    this.lastRedacted = false;
+    this.dollyFade = 1;
+    this.applyBodyOpacity();
+  }
+
+  /**
+   * Smooth fade of the whole operative (body, gun, meme props share bodyMats) for the first-person
+   * camera dolly: 1 = solid, 0 = fully transparent. The Redacted Files ghost opacity (0.4) is
+   * kept as the base when both are active. Renderer hides the rig once the fade reaches 0.
+   */
+  setDollyFade(alpha: number): void {
+    const a = Math.max(0, Math.min(1, alpha));
+    if (a === this.dollyFade) return;
+    this.dollyFade = a;
+    this.applyBodyOpacity();
+  }
+
+  /** Body materials follow Redacted Files (0.4 ghost) and the first-person dolly fade together. */
+  private applyBodyOpacity(): void {
+    const fade = this.dollyFade;
+    const ghost = this.lastRedacted || fade < 0.999;
+    const opacity = (this.lastRedacted ? 0.4 : 1) * fade;
+    for (const mat of this.bodyMats) {
+      const sm = mat as THREE.MeshStandardMaterial;
+      sm.transparent = ghost;
+      sm.opacity = opacity;
+      sm.depthWrite = !ghost;
     }
   }
 
