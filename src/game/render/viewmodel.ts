@@ -16,13 +16,11 @@ import {
   MELEE_IDS,
   buildGunRigFromTemplate,
   buildMeleeRigFromTemplate,
-  cloneWeaponMaterial,
   loadGunTemplate,
   loadMeleeTemplate,
   type GunRig,
   type MeleeRig,
 } from "./weaponModels";
-import { loadOperativeTemplate } from "./glbLoader";
 import {
   MIC_FLASH_TIME,
   approach,
@@ -36,10 +34,10 @@ import {
 } from "./operativeFx";
 
 /**
- * First-person viewmodel: the current weapon GLB (or the operative's built-in blaster for the
- * rifle) held by two procedural suit-sleeve arms, rendered in its own scene and camera on top
- * of the world pass. Every motion is read from simulation state and the same fire event that
- * drives the third-person operative, so gameplay values never change with the camera.
+ * First-person viewmodel: the current weapon GLB (v3 guns, every one with a Sight node) held by
+ * two procedural suit-sleeve arms, rendered in its own scene and camera on top of the world
+ * pass. Every motion is read from simulation state and the same fire event that drives the
+ * third-person operative, so gameplay values never change with the camera.
  */
 
 const TEAM_HEX: Record<Team, number> = { red: 0xb3232a, blue: 0x1d4e9e };
@@ -55,20 +53,20 @@ const SKIN_HEX: Record<string, number> = {
 /** Viewmodel camera: fixed 55° vertical so the gun does not stretch at the wide world FOV. */
 export const VIEW_FOV = 55;
 
+/** Viewmodel camera near plane (v3 REPORT.md: 0.01 or less so close sights never clip). */
+export const VIEW_NEAR = 0.01;
+
 /** ADS blend rate: 95 % of the move in ~176 ms, 99 % in ~270 ms. */
 const ADS_BLEND_RATE = 17;
 
-const FLASH_SCALES: Record<GunModelId | "rifle", number> = {
-  rifle: 0.62,
+const FLASH_SCALES: Record<GunModelId, number> = {
+  "talking-point": 0.62,
   "filibuster-smg": 0.82,
   "exit-poll": 1.15,
   "red-tape": 1.1,
   "pork-barrel": 1.55,
   "wave-scattergun": 1.04,
 };
-
-/** Barrel tip of the operative's built-in blaster in WeaponSocket-local space. */
-const RIFLE_TIP = new THREE.Vector3(-0.047, 0.352, 0.056);
 
 type Vec3 = readonly [number, number, number];
 
@@ -86,32 +84,45 @@ interface GunViewSpec {
   hipPos: Vec3;
   hipRot: Vec3;
   scale: number;
-  /** Gun-local point on the sight (optic lens, rear notch or post) that sits on the reticle at full ADS. */
-  sight: Vec3;
-  /** Front post or bead; when set, the ADS rotation lines it up with `sight` on the reticle too. */
-  sightFront?: Vec3;
-  /** Nose-up pitch added at full ADS for single-point sights (moves the body below the sight line). */
-  adsPitch?: number;
-  /** Distance from the eye to `sight` at full ADS (m). */
+  /** Distance from the eye to the gun's Sight node at full ADS (v3 REPORT.md table, metres). */
   adsDist: number;
   /** Right (trigger) hand hold centre on the grip, gun-local. */
   grip: Vec3;
   /** Left (support) hand hold centre under the handguard or pump, gun-local. */
   fore: Vec3;
+  /** Offset from the live Magazine node to the support-hand hold centre, gun-local. */
+  magHold: Vec3;
+  /** Trigger arm pose: elbow tucked down and back, palm wraps the grip from the right. */
+  right: ArmSpec;
+  /** Support arm pose: palm up under the fore-end, elbow tucked to the left. */
+  left: ArmSpec;
+  /** Support arm pose while the hand carries the magazine. */
+  leftReload: ArmSpec;
+  /** Sprint carry: added to the hip pivot (metres) and rotation (radians) while sprinting. */
+  sprintPos: Vec3;
+  sprintRot: Vec3;
   /** Exit Poll scope: the gun hides behind the reticle overlay at full ADS. */
   adsHide?: boolean;
 }
 
-// Gun-local frame: -Z is the muzzle, +Y is up, +X is right (matches the v2 GLB axes).
+// Gun-local frame: -Z is the muzzle, +Y is up, +X is right (matches the v3 GLB axes).
+// Trigger arm: palm faces left (-X) and the forearm runs down, right and back to a tucked elbow.
 const RIGHT_ARM: ArmSpec = {
-  dir: [0.56, -0.46, 0.69],
-  palm: [-0.82, -0.05, 0.57],
-  upper: [0.24, -0.95, 0.20],
+  dir: [0.34, -0.46, 0.82],
+  palm: [-0.97, 0.06, 0.22],
+  upper: [-0.24, -0.52, 0.82],
 };
+// Support arm: palm faces up under the fore-end, forearm runs down, left and back.
 const LEFT_ARM: ArmSpec = {
-  dir: [-0.52, -0.48, 0.71],
-  palm: [-0.55, 0.80, 0.20],
-  upper: [-0.26, -0.94, 0.22],
+  dir: [-0.62, -0.42, 0.66],
+  palm: [0.06, 0.96, 0.26],
+  upper: [0.3, -0.5, 0.8],
+};
+// Support arm on the magazine: palm faces the right side of the magazine, elbow tucked left.
+const LEFT_RELOAD_ARM: ArmSpec = {
+  dir: [-0.44, -0.5, 0.75],
+  palm: [0.86, 0.42, 0.28],
+  upper: [0.3, -0.52, 0.8],
 };
 const MELEE_ARM: ArmSpec = {
   dir: [0.4, -0.56, 0.62],
@@ -119,75 +130,95 @@ const MELEE_ARM: ArmSpec = {
   upper: [0.3, -0.92, 0.22],
 };
 
-// Reload: where the support hand grips the magazine relative to the live Magazine node.
-const MAG_HOLD_DROP: Vec3 = [-0.05, -0.04, 0.02];
-const MAG_HOLD_PULL: Vec3 = [-0.025, -0.025, 0];
-
-// The GLB origin sits at the grip. `sight` / `sightFront` are measured from the model vertices:
-// the v2 optics sit on top of the receiver, the scattergun has a rear aperture and a gloss bead,
-// the Red Tape uses its front ladder post, and the Pork Barrel's red dot sits above the tube.
-// `adsDist` sets how far the sight sits from the eye; the ADS position is derived from it so the
-// sight always lands exactly on the screen centre (see adsPose below).
+// The v3 GLBs put the origin at the grip. `grip` / `fore` / `magHold` are hold centres for the
+// procedural hands (the fingers wrap around the hold point); `adsDist` comes from the v3
+// REPORT.md table and place the Sight node exactly on the viewmodel camera axis at full ADS.
+const GRIP: Vec3 = [0, -0.024, 0.012];
 const GUN_VIEW: Record<WeaponId, GunViewSpec> = {
   rifle: {
-    hipPos: [0.23, -0.14, -0.56],
-    hipRot: [0.02, 0.09, 0.02],
+    hipPos: [0.17, -0.165, -0.45],
+    hipRot: [0.02, 0.08, 0.03],
     scale: 0.68,
-    sight: [-0.095, 0.120, -0.004],
-    sightFront: [-0.047, 0.088, -0.330],
-    adsDist: 0.48,
-    grip: [-0.035, -0.02, 0.035],
-    fore: [-0.035, 0.02, -0.19],
+    adsDist: 0.36,
+    grip: GRIP,
+    fore: [0, 0.05, -0.185],
+    magHold: [0, -0.034, -0.004],
+    right: RIGHT_ARM,
+    left: { ...LEFT_ARM, dir: [-0.56, -0.46, 0.69] },
+    leftReload: LEFT_RELOAD_ARM,
+    sprintPos: [-0.02, 0.005, 0.02],
+    sprintRot: [-0.14, 0.52, 0.1],
   },
   smg: {
-    hipPos: [0.22, -0.145, -0.5],
-    hipRot: [0.02, 0.09, 0.02],
+    hipPos: [0.18, -0.155, -0.48],
+    hipRot: [0.02, 0.08, 0.03],
     scale: 0.84,
-    sight: [0, 0.156, 0.07],
-    sightFront: [0, 0.162, -0.258],
-    adsDist: 0.5,
-    grip: [0, -0.02, 0.035],
-    fore: [0, 0.045, -0.19],
+    adsDist: 0.14,
+    grip: GRIP,
+    fore: [0, 0.036, -0.235],
+    magHold: [0, -0.1, -0.025],
+    right: RIGHT_ARM,
+    left: { ...LEFT_ARM, dir: [-0.54, -0.48, 0.69] },
+    leftReload: { ...LEFT_RELOAD_ARM, dir: [-0.4, -0.54, 0.74] },
+    sprintPos: [-0.02, 0.005, 0.02],
+    sprintRot: [-0.14, 0.52, 0.1],
   },
   marksman: {
-    hipPos: [0.22, -0.145, -0.52],
-    hipRot: [0.02, 0.1, 0.02],
-    scale: 0.82,
-    sight: [0, 0.158, 0.1],
-    sightFront: [0, 0.158, -0.24],
-    adsDist: 0.46,
-    grip: [0, -0.02, 0.035],
-    fore: [0, 0.055, -0.27],
+    hipPos: [0.18, -0.155, -0.5],
+    hipRot: [0.02, 0.09, 0.03],
+    scale: 0.8,
+    adsDist: 0.07,
+    grip: GRIP,
+    fore: [0, 0.042, -0.3],
+    magHold: [0, -0.055, 0],
+    right: RIGHT_ARM,
+    left: { ...LEFT_ARM, dir: [-0.62, -0.38, 0.69] },
+    leftReload: LEFT_RELOAD_ARM,
+    sprintPos: [-0.02, 0.005, 0.02],
+    sprintRot: [-0.14, 0.52, 0.1],
     adsHide: true,
   },
   redtape: {
-    hipPos: [0.225, -0.15, -0.5],
-    hipRot: [0.02, 0.09, 0.02],
-    scale: 0.78,
-    sight: [0, 0.211, -0.31],
-    adsDist: 0.62,
-    grip: [0, -0.02, 0.03],
-    fore: [0, 0.06, -0.17],
+    hipPos: [0.235, -0.2, -0.5],
+    hipRot: [0.02, 0.12, -0.2],
+    scale: 0.7,
+    adsDist: 0.25,
+    grip: GRIP,
+    fore: [0, 0.04, -0.215],
+    magHold: [0, -0.01, 0.0],
+    right: RIGHT_ARM,
+    left: { ...LEFT_ARM, dir: [-0.58, -0.44, 0.68] },
+    leftReload: LEFT_RELOAD_ARM,
+    sprintPos: [0.04, -0.03, 0.02],
+    sprintRot: [-0.1, 0.22, -0.12],
   },
   porkbarrel: {
-    hipPos: [0.25, -0.15, -0.78],
-    hipRot: [0.02, 0.11, 0.02],
-    scale: 0.66,
-    sight: [0.178, 0.269, 0.065],
-    adsPitch: 0.1,
-    adsDist: 0.95,
-    grip: [0, -0.02, 0.03],
-    fore: [0, 0.038, -0.2],
+    hipPos: [0.21, -0.16, -0.86],
+    hipRot: [0.02, 0.1, 0.03],
+    scale: 0.62,
+    adsDist: 0.3,
+    grip: GRIP,
+    fore: [0, 0.04, -0.21],
+    magHold: [0, -0.031, -0.018],
+    right: RIGHT_ARM,
+    left: { ...LEFT_ARM, dir: [-0.55, -0.46, 0.7] },
+    leftReload: LEFT_RELOAD_ARM,
+    sprintPos: [-0.02, 0.005, 0.02],
+    sprintRot: [-0.14, 0.52, 0.1],
   },
   scattergun: {
-    hipPos: [0.21, -0.14, -0.5],
-    hipRot: [0.02, 0.09, 0.02],
+    hipPos: [0.17, -0.15, -0.48],
+    hipRot: [0.02, 0.08, 0.03],
     scale: 0.86,
-    sight: [0, 0.13, 0.06],
-    sightFront: [0, 0.142, -0.393],
-    adsDist: 0.46,
-    grip: [0, -0.02, 0.04],
-    fore: [0, 0.038, -0.193],
+    adsDist: 0.55,
+    grip: GRIP,
+    fore: [0, 0.04, -0.205],
+    magHold: [0, -0.02, 0.0],
+    right: RIGHT_ARM,
+    left: { ...LEFT_ARM, dir: [-0.55, -0.47, 0.69] },
+    leftReload: { ...LEFT_RELOAD_ARM, palm: [0.5, 0.75, 0.3] },
+    sprintPos: [-0.02, 0.005, 0.02],
+    sprintRot: [-0.14, 0.52, 0.1],
   },
 };
 
@@ -197,47 +228,19 @@ interface AdsPose {
 }
 
 /**
- * ADS pose for a gun: the pivot rotation and position that bring `sight` (and `sightFront`, when
- * present) onto the viewmodel camera axis at exactly `adsDist`. The rotation turns the
- * rear-to-front sight vector onto the view axis (pitch and yaw); the pivot offset then centres
- * the sight. Single-point sights use the spec's nose-up `adsPitch` instead.
+ * ADS pose straight from the v3 Sight node: the gun keeps its upright, level frame (rotation
+ * zero) and the pivot moves so the Sight lands on the camera axis at exactly `adsDist` metres
+ * in front of the eye. The camera then sits directly behind the Sight (REPORT.md table).
  */
-const adsQ = new THREE.Quaternion();
-const adsV = new THREE.Vector3();
-const adsD = new THREE.Vector3();
-const adsE = new THREE.Euler();
-
-function adsPose(spec: GunViewSpec): AdsPose {
-  const s = spec.scale;
-  const S = spec.sight;
-  if (spec.sightFront) {
-    const F = spec.sightFront;
-    adsD.set(F[0] - S[0], F[1] - S[1], F[2] - S[2]).normalize();
-    adsQ.setFromUnitVectors(adsD, new THREE.Vector3(0, 0, -1));
-  } else {
-    adsQ.setFromAxisAngle(new THREE.Vector3(1, 0, 0), spec.adsPitch ?? 0);
-  }
-  adsV.set(S[0], S[1], S[2]).applyQuaternion(adsQ);
-  adsE.setFromQuaternion(adsQ, "XYZ");
+function adsPose(sight: Vec3, adsDist: number, scale: number): AdsPose {
   return {
-    pos: [-adsV.x * s, -adsV.y * s, -spec.adsDist - adsV.z * s],
-    rot: [adsE.x, adsE.y, adsE.z],
+    pos: [-sight[0] * scale, -sight[1] * scale, -adsDist - sight[2] * scale],
+    rot: [0, 0, 0],
   };
 }
 
-const GUN_ADS: Record<WeaponId, AdsPose> = {
-  rifle: adsPose(GUN_VIEW.rifle),
-  smg: adsPose(GUN_VIEW.smg),
-  marksman: adsPose(GUN_VIEW.marksman),
-  redtape: adsPose(GUN_VIEW.redtape),
-  porkbarrel: adsPose(GUN_VIEW.porkbarrel),
-  scattergun: adsPose(GUN_VIEW.scattergun),
-};
-
-type VmGunId = GunModelId | "rifle";
-
 interface VmGun {
-  readonly id: VmGunId;
+  readonly id: GunModelId;
   /** Camera-space gun frame: identity rotation, origin at the grip area, -Z forward. */
   readonly root: THREE.Group;
   readonly muzzle: THREE.Object3D;
@@ -250,6 +253,8 @@ interface VmGun {
   readonly tapeRoll: THREE.Object3D | null;
   readonly tapeRestRotX: number;
   readonly barrelLoad: THREE.Object3D | null;
+  /** ADS pose derived from the GLB Sight node position. */
+  readonly ads: AdsPose;
 }
 
 interface MeleeViewSpec {
@@ -287,15 +292,24 @@ const Z_AXIS = new THREE.Vector3(0, 0, 1);
 
 /**
  * Arm geometry in the hand's local frame: origin at the wrist, +X is the palm normal (the
- * fingers curl toward +X), -Z is the finger direction and +Z runs to the elbow. The right hand
- * has its thumb on the -Y side, the left hand on the +Y side. The wrapped fingers close around
- * a held part at HOLD_LOCAL, so a hand is placed by putting HOLD_LOCAL on the grip or fore-end.
+ * palm surface is at +X, the fingers curl toward +X), -Z is the finger direction and +Z runs
+ * to the elbow. The right hand has its thumb on the -Y side, the left hand on the +Y side.
+ * The wrapped fingers close around a held part at the arm's `hold` point (centre of the part),
+ * so a hand is placed by putting that hold point on the grip, fore-end or magazine.
  */
-const HOLD_LOCAL: Vec3 = [0.027, 0, -0.087];
+const PALM_X = 0.02;
+const HOLD_Z = -0.087;
 const CUFF_END_Z = 0.068;
 const FOREARM_LEN = 0.27;
 const ELBOW_Z = CUFF_END_Z + FOREARM_LEN;
 const UPPER_ARM_LEN = 0.34;
+
+/** Wrap radius around the held part: pistol grip (right) and fore-end / magazine (left). */
+const GRIP_RADIUS = 0.018;
+const FORE_RADIUS = 0.025;
+const FINGER_RADIUS = 0.0095;
+const HOLD_RIGHT: Vec3 = [PALM_X + GRIP_RADIUS, 0, HOLD_Z];
+const HOLD_LEFT: Vec3 = [PALM_X + FORE_RADIUS, 0, HOLD_Z];
 
 interface ArmRig {
   readonly group: THREE.Group;
@@ -303,6 +317,8 @@ interface ArmRig {
   readonly lower: THREE.Group;
   /** Upper-arm sleeve: placed at the elbow and oriented along the upper-arm direction. */
   readonly upper: THREE.Group;
+  /** Hold point (centre of the wrapped part) in the hand's local frame. */
+  readonly hold: Vec3;
   readonly materials: THREE.Material[];
 }
 
@@ -342,41 +358,82 @@ function addBone(
   return mesh;
 }
 
-function buildHand(parent: THREE.Group, skinMat: THREE.Material, left: boolean): void {
+/** Finger segment bent in the hand's XZ plane around the hold point. */
+function wrappedFinger(
+  parent: THREE.Object3D,
+  material: THREE.Material,
+  y: number,
+  radius: number,
+  thick: number,
+): void {
+  const reach = radius + FINGER_RADIUS;
+  const cx = PALM_X + radius;
+  const cz = HOLD_Z;
+  // Index-style knuckle on the palm side, bending around the front of the part to its far side.
+  const k: Vec3 = [cx - reach, y, cz + 0.012];
+  const m: Vec3 = [cx - 0.002, y, cz - reach];
+  const t: Vec3 = [cx + reach - 0.002, y, cz - 0.006];
+  const d1: Vec3 = [m[0] - k[0], 0, m[2] - k[2]];
+  const len1 = Math.hypot(d1[0], d1[2]);
+  addBone(parent, material, k, d1, len1, thick, thick * 1.08, thick * 0.42);
+  const d2: Vec3 = [t[0] - m[0], 0, t[2] - m[2]];
+  const len2 = Math.hypot(d2[0], d2[2]);
+  addBone(parent, material, m, d2, len2, thick * 0.96, thick * 1.04, thick * 0.4);
+}
+
+function buildHand(parent: THREE.Group, skinMat: THREE.Material, left: boolean, trigger: boolean): void {
   // Wrist bridge: a short skin cylinder from the palm back into the cuff.
-  const wristGeo = new THREE.CylinderGeometry(0.031, 0.027, 0.065, 14);
+  const wristGeo = new THREE.CylinderGeometry(0.032, 0.028, 0.07, 14);
   wristGeo.rotateX(Math.PI / 2);
   const wrist = new THREE.Mesh(wristGeo, skinMat);
   wrist.position.set(0, 0, 0.004);
   parent.add(wrist);
 
-  // Palm slab: thin along X (palm normal), wide across Y, long along Z.
-  const palm = new THREE.Mesh(new RoundedBoxGeometry(0.034, 0.088, 0.096, 4, 0.014), skinMat);
-  palm.position.set(0, 0, -0.042);
+  // Palm slab: thin along X (palm normal), wide across Y, long along Z. The palm surface sits
+  // at +PALM_X and the knuckle line at HOLD_Z + 0.012.
+  const palm = new THREE.Mesh(new RoundedBoxGeometry(0.04, 0.086, 0.094, 4, 0.015), skinMat);
+  palm.position.set(PALM_X - 0.019, 0, -0.029);
   parent.add(palm);
+  // Back-of-hand / thumb pad, fills the web between thumb and palm.
+  const pad = new THREE.Mesh(new RoundedBoxGeometry(0.03, 0.05, 0.05, 3, 0.012), skinMat);
+  pad.position.set(PALM_X - 0.03, left ? 0.026 : -0.026, -0.03);
+  parent.add(pad);
 
-  // Four fingers wrapped around the held part: two curved phalanges each.
   const ty = left ? 1 : -1; // thumb side
-  const lengths = [0.04, 0.043, 0.04, 0.034];
-  for (let i = 0; i < 4; i++) {
-    const y = ty * (0.0325 - i * 0.0215);
-    const len = lengths[i];
-    const len1 = len * 0.53;
-    const len2 = len * 0.47;
-    const knuckle: Vec3 = [0.011, y, -0.087];
-    addBone(parent, skinMat, knuckle, [0.83, 0, -0.56], len1, 0.0175, 0.019, 0.0075);
-    const mid: Vec3 = [knuckle[0] + 0.83 * len1, y, knuckle[2] - 0.56 * len1];
-    addBone(parent, skinMat, mid, [0.64, 0, 0.77], len2, 0.017, 0.0185, 0.0072);
+  const radius = left ? FORE_RADIUS : GRIP_RADIUS;
+
+  if (trigger) {
+    // Trigger hand: middle, ring and little fingers wrap the grip; the index finger lies along
+    // the frame inside the trigger guard with its tip at the trigger blade.
+    const ys = [-0.009, 0.012, 0.033];
+    for (let i = 0; i < ys.length; i++) wrappedFinger(parent, skinMat, ys[i], radius, 0.0185 - i * 0.0008);
+    const k: Vec3 = [0.015, -0.031, -0.078];
+    addBone(parent, skinMat, k, [0.12, 0, -0.99], 0.04, 0.016, 0.018, 0.007);
+    const mid: Vec3 = [k[0] + 0.12 * 0.04, -0.031, k[2] - 0.99 * 0.04];
+    addBone(parent, skinMat, mid, [0.42, 0, -0.91], 0.034, 0.0155, 0.0175, 0.0068);
+  } else {
+    // Support hand: four fingers wrap the fore-end (or the magazine) from below.
+    for (let i = 0; i < 4; i++) {
+      const y = ty * (0.033 - i * 0.022);
+      wrappedFinger(parent, skinMat, y, radius, 0.018 - i * 0.0008);
+    }
   }
 
-  // Thumb: two bones crossing the front of the grip on the thumb side.
-  const thumbBase: Vec3 = [0.012, ty * 0.044, -0.03];
-  addBone(parent, skinMat, thumbBase, [0.35, ty * -0.18, -0.92], 0.04, 0.021, 0.022, 0.009);
-  const thumbMid: Vec3 = [thumbBase[0] + 0.014, ty * (0.044 - 0.007), thumbBase[2] - 0.036];
-  addBone(parent, skinMat, thumbMid, [0.86, ty * -0.05, 0.5], 0.034, 0.019, 0.02, 0.008);
+  // Thumb: lies along the near side of the held part, hugging its flank instead of rising over it.
+  if (left) {
+    const base: Vec3 = [0.007, 0.041, -0.036];
+    addBone(parent, skinMat, base, [0.1, 0, -0.995], 0.042, 0.021, 0.022, 0.009);
+    const mid: Vec3 = [base[0] + 0.1 * 0.042, 0.041, base[2] - 0.995 * 0.042];
+    addBone(parent, skinMat, mid, [0.2, -0.02, -0.98], 0.032, 0.019, 0.02, 0.008);
+  } else {
+    const base: Vec3 = [0.005, -0.041, -0.024];
+    addBone(parent, skinMat, base, [0.06, 0.02, -0.998], 0.048, 0.021, 0.022, 0.009);
+    const mid: Vec3 = [base[0] + 0.06 * 0.048, -0.041 + 0.02 * 0.048, base[2] - 0.998 * 0.048];
+    addBone(parent, skinMat, mid, [0.2, 0.02, -0.98], 0.034, 0.019, 0.02, 0.008);
+  }
 }
 
-function buildArm(skinHex: number, teamHex: number, left: boolean): ArmRig {
+function buildArm(skinHex: number, teamHex: number, left: boolean, trigger: boolean): ArmRig {
   const group = new THREE.Group();
   group.name = left ? "ViewModelArmLeft" : "ViewModelArmRight";
   const lower = new THREE.Group();
@@ -397,7 +454,7 @@ function buildArm(skinHex: number, teamHex: number, left: boolean): ArmRig {
   });
   const materials = [skinMat, sleeveMat, shirtMat, bandMat];
 
-  buildHand(lower, skinMat, left);
+  buildHand(lower, skinMat, left, trigger);
 
   // Shirt cuff and suit sleeve run straight back along the forearm, so the wrist stays straight.
   const cuff = new THREE.Mesh(new RoundedBoxGeometry(0.094, 0.094, 0.048, 3, 0.017), shirtMat);
@@ -427,7 +484,13 @@ function buildArm(skinHex: number, teamHex: number, left: boolean): ArmRig {
   upperMesh.position.set(0, 0, UPPER_ARM_LEN / 2);
   upper.add(upperMesh);
 
-  return { group, lower, upper, materials };
+  return {
+    group,
+    lower,
+    upper,
+    hold: left ? HOLD_LEFT : trigger ? HOLD_RIGHT : HOLD_RIGHT,
+    materials,
+  };
 }
 
 export class FirstPersonViewModel {
@@ -437,7 +500,6 @@ export class FirstPersonViewModel {
 
   private readonly team: Team;
   private readonly teamHex: number;
-  private readonly env: THREE.Texture;
 
   private readonly vmRoot = new THREE.Group();
   private readonly swayPivot = new THREE.Group();
@@ -446,7 +508,7 @@ export class FirstPersonViewModel {
   private readonly meleeRoot = new THREE.Group();
   private readonly micGroup = new THREE.Group();
 
-  private readonly guns = new Map<VmGunId, VmGun>();
+  private readonly guns = new Map<GunModelId, VmGun>();
   private readonly meleeRigs = new Map<MeleeSkinId, MeleeRig>();
   private readonly armRight: ArmRig;
   private readonly armLeft: ArmRig;
@@ -470,6 +532,7 @@ export class FirstPersonViewModel {
 
   // Motion state.
   private adsW = 0;
+  private sprintW = 0;
   private swapDip = 0;
   private kick = 0;
   private kickYaw = 0;
@@ -483,15 +546,14 @@ export class FirstPersonViewModel {
   private lastPitch = 0;
   private yawReady = false;
 
-  constructor(politician: Politician, env: THREE.Texture) {
+  constructor(politician: Politician) {
     this.team = politician.team;
     this.teamHex = TEAM_HEX[politician.team];
-    this.env = env;
-    this.camera = new THREE.PerspectiveCamera(VIEW_FOV, 16 / 9, 0.01, 12);
+    this.camera = new THREE.PerspectiveCamera(VIEW_FOV, 16 / 9, VIEW_NEAR, 12);
     this.camera.position.set(0, 0, 0);
 
     // Viewmodel lighting: soft dusk fill, warm key from upper left, cool rim from the right,
-    // tuned so the v2 steel and the navy sleeves read without the arena's scene lights.
+    // tuned so the v3 steel and the navy sleeves read without the arena's scene lights.
     const hemi = new THREE.HemisphereLight(0xd4ccf2, 0x6e5a55, 0.9);
     this.scene.add(hemi);
     const key = new THREE.DirectionalLight(0xffe0bc, 1.65);
@@ -509,9 +571,9 @@ export class FirstPersonViewModel {
     this.scene.add(this.micGroup);
 
     const skinHex = SKIN_HEX[politician.id] ?? 0xe4b696;
-    this.armRight = buildArm(skinHex, this.teamHex, false);
-    this.armLeft = buildArm(skinHex, this.teamHex, true);
-    this.armMelee = buildArm(skinHex, this.teamHex, false);
+    this.armRight = buildArm(skinHex, this.teamHex, false, true);
+    this.armLeft = buildArm(skinHex, this.teamHex, true, false);
+    this.armMelee = buildArm(skinHex, this.teamHex, false, false);
     this.weaponPivot.add(this.armRight.group, this.armLeft.group);
     this.meleeRoot.name = "ViewModelMeleeRoot";
     this.meleePivot.add(this.armMelee.group, this.meleeRoot);
@@ -523,18 +585,22 @@ export class FirstPersonViewModel {
 
     this.buildMic();
 
-    // Async rigs (templates are already cached by the loadout prefetch in normal play).
-    void loadOperativeTemplate(politician)
-      .then((template) => {
-        if (this.disposed) return;
-        this.attachRifle(template.scene);
-      })
-      .catch((error) => console.warn("Viewmodel rifle could not load.", error));
+    // Async gun rigs from the v3 GLBs (templates are already cached by the loadout prefetch).
     for (const id of GUN_IDS) {
       void loadGunTemplate(id)
         .then((template) => {
           if (this.disposed) return;
-          const rig = buildGunRigFromTemplate(template, this.team);
+          const rig = buildGunRigFromTemplate(template, this.team, id === "talking-point" ? 0.55 : 0.95);
+          if (id === "talking-point") {
+            // The cream-white blaster sits 36 cm from the eye at full ADS; take its white down a
+            // touch so the receiver keeps its panel shading instead of washing out under bloom.
+            for (const mat of rig.materials) {
+              const std = mat as THREE.MeshStandardMaterial;
+              if (std.isMeshStandardMaterial && (mat.name === "M_Matte" || mat.name === "M_Gloss")) {
+                std.color.multiplyScalar(0.84);
+              }
+            }
+          }
           const gun = this.wrapGunRig(rig);
           this.guns.set(id, gun);
           this.weaponPivot.add(gun.root);
@@ -569,6 +635,9 @@ export class FirstPersonViewModel {
     root.name = `VmGun:${rig.id}`;
     root.add(rig.root);
     const muzzle = rig.muzzle ?? this.makeFallbackMuzzle(root, 0, 0.08, -0.5);
+    const spec = viewSpecForGun(rig.id);
+    // v3: the Sight node (gun-local, straight child of the GLB root) is the ADS anchor.
+    const s = rig.sight ? rig.sight.position : new THREE.Vector3(0, 0.15, -0.2);
     this.rigMaterials.push(...rig.materials);
     return {
       id: rig.id,
@@ -587,6 +656,7 @@ export class FirstPersonViewModel {
       tapeRoll: rig.tapeRoll,
       tapeRestRotX: rig.tapeRestRotX,
       barrelLoad: rig.barrelLoad,
+      ads: adsPose([s.x, s.y, s.z], spec.adsDist, spec.scale),
     };
   }
 
@@ -595,77 +665,6 @@ export class FirstPersonViewModel {
     node.position.set(x, y, z);
     parent.add(node);
     return node;
-  }
-
-  /**
-   * The Talking Point Rifle has no GLB of its own: clone the operative's built-in blaster nodes
-   * (plain meshes under WeaponSocket, barrel along +Y there) and rotate the assembly so the
-   * bore runs along -Z in camera space, matching the v2 gun axes.
-   */
-  private attachRifle(templateScene: THREE.Object3D): void {
-    const blaster = templateScene.getObjectByName("Blaster");
-    const magParent = templateScene.getObjectByName("BlasterMag");
-    const stripeRed = templateScene.getObjectByName("Blaster_Stripe_Red");
-    const stripeBlue = templateScene.getObjectByName("Blaster_Stripe_Blue");
-    if (!blaster) return;
-    const root = new THREE.Group();
-    root.name = "VmGun:rifle";
-    const content = new THREE.Group();
-    content.rotation.x = -Math.PI / 2;
-    root.add(content);
-
-    const materials: THREE.Material[] = [];
-    const matMap = new Map<THREE.Material, THREE.Material>();
-    // Same material rules as the v2 guns, with a softer env map so the white blaster keeps its shading.
-    const cloneMat = (source: THREE.Material): THREE.Material => {
-      const hit = matMap.get(source);
-      if (hit) return hit;
-      const mat = cloneWeaponMaterial(source, this.env, 0.55);
-      matMap.set(source, mat);
-      materials.push(mat);
-      return mat;
-    };
-    const addClone = (source: THREE.Object3D | undefined, visible = true): THREE.Object3D | null => {
-      if (!source) return null;
-      const copy = source.clone(true);
-      copy.traverse((object) => {
-        const mesh = object as THREE.Mesh;
-        if (!mesh.isMesh) return;
-        const material = mesh.material;
-        if (Array.isArray(material)) mesh.material = material.map((entry) => cloneMat(entry));
-        else if (material) mesh.material = cloneMat(material);
-        mesh.frustumCulled = false;
-      });
-      copy.visible = visible;
-      content.add(copy);
-      return copy;
-    };
-
-    addClone(blaster);
-    const mag = addClone(magParent);
-    addClone(stripeRed, this.team === "red");
-    addClone(stripeBlue, this.team === "blue");
-    const muzzle = this.makeFallbackMuzzle(content, RIFLE_TIP.x, RIFLE_TIP.y, RIFLE_TIP.z);
-
-    const gun: VmGun = {
-      id: "rifle",
-      root,
-      muzzle,
-      magazine: mag,
-      magRest: mag ? mag.position.clone() : new THREE.Vector3(),
-      magRestRot: mag ? new THREE.Euler(mag.rotation.x, mag.rotation.y, mag.rotation.z) : new THREE.Euler(),
-      magStyle: "drop",
-      pump: null,
-      pumpRestZ: 0,
-      tapeRoll: null,
-      tapeRestRotX: 0,
-      barrelLoad: null,
-    };
-    // Cloned rifle materials are owned by this viewmodel and freed in dispose().
-    this.rigMaterials.push(...materials);
-    this.guns.set("rifle", gun);
-    this.weaponPivot.add(root);
-    root.visible = false;
   }
 
   private buildMic(): void {
@@ -728,7 +727,7 @@ export class FirstPersonViewModel {
     this.flashRot = Math.random() * Math.PI * 2;
     this.flashMesh.visible = true;
     this.flashMesh.rotation.set(0, 0, this.flashRot);
-    const scale = FLASH_SCALES[def.model as VmGunId] ?? 1;
+    const scale = FLASH_SCALES[def.model] ?? 1;
     this.flashMesh.scale.setScalar(this.flashBase * scale * 1.1);
   }
 
@@ -827,7 +826,7 @@ export class FirstPersonViewModel {
     }
     const weaponId = slotWeaponId(p, shownSlot);
     const def = weaponById(weaponId);
-    const gunId: VmGunId = def.model === "rifle" ? "rifle" : def.model;
+    const gunId: GunModelId = def.model;
     const meleeOn = p.meleeTimer > 0;
     const skin = p.meleeSkin;
     const gun = this.guns.get(gunId) ?? null;
@@ -873,16 +872,19 @@ export class FirstPersonViewModel {
 
     // Movement bob: walk and sprint have different amplitude, cadence and roll.
     const sprinting = p.sprinting && p.speed > 4.2 && p.grounded;
+    this.sprintW = approach(this.sprintW, sprinting && !p.aiming && !meleeOn ? 1 : 0, 10, d);
     if (p.grounded && p.speed > 0.3) {
       this.bobPhase += p.speed * d * (sprinting ? 1.3 : 1.8);
     }
     const moveAmt = p.grounded ? clamp(p.speed / 5.1, 0, 1.35) : 0;
-    const bobMul = (1 - 0.72 * ads) * (sprinting ? 1.65 : 1);
+    const bobMul = (1 - 0.72 * ads) * (sprinting ? 1.55 : 1);
     const bobX = Math.sin(this.bobPhase) * 0.016 * moveAmt * bobMul;
     const bobY = -Math.abs(Math.sin(this.bobPhase)) * 0.013 * moveAmt * bobMul;
-    const bobRoll = sprinting ? Math.sin(this.bobPhase) * 0.03 * (1 - 0.7 * ads) : 0;
-    const breatheY = Math.sin(time * 1.7) * 0.0022 * (1 - 0.6 * ads);
-    const breathePitch = Math.sin(time * 1.1) * 0.0035 * (1 - 0.6 * ads);
+    const bobRoll = sprinting ? Math.sin(this.bobPhase) * 0.03 * (1 - 0.7 * ads) * (1 - this.sprintW) : 0;
+    // Breathing fades out with ADS: the v3 sights sit 7-55 cm from the eye, so any residual
+    // pivot translation would walk the Sight node off the reticle (marks it 13 px at 7 cm).
+    const breatheY = Math.sin(time * 1.7) * 0.0022 * (1 - ads);
+    const breathePitch = Math.sin(time * 1.1) * 0.0035 * (1 - ads);
 
     // Reveal during the 250 ms camera dolly: the gun rises into frame.
     const rise = (1 - smoothstep(0, 1, clamp(reveal, 0, 1))) * 0.42;
@@ -903,32 +905,36 @@ export class FirstPersonViewModel {
       bobRoll - recoilYaw * 5.5 * k * this.kickYaw,
     );
 
-    // Gun pose: hip <-> ADS layout (sight-centred), reload tilt, recoil position.
+    // Gun pose: hip <-> ADS layout (Sight-centred), sprint carry, reload tilt, recoil position.
     if (gun) {
       const spec = GUN_VIEW[weaponId];
-      const adsPoseNow = GUN_ADS[weaponId];
+      const adsPoseNow = gun.ads;
       let reloadW = 0;
-      let reloadE = 0;
+      let magE = 0;
+      let handOnMag = 0;
       if (p.reloading) {
         const pr = clamp(1 - p.reloadTimer / def.reloadTime, 0, 1);
         reloadW = Math.sin(Math.PI * pr);
-        reloadE = smoothstep(0.08, 0.3, pr) * (1 - smoothstep(0.62, 0.9, pr));
+        // Reach (0..0.16), magazine out and back in (0.16..0.86), hand returns to the fore-end.
+        magE = smoothstep(0.16, 0.34, pr) * (1 - smoothstep(0.64, 0.86, pr));
+        handOnMag = smoothstep(0, 0.14, pr) * (1 - smoothstep(0.86, 1, pr));
       }
-      const px = lerp3(spec.hipPos[0], adsPoseNow.pos[0], ads);
-      const py = lerp3(spec.hipPos[1], adsPoseNow.pos[1], ads);
-      const pz = lerp3(spec.hipPos[2], adsPoseNow.pos[2], ads);
+      const sw = this.sprintW;
+      const px = lerp3(spec.hipPos[0], adsPoseNow.pos[0], ads) + spec.sprintPos[0] * sw;
+      const py = lerp3(spec.hipPos[1], adsPoseNow.pos[1], ads) + spec.sprintPos[1] * sw;
+      const pz = lerp3(spec.hipPos[2], adsPoseNow.pos[2], ads) + spec.sprintPos[2] * sw;
       // Reload: roll clockwise (the magazine swings up toward the centre), lift and push the gun
       // back a little so the magazine, the support hand and the well stay in view, clear of the
       // HUD panel, even when the magazine drops straight down (drop-style reloads).
       this.weaponPivot.position.set(
-        px - 0.06 * reloadW + this.swayYaw * 0.05,
+        px - 0.07 * reloadW + this.swayYaw * 0.05,
         py + 0.13 * reloadW,
         pz + 0.06 * this.swapDip - 0.12 * reloadW,
       );
       this.weaponPivot.rotation.set(
-        lerp3(spec.hipRot[0], adsPoseNow.rot[0], ads) - 0.1 * reloadW + recoilPitch * 0.9 * k,
-        lerp3(spec.hipRot[1], adsPoseNow.rot[1], ads) + 0.06 * reloadW,
-        lerp3(spec.hipRot[2], adsPoseNow.rot[2], ads) - 0.4 * reloadW,
+        lerp3(spec.hipRot[0], adsPoseNow.rot[0], ads) - 0.12 * reloadW + recoilPitch * 0.9 * k + spec.sprintRot[0] * sw,
+        lerp3(spec.hipRot[1], adsPoseNow.rot[1], ads) + 0.1 * reloadW + spec.sprintRot[1] * sw,
+        lerp3(spec.hipRot[2], adsPoseNow.rot[2], ads) - 0.5 * reloadW + spec.sprintRot[2] * sw,
       );
       this.weaponPivot.scale.setScalar(spec.scale);
 
@@ -941,11 +947,13 @@ export class FirstPersonViewModel {
         // Unlike the third-person clip, the first-person magazine stays visible: the support
         // hand carries it out and back for the whole reload, so it must never vanish mid-grip.
         gun.magazine.visible = true;
+        // First-person travel is shorter than the third-person clip so the magazine and the
+        // hand carrying it stay inside the frame at 55° FOV.
         if (gun.magStyle === "drop") {
-          gun.magazine.position.y -= 0.32 * reloadE;
-          gun.magazine.rotation.x += 0.35 * reloadE;
+          gun.magazine.position.y -= 0.24 * magE;
+          gun.magazine.rotation.x += 0.3 * magE;
         } else {
-          gun.magazine.position.x += 0.24 * reloadE;
+          gun.magazine.position.x += 0.2 * magE;
         }
       }
       if (gun.barrelLoad) {
@@ -958,26 +966,31 @@ export class FirstPersonViewModel {
       this.attachFlash(gun.muzzle);
       this.flashMesh.position.set(0, 0, 0);
 
-      // Hands: trigger hand on the grip; support hand on the fore-end, or on the magazine node
-      // itself for the whole reload (its live position, so the hand follows every frame).
-      this.placeArm(this.armRight, spec.grip, RIGHT_ARM);
+      // Hands: trigger hand on the grip; support hand under the fore-end (following the pump
+      // when it racks), or locked to the live Magazine node for the whole magazine swap.
+      this.placeArm(this.armRight, spec.grip, spec.right);
       let lx = spec.fore[0];
       let ly = spec.fore[1];
       let lz = spec.fore[2];
-      if (reloadE > 0 && gun.magazine) {
-        this.magazineHoldPoint(gun.magazine, magPoint);
-        const drop = gun.magStyle === "drop";
-        const hold = drop ? MAG_HOLD_DROP : MAG_HOLD_PULL;
-        magPoint.x += hold[0];
-        magPoint.y += hold[1];
-        magPoint.z += hold[2];
-        // Blend around the side of the receiver instead of through it.
-        magPoint.x += (drop ? -1 : 1) * 0.06 * Math.sin(Math.PI * reloadE);
-        lx += (magPoint.x - lx) * reloadE;
-        ly += (magPoint.y - ly) * reloadE;
-        lz += (magPoint.z - lz) * reloadE;
+      if (gun.pump) lz += gun.pump.position.z - gun.pumpRestZ;
+      let leftSpec: ArmSpec = spec.left;
+      if (handOnMag > 0) {
+        if (gun.magazine) {
+          this.magazineHoldPoint(gun.magazine, magPoint);
+          magPoint.x += spec.magHold[0];
+          magPoint.y += spec.magHold[1];
+          magPoint.z += spec.magHold[2];
+          // Swing out around the left of the receiver instead of through it.
+          const arc = Math.sin(Math.PI * handOnMag);
+          magPoint.x -= 0.05 * arc;
+          magPoint.y -= 0.04 * arc;
+          lx += (magPoint.x - lx) * handOnMag;
+          ly += (magPoint.y - ly) * handOnMag;
+          lz += (magPoint.z - lz) * handOnMag;
+        }
+        leftSpec = lerpArmSpec(spec.left, spec.leftReload, handOnMag);
       }
-      this.placeArm(this.armLeft, [lx, ly, lz], LEFT_ARM);
+      this.placeArm(this.armLeft, [lx, ly, lz], leftSpec);
     }
 
     // Melee pose: procedural wind-up and sweep, scissor blades open and snap shut at the hit frame.
@@ -1028,7 +1041,7 @@ export class FirstPersonViewModel {
         this.flashTimer = 0;
         this.flashMesh.visible = false;
       } else {
-        const scale = FLASH_SCALES[def.model as VmGunId] ?? 1;
+        const scale = FLASH_SCALES[def.model] ?? 1;
         this.flashMesh.scale.setScalar(this.flashBase * scale * (0.7 + this.flashTimer * 9));
         this.flashMesh.rotation.z = this.flashRot;
       }
@@ -1065,9 +1078,10 @@ export class FirstPersonViewModel {
     }
     x.normalize();
     const y = armY.crossVectors(z, x);
-    const wristX = hold[0] - x.x * HOLD_LOCAL[0] - z.x * HOLD_LOCAL[2];
-    const wristY = hold[1] - x.y * HOLD_LOCAL[0] - z.y * HOLD_LOCAL[2];
-    const wristZ = hold[2] - x.z * HOLD_LOCAL[0] - z.z * HOLD_LOCAL[2];
+    const H = arm.hold;
+    const wristX = hold[0] - x.x * H[0] - z.x * H[2];
+    const wristY = hold[1] - x.y * H[0] - z.y * H[2];
+    const wristZ = hold[2] - x.z * H[0] - z.z * H[2];
     arm.lower.position.set(wristX, wristY, wristZ);
     armBasis.makeBasis(x, y, z);
     arm.lower.quaternion.setFromRotationMatrix(armBasis);
@@ -1102,8 +1116,8 @@ export class FirstPersonViewModel {
 
   /**
    * Free viewmodel resources. Each item has exactly one owner: rigMaterials holds every cloned
-   * weapon rig material (guns, melee props, rifle blaster); the arm rigs own their materials and
-   * geometries; owned* holds the flash mesh and mic parts. Nothing is disposed twice.
+   * weapon rig material (guns and melee props); the arm rigs own their materials and geometries;
+   * owned* holds the flash mesh and mic parts. Nothing is disposed twice.
    */
   dispose(): void {
     this.disposed = true;
@@ -1123,4 +1137,36 @@ export class FirstPersonViewModel {
 
 function lerp3(a: number, b: number, t: number): number {
   return a + (b - a) * t;
+}
+
+function lerpVec3(a: Vec3, b: Vec3, t: number): Vec3 {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+}
+
+function lerpArmSpec(a: ArmSpec, b: ArmSpec, t: number): ArmSpec {
+  if (t <= 0) return a;
+  if (t >= 1) return b;
+  return {
+    dir: lerpVec3(a.dir, b.dir, t),
+    palm: lerpVec3(a.palm, b.palm, t),
+    upper: lerpVec3(a.upper, b.upper, t),
+  };
+}
+
+/** View spec that belongs to a gun GLB id (every gun has exactly one WeaponId). */
+function viewSpecForGun(id: GunModelId): GunViewSpec {
+  switch (id) {
+    case "talking-point":
+      return GUN_VIEW.rifle;
+    case "filibuster-smg":
+      return GUN_VIEW.smg;
+    case "exit-poll":
+      return GUN_VIEW.marksman;
+    case "red-tape":
+      return GUN_VIEW.redtape;
+    case "pork-barrel":
+      return GUN_VIEW.porkbarrel;
+    case "wave-scattergun":
+      return GUN_VIEW.scattergun;
+  }
 }

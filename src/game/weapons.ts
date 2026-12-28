@@ -2,8 +2,14 @@ import { scattergunNameFor, type Team } from "../data/roster";
 
 export type WeaponId = "rifle" | "smg" | "marksman" | "redtape" | "scattergun" | "porkbarrel";
 
-/** GLB files under public/models/ (built by Claude in Blender, v2 detailed guns). */
-export type GunModelId = "filibuster-smg" | "exit-poll" | "red-tape" | "pork-barrel" | "wave-scattergun";
+/** GLB files under public/models/ (built by Claude in Blender, v3 guns with Sight nodes). */
+export type GunModelId =
+  | "talking-point"
+  | "filibuster-smg"
+  | "exit-poll"
+  | "red-tape"
+  | "pork-barrel"
+  | "wave-scattergun";
 
 export type MeleeSkinId = "letter-opener" | "golden-scissors" | "executive-pen";
 
@@ -45,8 +51,8 @@ export interface WeaponDef {
   tracerWidth: number;
   /** Aim zoom factor on the base FOV (0.8 is the classic aim zoom). */
   aimFovMult: number;
-  /** Which GLB model draws in hand ("rifle" uses the operative's built-in blaster). */
-  model: "rifle" | GunModelId;
+  /** Which GLB model draws in hand (every gun, including the Talking Point Rifle, is a GLB). */
+  model: GunModelId;
   fireSfx: WeaponFireSfx;
   projectile: "none" | "tape" | "barrel";
   /** Power weapon: picked up from the Town Hall pad, temporary slot-1 replacement. */
@@ -87,7 +93,7 @@ export const RIFLE: WeaponDef = {
   tracer: [1.0, 0.9, 0.72],
   tracerWidth: 1.35,
   aimFovMult: 0.8,
-  model: "rifle",
+  model: "talking-point",
   fireSfx: "rifle",
   projectile: "none",
   power: false,

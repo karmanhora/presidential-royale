@@ -4,12 +4,12 @@ import type { Team } from "../../data/roster";
 import type { GunModelId, MeleeModelId } from "../weapons";
 
 /**
- * Weapon GLB loader (built by Claude in Blender, v2 detailed guns + melee props).
+ * Weapon GLB loader (built by Claude in Blender, v3 detailed guns + melee props).
  *
  * Files live in public/models/ and are served from the site root. Every rig clones the cached
  * template and clones the materials so the team tint, the environment map and any per-rig state
  * (Redacted Files ghosting) stay local. Node handles (Muzzle, Magazine, Pump, TapeRoll,
- * BarrelLoad, Blade_A/B, Tip) are looked up by name from the scene graph; no position is
+ * BarrelLoad, Sight, Blade_A/B, Tip) are looked up by name from the scene graph; no position is
  * hard-coded from the v1 models.
  */
 
@@ -19,6 +19,7 @@ export const GUN_QUAT: readonly [number, number, number, number] = [-0.6645, 0.2
 export const MELEE_QUAT: readonly [number, number, number, number] = [-0.9397, 0, -0.342, 0];
 
 const GUN_FILE: Record<GunModelId, string> = {
+  "talking-point": "weapon-talking-point.glb",
   "filibuster-smg": "weapon-filibuster-smg.glb",
   "exit-poll": "weapon-exit-poll.glb",
   "red-tape": "weapon-red-tape.glb",
@@ -33,6 +34,7 @@ const MELEE_FILE: Record<MeleeModelId, string> = {
 };
 
 export const GUN_IDS: readonly GunModelId[] = [
+  "talking-point",
   "filibuster-smg",
   "exit-poll",
   "red-tape",
@@ -61,6 +63,8 @@ export interface GunRig {
   readonly tapeRoll: THREE.Object3D | null;
   readonly tapeRestRotX: number;
   readonly barrelLoad: THREE.Object3D | null;
+  /** v3 sight node: the sighting point the ADS camera sits behind (REPORT.md table). */
+  readonly sight: THREE.Object3D | null;
   readonly materials: THREE.Material[];
   /** Magazine removal style: drops along -Y or pulls out along +X (WEAPONS_REPORT.md). */
   readonly magStyle: "drop" | "pull";
@@ -83,6 +87,7 @@ interface WeaponTemplate {
 }
 
 const GUN_MAG_STYLE: Record<GunModelId, "drop" | "pull"> = {
+  "talking-point": "drop",
   "filibuster-smg": "drop",
   "exit-poll": "drop",
   "red-tape": "drop",
@@ -145,7 +150,7 @@ export function loadMeleeTemplate(id: MeleeModelId): Promise<WeaponTemplate> {
   return loadTemplate(id, MELEE_FILE[id]);
 }
 
-/** Fetch all eight weapon GLBs once; rigs attach each model as soon as its template resolves. */
+/** Fetch all nine weapon GLBs once; rigs attach each model as soon as its template resolves. */
 export function preloadWeaponModels(): Promise<void> {
   const jobs: Promise<unknown>[] = [];
   for (const id of GUN_IDS) jobs.push(loadGunTemplate(id).catch(() => undefined));
@@ -190,6 +195,7 @@ export function cloneWeaponMaterial(
 function cloneWithMaterials(
   template: WeaponTemplate,
   team: Team,
+  envIntensity: number,
 ): { scene: THREE.Object3D; materials: THREE.Material[] } {
   const scene = template.root.clone(true);
   const mine = teamWordOf(team);
@@ -198,7 +204,7 @@ function cloneWithMaterials(
   const cloneMat = (source: THREE.Material): THREE.Material => {
     const existing = cloned.get(source);
     if (existing) return existing;
-    const mat = cloneWeaponMaterial(source, weaponEnv, 0.95);
+    const mat = cloneWeaponMaterial(source, weaponEnv, envIntensity);
     cloned.set(source, mat);
     materials.push(mat);
     return mat;
@@ -229,10 +235,14 @@ function cloneWithMaterials(
   return { scene, materials };
 }
 
-/** Build a gun rig from the cached template. Returns null while the template is still loading. */
-export function buildGunRigFromTemplate(template: WeaponTemplate, team: Team): GunRig {
+/**
+ * Build a gun rig from the cached template. `envIntensity` defaults to 0.95 (third-person and
+ * loadout rigs); the first-person viewmodel passes 0.55 for the cream-white Talking Point so its
+ * receiver keeps its shading when it sits 36 cm from the eye at full ADS.
+ */
+export function buildGunRigFromTemplate(template: WeaponTemplate, team: Team, envIntensity = 0.95): GunRig {
   const id = template.id as GunModelId;
-  const { scene, materials } = cloneWithMaterials(template, team);
+  const { scene, materials } = cloneWithMaterials(template, team, envIntensity);
   const root = new THREE.Group();
   root.name = `GunRig:${id}`;
   root.quaternion.set(GUN_QUAT[0], GUN_QUAT[1], GUN_QUAT[2], GUN_QUAT[3]);
@@ -242,6 +252,7 @@ export function buildGunRigFromTemplate(template: WeaponTemplate, team: Team): G
   const pump = scene.getObjectByName("Pump") ?? null;
   const tapeRoll = scene.getObjectByName("TapeRoll") ?? null;
   const barrelLoad = scene.getObjectByName("BarrelLoad") ?? null;
+  const sight = scene.getObjectByName("Sight") ?? null;
   return {
     id,
     root,
@@ -253,6 +264,7 @@ export function buildGunRigFromTemplate(template: WeaponTemplate, team: Team): G
     tapeRoll,
     tapeRestRotX: tapeRoll ? tapeRoll.rotation.x : 0,
     barrelLoad,
+    sight,
     materials,
     magStyle: GUN_MAG_STYLE[id] ?? "drop",
   };
@@ -260,7 +272,7 @@ export function buildGunRigFromTemplate(template: WeaponTemplate, team: Team): G
 
 export function buildMeleeRigFromTemplate(template: WeaponTemplate, team: Team): MeleeRig {
   const id = template.id as MeleeModelId;
-  const { scene, materials } = cloneWithMaterials(template, team);
+  const { scene, materials } = cloneWithMaterials(template, team, 0.95);
   const root = new THREE.Group();
   root.name = `MeleeRig:${id}`;
   root.quaternion.set(MELEE_QUAT[0], MELEE_QUAT[1], MELEE_QUAT[2], MELEE_QUAT[3]);

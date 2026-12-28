@@ -697,8 +697,8 @@ export class Renderer {
     // Arsenal world effects (power pad, tape, projectiles, blasts, melee slashes, specials).
     this.arsenalFx = new ArsenalWorldFx(this.scene, this.team);
 
-    // First-person viewmodel (gun GLB or built-in rifle, suit-sleeve arms, melee props, mic).
-    this.viewmodel = new FirstPersonViewModel(politician, this.weaponEnv);
+    // First-person viewmodel (v3 gun GLBs with Sight nodes, suit-sleeve arms, melee props, mic).
+    this.viewmodel = new FirstPersonViewModel(politician);
 
     // Tracer pool: one draw call for every live tracer.
     this.tracerPositions = new Float32Array(MAX_TRACERS * 6);

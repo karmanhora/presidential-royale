@@ -209,8 +209,9 @@ const RELOAD_ELBOW_SWING = 0.55;
 // the barrel runs along +Y of WeaponSocket, the tip sits at the end of the orange muzzle ring.
 const RIFLE_TIP = new THREE.Vector3(-0.047, 0.352, 0.056);
 const FLASH_SCALE_RIFLE = 0.62;
-/** Muzzle puff scale per attached GLB gun (the Wave Scattergun keeps its tuned 1.04). */
+/** Muzzle puff scale per attached GLB gun (the Talk Point keeps the blaster's 0.62). */
 const FLASH_SCALES: Record<GunModelId, number> = {
+  "talking-point": 0.62,
   "filibuster-smg": 0.82,
   "exit-poll": 1.15,
   "red-tape": 1.1,
@@ -713,33 +714,34 @@ export class GlbOperative {
   }
 
   /**
-   * Decide what the operative holds: the built-in rifle, an attached gun GLB, or (mid-swing)
-   * the melee prop. Hidden names: Blaster, Blaster_Magazine, Blaster_Stripe_Red/Blue and every
-   * gun rig except the one in hand.
+   * Decide what the operative holds: an attached gun GLB (v3, all six guns including the
+   * Talking Point Rifle), or (mid-swing) the melee prop. The operative's built-in Blaster,
+   * Blaster_Magazine and stripe meshes stay hidden; they show only for the Talking Point
+   * while its GLB is still loading (first frames after spawn), so the hand is never empty.
    */
   private applyWeaponVisibility(): void {
     const mine = this.teamWord;
     const weaponId = this.inspectMode ? this.inspectWeapon : this.shownWeapon;
     const def = weaponById(weaponId);
-    const gunId: GunModelId | null = def.model === "rifle" ? null : def.model;
+    const gunId: GunModelId = def.model;
     const swinging = !this.inspectMode && this.meleeSwingOn;
-    const isRifle = gunId === null && !swinging;
+    const rig = this.gunRigs.get(gunId);
+    const useBlaster = !swinging && gunId === "talking-point" && !rig;
 
     this.accentRed.visible = mine === "Red";
     this.accentBlue.visible = mine === "Blue";
-    for (const part of this.blasterParts) part.visible = isRifle;
-    this.stripeRed.visible = mine === "Red" && isRifle;
-    this.stripeBlue.visible = mine === "Blue" && isRifle;
-    for (const [id, rig] of this.gunRigs) rig.root.visible = !swinging && gunId !== null && id === gunId;
+    for (const part of this.blasterParts) part.visible = useBlaster;
+    this.stripeRed.visible = mine === "Red" && useBlaster;
+    this.stripeBlue.visible = mine === "Blue" && useBlaster;
+    for (const [id, other] of this.gunRigs) other.root.visible = !swinging && id === gunId;
     const skin: MeleeSkinId | null = this.inspectMode ? null : this.meleeSkinNow;
-    for (const [id, rig] of this.meleeRigs) rig.root.visible = swinging && id === skin;
+    for (const [id, other] of this.meleeRigs) other.root.visible = swinging && id === skin;
 
-    const rig = gunId !== null ? this.gunRigs.get(gunId) : undefined;
-    const anchor = swinging ? this.rifleMuzzle : rig && rig.muzzle ? rig.muzzle : this.rifleMuzzle;
+    const anchor = swinging || !rig || !rig.muzzle ? this.rifleMuzzle : rig.muzzle;
     if (this.flashMesh.parent !== anchor) anchor.add(this.flashMesh);
     this.flashAnchor = anchor;
     this.flashMesh.position.set(0, 0, 0);
-    this.flashSlotScale = gunId !== null && !swinging ? FLASH_SCALES[gunId] ?? 1 : FLASH_SCALE_RIFLE;
+    this.flashSlotScale = !swinging && rig ? FLASH_SCALES[gunId] ?? 1 : FLASH_SCALE_RIFLE;
   }
 
   /** Loadout inspect stage: which gun (and melee skin) the operative holds on the turntable. */
@@ -1024,8 +1026,8 @@ export class GlbOperative {
   private updateWeaponRig(p: PlayerState | null, time: number): void {
     const weaponId = this.inspectMode ? this.inspectWeapon : this.shownWeapon;
     const def = weaponById(weaponId);
-    const gunId: GunModelId | null = def.model === "rifle" ? null : def.model;
-    const rig = gunId ? this.gunRigs.get(gunId) : undefined;
+    const gunId: GunModelId = def.model;
+    const rig = this.gunRigs.get(gunId);
     const inMatch = p !== null && !this.inspectMode;
     if (rig && rig.root.visible) {
       const kick = inMatch ? clamp(p.muzzleKick, 0, 1) : 0;
