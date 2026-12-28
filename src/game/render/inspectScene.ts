@@ -3,8 +3,9 @@ import type { Politician } from "../../data/roster";
 import { OperativeRig } from "./operative";
 
 /**
- * Loadout inspect preview: renders the real in-game operative into a transparent
- * canvas. Loaded lazily (dynamic import) so Three.js stays out of the entry chunk.
+ * Loadout inspect preview: renders the selected president's GLB operative into a transparent
+ * canvas. Loaded lazily (dynamic import) so Three.js stays out of the entry chunk. Each
+ * candidate's GLB is fetched only when that candidate is selected (the loader caches it).
  */
 
 export interface InspectSceneHandle {
@@ -12,16 +13,16 @@ export interface InspectSceneHandle {
   setPolitician(politician: Politician): void;
   /** Target rotation in degrees. The scene eases toward it. */
   setRotation(yawDeg: number, pitchDeg: number): void;
-  /** Freeze the idle breathing loop and render only on change. */
+  /** Freeze the idle loop and render only on change. */
   setReducedMotion(reduced: boolean): void;
   dispose(): void;
 }
 
 const DEG = Math.PI / 180;
-// Figure height and placement: 1.85 m figure fills ~60% of the stage height with its
+// Figure height and placement: the ~1.80 m GLB fills ~60% of the stage height with its
 // feet on the shadow disc, above the stage nameplate.
-const LOOK_AT_Y = 0.78;
-const CAMERA_POS = new THREE.Vector3(-0.92, 1.3, 6.76);
+const LOOK_AT_Y = 0.84;
+const CAMERA_POS = new THREE.Vector3(-0.92, 1.34, 6.6);
 
 function makeContactShadowTexture(): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
@@ -96,7 +97,7 @@ export function createInspectScene(
 
   // Contact shadow disc grounds the figure on the transparent stage.
   const shadowTexture = makeContactShadowTexture();
-  const shadowGeo = new THREE.PlaneGeometry(2.5, 1.56);
+  const shadowGeo = new THREE.PlaneGeometry(2.4, 1.5);
   const shadowMat = new THREE.MeshBasicMaterial({
     map: shadowTexture,
     transparent: true,
@@ -110,9 +111,8 @@ export function createInspectScene(
   shadow.renderOrder = -1;
   scene.add(shadow);
 
-  let rig = new OperativeRig(politician);
-  rig.nameplate.visible = false;
-  scene.add(rig.root);
+  let rig: OperativeRig | null = null;
+  let serial = 0;
 
   let targetYaw = 0;
   let targetPitch = 0;
@@ -126,7 +126,7 @@ export function createInspectScene(
   let last = performance.now();
 
   const renderFrame = (): void => {
-    rig.updateInspect(yaw, pitch, time);
+    if (rig) rig.updateInspect(yaw, pitch, time);
     renderer.render(scene, camera);
   };
 
@@ -187,15 +187,34 @@ export function createInspectScene(
   };
   document.addEventListener("visibilitychange", onVisibility);
 
+  // GLB only on this stage: the figure is empty for the few frames a new candidate's GLB is in flight.
+  const showPolitician = (next: Politician): void => {
+    if (disposed) return;
+    const mine = ++serial;
+    const candidate = new OperativeRig(next, { fallback: false });
+    void candidate.ready.then((status) => {
+      if (disposed || mine !== serial) {
+        candidate.dispose();
+        return;
+      }
+      if (status !== "glb") {
+        candidate.dispose();
+        return;
+      }
+      if (rig) {
+        scene.remove(rig.root);
+        rig.dispose();
+      }
+      rig = candidate;
+      scene.add(rig.root);
+      renderFrame();
+    });
+  };
+
   const handle: InspectSceneHandle = {
     setPolitician(next: Politician): void {
       if (disposed) return;
-      scene.remove(rig.root);
-      rig.dispose();
-      rig = new OperativeRig(next);
-      rig.nameplate.visible = false;
-      scene.add(rig.root);
-      resize();
+      showPolitician(next);
     },
     setRotation(yawDeg: number, pitchDeg: number): void {
       targetYaw = yawDeg * DEG;
@@ -226,13 +245,17 @@ export function createInspectScene(
     dispose(): void {
       if (disposed) return;
       disposed = true;
+      serial++;
       if (raf) cancelAnimationFrame(raf);
       raf = 0;
       resizeObserver?.disconnect();
       intersectionObserver?.disconnect();
       document.removeEventListener("visibilitychange", onVisibility);
-      scene.remove(rig.root);
-      rig.dispose();
+      if (rig) {
+        scene.remove(rig.root);
+        rig.dispose();
+        rig = null;
+      }
       shadowGeo.dispose();
       shadowMat.dispose();
       shadowTexture.dispose();
@@ -240,6 +263,7 @@ export function createInspectScene(
     },
   };
 
+  showPolitician(politician);
   resize();
   renderFrame();
   requestFrame();

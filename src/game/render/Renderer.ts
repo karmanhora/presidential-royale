@@ -317,6 +317,9 @@ export class Renderer {
   // Meme layer: pickup pads, Sleepy Grenade, Zzz clouds, Filibuster bubbles, Fact-Check Shield.
   private readonly memeFx: MemeWorldFx;
 
+  // Scratch for snapping tracer starts to the barrel tip in hand.
+  private readonly muzzleScratch = new THREE.Vector3();
+
   // Pooled tracers.
   private readonly tracers: TracerSlot[] = [];
   private readonly tracerNext = { index: 0 };
@@ -562,12 +565,11 @@ export class Renderer {
     }
     if (this.dummyBoard.instanceColor) this.dummyBoard.instanceColor.needsUpdate = true;
 
-    // Campaign operative: segmented low-poly character with both blasters.
+    // Campaign operative: the selected president's GLB (the primitive fallback only covers the load).
     const teamColor = new THREE.Color(TEAM_HEX[this.team]);
     this.operative = new OperativeRig(politician);
     this.scene.add(this.operative.root);
-    const nameplate = (this.operative as unknown as { nameplate?: THREE.Sprite }).nameplate;
-    if (nameplate) this.scene.add(nameplate);
+    this.scene.add(this.operative.nameplate);
 
     // Q ability rally ring.
     this.abilityMaterial = new THREE.MeshBasicMaterial({
@@ -834,6 +836,13 @@ export class Renderer {
     slot.fx = event.fromX;
     slot.fy = event.fromY;
     slot.fz = event.fromZ;
+    // Every tracer leaves the player's weapon: start it at the real barrel tip of the GLB blaster
+    // (slot 1) or the attached Wave Scattergun (slot 2). The sim's own estimate covers the load.
+    if (this.operative.getMuzzleWorld(this.muzzleScratch)) {
+      slot.fx = this.muzzleScratch.x;
+      slot.fy = this.muzzleScratch.y;
+      slot.fz = this.muzzleScratch.z;
+    }
     slot.tx = event.toX;
     slot.ty = event.toY;
     slot.tz = event.toZ;
@@ -1169,6 +1178,15 @@ export class Renderer {
     return this.operative.getDebug(this.camera);
   }
 
+  /** Presentation-only knockout preview for QA and the future respawn flow. No gameplay effect. */
+  debugPlayKnockout(): boolean {
+    return this.operative.playKnockout();
+  }
+
+  debugResetKnockout(): boolean {
+    return this.operative.resetKnockout();
+  }
+
   cameraPoseForDebug(): CameraPose {
     return {
       x: this.camera.position.x,
@@ -1196,6 +1214,7 @@ export class Renderer {
         mat.dispose();
       }
     });
+    this.operative.dispose();
     this.renderer.dispose();
   }
 }

@@ -607,8 +607,9 @@ function updateCamera(sim: SimulationState, dt: number, snap: boolean): void {
   // (blended by crouchBlend) so every posture stays in the band.
   const halfBase = (sim.baseFov * Math.PI) / 360;
   const halfAim = (sim.baseFov * 0.8 * Math.PI) / 360;
-  const standDist = p.aiming ? 5.35 : p.sprinting ? 5.15 : 5.51;
-  const heightDist = lerp(standDist, p.sliding ? 5.3 : 5.0, p.crouchBlend);
+  // Re-tuned for the 1.80 m GLB operative (the 1.86 m primitive used 5.35/5.15/5.51 and 5.3/5.0).
+  const standDist = p.aiming ? 5.1 : p.sprinting ? 4.95 : 5.24;
+  const heightDist = lerp(standDist, p.sliding ? 5.3 : 4.75, p.crouchBlend);
   const rawDist = heightDist / Math.tan(p.aiming ? halfAim : halfBase);
   const pivotX = p.x + rx * shoulder;
   const pivotZ = p.z + rz * shoulder;

@@ -2,7 +2,7 @@
 
 A satirical, fan-made third-person arcade shooter that runs in the browser. You pick a parody candidate, drop into a suburban arena called Maple Heights, and shoot it out with target dummies. It is a work of parody: any resemblance to actual presidents is purely coincidental and extremely funny.
 
-M0 is a **field test** for the Run 1.5 art pass: stylised-realism characters, weapons, environment and lighting built from primitives and canvas textures, plus a fully synthesized sound layer and a meme pickup layer. It checks movement, aiming, weapons, camera, character, HUD, sound and the meme items. It is not a finished game yet.
+M0 is a **field test** for the Run 1.5 art pass: environment, weapons and lighting built from primitives and canvas textures, a fully synthesized sound layer, a meme pickup layer, and the **GLB operative integration** — four rigged, animated president models that now replace the earlier primitive operative. It checks movement, aiming, weapons, camera, character, HUD, sound and the meme items. It is not a finished game yet.
 
 ## Screenshots
 
@@ -17,7 +17,7 @@ M0 is a **field test** for the Run 1.5 art pass: stylised-realism characters, we
 | <img src="screenshots/meme-banner-split-1366.png" alt="Split-screen knockout gag: AT THE RALLY against AT THE RALLY (derogatory)" width="440"> | <img src="screenshots/taunt-read-bill-1366.png" alt="Deadpan reading taunt: operative with a tiny book and a speech bubble reading I will read the bill now. It is very long." width="440"> |
 | *Knockout gag: the split-screen comparison banner.* | *Taunt: deadpan reading of the bill.* |
 
-All 45 captures are in [`screenshots/`](screenshots): 29 refreshed captures (four identities aiming and from the front, fire, hit, reload, swap, sprint, slide, crouch, HUD, pause, settings, how-to-play, and 1920×1080 versions) plus 16 new ones (pickup pads, held item, each of the six meme items, the three knockout banners, the knockout feed and the four taunts).
+All 46 captures are in [`screenshots/`](screenshots): 30 refreshed captures with the GLB operatives (the loadout inspect stage for Grump, Byden, Shrub and O'Bama at 1366×768 and 1920×1080; four identities aiming and from the front; fire, hit, reload mid-swap, swap, sprint, slide, crouch; HUD, pause, settings, how-to-play; the knockout hold; and 1920×1080 arena and pause views) plus 16 meme-layer captures (pickup pads, held item, each of the six meme items, the three knockout banners, the knockout feed and the four taunts).
 
 ## Install and run
 
@@ -68,15 +68,24 @@ The pause card includes **How to play**, mouse sensitivity, field of view (65°�
 
 - **One arena:** Maple Heights, a three-lane suburb with ramps, a rooftop lane, Town Hall, the Library, the Diner, and the Red and Blue HQ plazas. The HUD shows five districts. Layout, lanes, district positions and collision are unchanged from M0, except that the two HQ canopy columns are now solid.
 - **Loadout screen:** four parody candidates — Ronald Grump and George Shrub (Red), Joel Byden and Barry O'Bama (Blue) — and three campaign classes (Hype Machine, Union Boss, Attack Dog). Campaign mode is visible but locked ("Later").
-- **Operative (Run 1.5):** one shared 3D design for both teams, about six heads tall (≈1.85–1.88 m). Dark charcoal-navy suit with lapels, jacket opening, belt line, trouser creases and gloss dress shoes; cream shirt; team colour appears only on the tie, the left armband and a small lapel pin. Each candidate has a distinct skin tone and hair style — Grump (swept blond quiff, very long red tie), Shrub (neat gray hair), Byden (white hair, glasses, blue tie), O'Bama (short dark hair, blue tie). Faces use simple primitive features (eyes, brows, nose, mouth, ears), not portraits.
-- **Loadout inspect stage:** the same 3D operative renders live in the right-hand panel and turns as you drag it (or with the arrow keys). It holds the cream blaster in both hands. The old flat cartoon figure is removed.
-- **Hands and weapons:** two-hand hold in every pose — trigger hand on the grip, support hand under the barrel, built with a two-bone arm IK and a fixed hand reach. No floating weapon and no hand through the weapon.
-- **Third-person camera:** over-the-shoulder view. The operative sits left of the crosshair and covers 18.0% of screen height when idle and 18.3–18.5% when aiming. The camera pulls in near walls and collides with the HQ canopy columns. A small team nameplate floats above the operative.
-- **Procedural animation:** idle breathing; run and sprint cycles with hip sway, shoulder counter-rotation and a stabilised head; a landing dip after jumps; crouch; slide; an aim pose with cheek-side alignment; recoil that moves the shoulders; a reload with a visible magazine swap (old magazine drops away, the hand fetches a fresh one from the belt and seats it); a weapon swap swing; and planted feet through a two-bone leg IK so there is no foot skating at walk or sprint speed.
-- **Two weapons** (stats unchanged), rebuilt as cream foam blasters with body panels, barrel, grip, magazine, sight, team-colour stripe, and an orange safety tip:
+- **Operative (GLB pack):** each candidate is a separate rigged GLB model — Ronald Grump, George Shrub, Joel Byden and Barry O'Bama — loaded from `public/models/operative-<key>.glb`. Each is about 1.80 m tall, Y-up, facing −Z with the origin at the feet, about 10k triangles (9,444–9,956 drawn with one team colour), 34 bones, 14 animation clips at 30 fps, five vertex-coloured materials (`M_Matte`, `M_Skin`, `M_Gloss`, `Team_Red`, `Team_Blue`) and no textures. Look per candidate: Grump (blond swept quiff, long red tie), Shrub (grey hair, red tie), Byden (white hair, glasses, blue tie), O'Bama (short dark hair, blue tie). The pack ships both team accents visible on every file; the game hides `TeamAccent_Red` and `Blaster_Stripe_Red` on Blue candidates and `TeamAccent_Blue` and `Blaster_Stripe_Blue` on Red candidates, and sets `frustumCulled = false` on every mesh.
+- **Loading:** the chosen candidate's GLB is the only operative model fetched for the arena. The other candidates load lazily when you select them on the loadout screen (templates are cached). Each GLB is meshopt-compressed: 1.66–1.69 MB raw → 464–467 KB each (117–119 KB gzipped, 72% smaller), decoded by Three's meshopt decoder; clips, bones and bounds are unchanged. The old primitive operative remains only as a loading/failure fallback: it shows while a GLB is still in flight or when a GLB fails to load, and is removed and disposed as soon as the GLB is in.
+- **Loadout inspect stage:** the same GLB renders live in the right-hand panel in its idle pose and turns as you drag it (or with the arrow keys). The stage is GLB-only: the previous candidate stays on screen for the few frames a newly selected candidate's GLB is in flight (the stage is empty only on first mount), and it never falls back to the primitive.
+- **Weapons:** the GLB blaster is the Talking Point Rifle. For slot 2 the game hides the GLB blaster (the `Blaster` meshes, `Blaster_Magazine` and the team stripe) and attaches a copy of the procedural Wave Scattergun geometry (the same design as the primitive rig's slot 2) to the `WeaponSocket` bone at 0.5 scale with its barrel on the socket bore, so it follows the `idle`, `run`, `sprint`, `aim_idle`, `fire` and `reload` clips. The scattergun's magazine is attached to the `BlasterMag` bone, so the reload clip moves it. The muzzle position comes from the real barrel tip in both slots: a point on the `WeaponSocket` bone at the rifle muzzle, and a point on the scattergun's own barrel end. Tracers start at that tip and the confetti puff is parented to the active tip.
   - **Talking Point Rifle** — automatic, 24-round magazine, 96 in reserve, long range.
   - **Wave Scattergun** (Red Wave / Blue Wave by team) — semi-auto, 6 shells, 9 pellets per shot, strong knockback at close range, 30 in reserve.
-  - Muzzle flash is a confetti puff. Tracers and confetti hit bursts are unchanged.
+  - Weapon stats, spread, recoil and swap times are unchanged.
+- **Animation state machine:** clips are driven from the existing game state with crossfades:
+  - `idle` / `run` / `sprint` by ground speed; `timeScale = speed / clip speed` (run 3.23 m/s, sprint 4.54 m/s; clamped 0.6–1.9 and 0.75–2.0).
+  - Aiming: `aim_idle` when standing or slow; `aim_walk` (0.81 m/s, timeScale clamped 0.5–2.0) for slow aim movement (below 1.6 m/s); above 1.6 m/s while aiming the legs come from `run` and the torso from a masked `aim_idle`, so fast aim movement does not foot-skate on the 0.81 m/s clip. While crouched, airborne or landing, the same masked `aim_idle` upper body layers over the crouch / jump / land legs, so aiming still shoulders the rifle.
+  - `fire` plays as a 0.333 s upper-body overlay that starts and ends on the aim pose, so firing while standing or moving works. `reload` is an upper-body overlay synced to the simulation's reload timer across the 1.8 s clip (paused and seeked; 1.35 s rifle, 1.65 s scattergun) with a small body twist at mid-reload so the left-hip magazine swap is visible from the rear camera.
+  - `crouch` (hold), `slide` (1.0 s clip driven by the sim's slide timer, holds its end pose until the slide ends), `jump` (LoopOnce, held while airborne) → `land` (0.5 s, only when the landing speed is below 1.6 m/s).
+  - `knockout` (LoopOnce, holds, with the 12-bone confetti burst). The player has no knockout state in M0, so the knockout clip is exposed as a presentation-only preview hook (`debugPlayKnockout()` / `debugResetKnockout()`); reset stops every action on the mixer before re-arming, so the held confetti does not blend back into the body.
+  - Taunts: `taunt_wave` and `taunt_dance` are the GLB clips (the dance clip hides the blaster through the `WeaponSocket` scale, as authored). Point-and-laugh and read-the-bill stay procedural on top of `idle` (pointing arm and chuckle bounce; book prop, left-arm pose and the speech bubble).
+  - Masks: each base clip is split into a lower-body mask (hips, legs, feet) and an upper-body mask (spine, chest, neck, head, arms, hands, `WeaponSocket`, `BlasterMag`, `LeftHandIK_Target`). Overlay clips use only the upper mask and take `1 − overlay weight` of the base upper weight; the base lower body keeps driving the legs.
+  - Only forward locomotion exists in the pack. While aiming or sliding the operative faces the aim (slide) direction and strafing/backpedalling reuse `run` / `aim_walk`; otherwise it faces its movement direction, so walking toward the camera turns the operative to face the camera. Gameplay is unchanged.
+- **Third-person camera:** over-the-shoulder view, re-tuned for the 1.80 m GLB operative (stand distance 5.24 m, aim 5.10 m, sprint 4.95 m, crouch 4.75 m, slide 5.3 m). The operative sits left of the crosshair (centre at 0.44–0.46 of screen width) and covers 17.5–18.0% of screen height when idle and 17.3–17.7% when aiming in the open. The camera still pulls in near walls and collides with the HQ canopy columns. A small team nameplate sprite floats above the head (2.1 m above the feet).
+- **Meme effects on the GLB operative:** the redaction bars and the laser-eye beams/halo are parented to the `Head` bone; Redacted Files sets every GLB material (and the scattergun's) to transparent, opacity 0.4 and `depthWrite = false` for the duration and restores opaque sorting afterwards, and a redacted nameplate bar is drawn over the nameplate. The Debate Mic prop, read-the-bill book, speech bubble, starburst and speed lines are child meshes of the operative rig. Sleepy Grenade, Fact-Check Shield and Filibuster Beam are world effects and are unchanged.
 - **Environment (Run 1.5):** procedural canvas textures for asphalt (with wear), sidewalk slabs, brick, roof shingles, stucco, grass and road markings; buildings with window frames, mixed warm and cool glass, doors, awnings, cornices, chimneys and porches; Town Hall with columns, steps, clock, flag poles and team-neutral bunting; yard signs with fictional slogans ("GRUMP 270", "SHRUB ON MAIN STREET", "BYDEN FOR MAPLE HEIGHTS", "O'BAMA THE ORATOR", "VOTE HERE", "POLLING PLACE"); ballot crates; TURN OUT campaign buses at each HQ; a Maple Heights News van; benches, planters, hydrants, bins, mailboxes and streetlights; layered trees; and four parked cars as set dressing. The rooftop ramp now reads as a roof-access structure with side walls, handrails and ROOF ACCESS signs. The stray floating black posts are gone.
 - **Lighting (Run 1.5):** dusk gradient sky with a sun disc and glow, stronger hemisphere fill, a warm key light with PCF soft shadows, a cool rim light, emissive warm windows and streetlights with ground glow pools, and contact shadows under props and characters.
 - **Target dummies:** 10 fixed dummies. They flash, wobble, burst confetti when hit and pop on a knockout, then respawn after a short delay. There is no blood.
@@ -119,7 +128,7 @@ Glowing pickup pads sit at the Library, Town Hall and Diner (on the Library side
 | **Filibuster Beam** | 2 s cone of speech bubbles that pushes dummies up to 17 m ahead. | Blah-blah synth babble and a gavel bang. |
 | **Alter-Ego Laser Eyes** | 5 s team-colour glowing eyes, head halo and speed lines. | Riser and laser zap. |
 
-- **Taunts (`T`):** point and laugh, wave, rally dance (arm-letter poses) and deadpan reading (tiny book and the speech bubble "I will read the bill now. It is very long."). Each has its own sting: a short airhorn with "ha ha" chatter blips, a crowd cheer, an original disco-ish rally sting, and a page flip with flat metronome ticks. The airhorn and cheer are volume-capped and throttled.
+- **Taunts (`T`):** point and laugh (support arm points, chuckle bounce), wave (GLB `taunt_wave` clip, a fist wave), rally dance (GLB `taunt_dance` clip with T, V, O, M arm letters; the blaster hides through the `WeaponSocket` scale) and deadpan reading (tiny book held in front of the face and the speech bubble "I will read the bill now. It is very long."). Each has its own sting: a short airhorn with "ha ha" chatter blips, a crowd cheer, an original disco-ish rally sting, and a page flip with flat metronome ticks. The airhorn and cheer are volume-capped and throttled.
 - **Knockout gags:** phone-call panels ("Knock knock." / "Who's there?" / "270."), split-screen comparison ("AT THE RALLY" / "AT THE RALLY (derogatory)"), and judge score cards (10, 9.5, "fact-check pending"). Sounds: retro phone ring and receiver click, record scratch and sad trombone, card flip and pencil scribble.
 - **Knockout feed lines:** "Grump ratio'd Byden", "Byden got fact-checked", "Shrub filibustered the timeline", "O'Bama dropped the mic." — newest first, three shown, with a small notification pop.
 - **World dressing:** six new yard signs using three new slogans, two each ("POV: the district is swinging", "270 or bust", "this town hall could have been an email"); a folding debate table on the Library lawn with a "PROVE ME WRONG-ISH" banner, tabletop mic and name card; and a slatted crate labeled "THE FILES (REDACTED)" by the Library. All are visual only and do not collide; they merge into the existing sign and prop draw buckets.
@@ -130,14 +139,14 @@ Measured at Medium quality, device pixel ratio 1, in Chrome with ANGLE Metal on 
 
 | Resolution | Frames per second | Draw calls | Triangles |
 |---|---|---|---|
-| 1366×768 | 60.1 | 79 | 98,735 |
-| 1920×1080 | 60.0 | 79 | 98,735 |
+| 1366×768 | 60.2 | 56 | 75,898 |
+| 1920×1080 | 60.1 | 56 | 75,898 |
 
-- Measured with Joel Byden (the heaviest operative because of the glasses). The other three candidates render 96.5k–97.0k triangles and 78 draw calls in the same refresh run.
-- Frame time is 16.6 ms in both resolutions. Budget is 60 fps and under 150 draw calls.
-- Meme effects are pooled and add at most 8 draw calls in the scripted item, taunt and knockout-banner QA run (69–83 draw calls, 96.9k–104.0k triangles, 58–60 fps at 1366×768).
+- Measured with Joel Byden. The other three candidates render 75,630–76,034 triangles (Grump 76,034, Shrub 75,654, O'Bama 75,630) and 56 draw calls each in the same refresh run.
+- Frame time is 16.7 ms in both resolutions. Budget is 60 fps and under 150 draw calls.
+- Meme effects are pooled; the scripted item, taunt and knockout-banner QA run stayed at 47–59 draw calls, 76,016–77,334 triangles and 60 fps at 1366×768.
 - Medium preset here: pixel ratio 1 (cap 1.5), 1024 shadow map, shadows on, fog off.
-- M0 before this pass, for reference: 60.2 fps / 44 draw calls / 23,057 triangles at 1366×768. Before the sound and meme layer (Run 1.5 build): 60.2 fps / 75 draw calls / 97,681 triangles.
+- History at 1366×768: M0 before Run 1.5: 60.2 fps / 44 draw calls / 23,057 triangles. Run 1.5 with the sound and meme layer and the primitive operative: 60.1 fps / 79 draw calls / 98,735 triangles. With the GLB operatives: 60.2 fps / 56 draw calls / 75,898 triangles — the pack meshes are fewer and lighter than the primitive operative's.
 
 Quality presets (unchanged):
 
@@ -147,18 +156,19 @@ Quality presets (unchanged):
 
 ## Bundle
 
-The arena and the Three.js scene now load after **Deploy**, while the loadout stays instant. Sizes from `npm run build`:
+The arena and the Three.js scene load after **Deploy**, while the loadout stays instant. Sizes from `npm run build`:
 
-| Asset | Before | After |
-|---|---|---|
-| Initial JS (`index-*.js`) | 1,001.42 kB | 398.54 kB (gzip 125.00 kB) |
-| Three.js (`three-*.js`, async) | — | 548.94 kB (gzip 141.92 kB) |
-| Arena scene (`Arena-*.js`, async) | — | 130.38 kB (gzip 42.90 kB) |
-| Operative (`operative-*.js`, async) | — | 44.17 kB (gzip 14.73 kB) |
-| Inspect preview (`inspectScene-*.js`, lazy) | — | 3.21 kB (gzip 1.59 kB) |
-| CSS (`index-*.css`) | 44.54 kB | 47.64 kB (gzip 9.02 kB) |
+| Asset | M0 | Run 1.5 (primitive operative) | Now (GLB operative) |
+|---|---|---|---|
+| Initial JS (`index-*.js`) | 1,001.42 kB | 398.54 kB (gzip 125.00 kB) | 398.54 kB (gzip 125.00 kB) |
+| Three.js (`three-*.js`, async) | — | 548.94 kB (gzip 141.92 kB) | 671.71 kB (gzip 175.87 kB) |
+| Arena scene (`Arena-*.js`, async) | — | 130.38 kB (gzip 42.90 kB) | 130.81 kB (gzip 43.02 kB) |
+| Operative (`operative-*.js`, async) | — | 44.17 kB (gzip 14.73 kB) | 78.34 kB (gzip 23.48 kB) |
+| Inspect preview (`inspectScene-*.js`, lazy) | — | 3.21 kB (gzip 1.59 kB) | 3.30 kB (gzip 1.65 kB) |
+| CSS (`index-*.css`) | 44.54 kB | 47.64 kB (gzip 9.02 kB) | 47.64 kB (gzip 9.02 kB) |
+| Operative GLBs (`models/*.glb`, static) | — | — | 4 files, 464–467 KB each (1.86 MB total; 1.66–1.69 MB each raw) |
 
-The initial JS chunk is under 500 kB even with the synthesized audio and meme layer. The sound code is plain code in the entry chunk and ships no audio files; the meme geometry, sign cells and effect pools add about 30 kB to the async arena chunk and about 12 kB to the async operative chunk. Vite still prints a size warning for the async `three` chunk (548.94 kB); it does not block loadout paint.
+The initial JS chunk is unchanged at 398.54 kB. The async `three` chunk grew by 122.77 kB because GLTFLoader, SkeletonUtils and the meshopt decoder now ship with it; the loadout shell still paints without it and the inspect stage fills in when the chunk and the selected GLB arrive. The async operative chunk grew by 34.17 kB for the GLB rig and loader. The four GLBs are static assets under `models/`, not JS. Vite still prints its usual size warning for the async `three` chunk only; it does not block loadout paint.
 
 ## Project layout
 
@@ -167,8 +177,8 @@ src/
   data/       candidate roster, campaign classes, control list
   game/       fixed-step simulation, input, map and collision, weapons, meme tuning
     audio/    Web Audio engine and 44 synthesized sound definitions (no audio files)
-    render/   Three.js renderer, arena geometry and canvas textures,
-              operative rig, meme effects and inspect preview
+    render/   Three.js renderer, arena geometry and canvas textures, GLB operative
+              rig, loader and fallback primitive, meme effects and inspect preview
   state/      HUD store and saved settings
   ui/         loadout, inspect stage, HUD, pause menu and arena components
   styles/     design tokens and screen styles
@@ -182,17 +192,18 @@ Built with TypeScript, React 19, Three.js and Vite.
 
 ## Assets and credits
 
-- **Game art and audio:** primitives, canvas textures and synthesized audio only. All models, textures and sounds are generated in code — no external models, textures, animation files, audio files or asset packs. The operative and weapons are built in `src/game/render/operative.ts`; the inspect preview in `src/game/render/inspectScene.ts`; the arena and meme props in `src/game/render/buildArena.ts`; the canvas textures and sign atlas (including the five meme sign cells) in `src/game/render/arenaTextures.ts`; the meme effects in `src/game/render/memeFx.ts`; the sounds in `src/game/audio/synth.ts`; and the audio engine in `src/game/audio/audio.ts`.
+- **Operative models:** four GLB files delivered as `operative-pack.zip` (Ronald Grump, George Shrub, Joel Byden, Barry O'Bama) in `public/models/operative-<key>.glb`, each with 14 embedded clips. They were meshopt-compressed with `@gltf-transform/cli` 4.5.1 (skeleton, clips, bounds and blaster placement verified unchanged) and carry vertex-coloured materials only — no textures. The rest of the game art remains primitives, canvas textures and synthesized audio: the weapons, arena and meme props in `src/game/render/buildArena.ts`; the canvas textures and sign atlas (including the five meme sign cells) in `src/game/render/arenaTextures.ts`; the world-side meme effects in `src/game/render/memeFx.ts`; the sounds in `src/game/audio/synth.ts`; and the audio engine in `src/game/audio/audio.ts`. Operative code: `src/game/render/glbOperative.ts` (GLB rig, state machine, weapons, meme props), `operative.ts` (rig facade with fallback), `operativePrimitive.ts` (loading/failure fallback only), `glbLoader.ts` (fetch, meshopt decode, template cache), `nameplate.ts`, `operativeTypes.ts`; inspect preview in `src/game/render/inspectScene.ts`.
 - **Fonts:** Caveat, Playfair Display and Instrument Sans, bundled through `@fontsource` (SIL Open Font License).
-- **Libraries:** Three.js, React, Vite and motion (MIT licenses).
+- **Libraries:** Three.js (including GLTFLoader, SkeletonUtils and the meshopt decoder), React, Vite and motion (MIT licenses); `@gltf-transform/cli` was used at build time only, to compress the GLBs.
 - **License:** MIT. See [LICENSE](LICENSE).
 
 ## Known limits in M0
 
 - **Set dressing does not collide.** Parked cars, campaign buses, the news van, yard signs, benches, planters, hydrants, bins, mailboxes, the folding debate table, the redacted crate and the pickup pads are visual only. The HQ canopy columns do block walking, shots and the camera.
-- **Spawn camera.** At spawn, the HQ wall limits how far back the camera can sit, so the operative looks larger (about 22–23% of screen height) until you step forward. In the open, idle is 18.0%, aim is 18.3–18.5%, sprint is 15.2–15.8%, slide is 16.9–17.8% and crouch is 15.4–15.7%.
-- **Backpedaling** toward the camera measures 20.4–21.1% of screen height.
-- **Character detail.** Hands are simple grouped forms with no finger animation. Faces use fixed primitive features and do not change expression. Hair and glasses are fixed primitive shapes. The reload magazine swap is a hand-animated sequence (lowered magazine, fresh magazine from the belt), not physics.
+- **Spawn camera.** At spawn, the HQ wall limits how far back the camera can sit, so the operative looks larger (about 20.5–20.9% of screen height) until you step forward. In the open: idle 17.5–18.0%, aiming 17.3–17.7%, run 16.9–17.3%, sprint 15.8–16.5%, crouch 16.1–16.5%, jump 16.6–16.9%, slide 10.8–11.2% (the slide clip drops the body to 1.05 m but the camera keeps its distance).
+- **Backpedaling** toward the camera turns the operative to face the camera and measures 18.0–18.6% of screen height.
+- **GLB operative limits.** Only forward locomotion clips exist; strafing and backpedalling reuse `run` / `aim_walk`, and the operative faces the aim direction while aiming (its movement direction otherwise), so backpedalling turns it toward the camera. There is no crouch-walk clip: holding crouch while moving plays the crouch loop, so the feet do not step. `aim_walk` is authored at 0.81 m/s; it is used only below 1.6 m/s with a clamped timeScale. The simulation's aim movement speed is 3.2 m/s (unchanged), so in normal play aim movement is above the threshold and shows the `run` legs with the masked `aim_idle` upper body; `aim_walk` is reached only while the speed decays through 1.6 m/s. The player never enters a knockout state in M0: the knockout clip, hold and confetti run only through the presentation-only preview hook (`debugPlayKnockout()` / `debugResetKnockout()`), not from gameplay; `screenshots/arena-knockout-1366.png` was captured with that hook. `Blaster` and team accents are hidden with visibility flags because glTF has no hidden flag; both `TeamAccent_*` and `Blaster_Stripe_*` meshes exist in every file. The primitive operative stays in the code as the loading/failure fallback only. The pack's contact sheet and extra-pose renders were compared with the in-game captures; the owner's target sheet was not attached to the pack (as its report says), so likeness was not checked against a target.
+- **Pack flaws, checked in-game.** *Tie clipping:* confirmed in part — Grump's long tie overlaps the raised thigh in the slide pose; no tie penetration was seen in idle, run, sprint or reload. *Fist wave:* confirmed — the waving hand in `taunt_wave` is a closed fist with no fingers, and the wave is a wrist/forearm motion. *Joint creasing:* not visible in the checked poses (wave, dance, crouch, slide, reload, run, sprint) at the game's camera distance; the low-poly sleeves and knees bend cleanly in the captures. *No strafe/backpedal clips, `aim_walk` at 0.81 m/s and no crouch-walk:* confirmed and handled as described above. *Dance blaster hide:* confirmed — the `taunt_dance` clip scales `WeaponSocket` down and the game's muzzle anchors follow it. Blaster/arm/head clipping and face detail were checked by eye only.
 - **No vignette pass.** The optional vignette and colour grade were not added.
 - **No distance fog on Low or Medium** (High only, as before).
 - **Audio was checked by measurement, not by ear.** The offline probe and the live play log prove every sound renders with usable level and that the controls work; they cannot judge whether the mix sounds good. World sounds are positional by distance only (no stereo panning). Music is deliberately absent.

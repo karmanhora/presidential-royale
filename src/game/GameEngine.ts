@@ -19,6 +19,7 @@ import type { BannerKind, MemeItemId, TauntId } from "./meme";
 import type { FeedEntry } from "./types";
 import { InputController } from "./input";
 import { Renderer, type RenderStats } from "./render/Renderer";
+import { operativeLoadLog, type OperativeLoadRecord } from "./render/glbLoader";
 import type { CharacterDebugStats } from "./render/operative";
 import {
   FIXED_DT,
@@ -98,6 +99,8 @@ export interface EngineDebugStats {
   pads: Array<{ id: string; item: string | null; respawn: number }>;
   grenade: { active: boolean; flying: boolean; x: number; y: number; z: number; cloud: number };
   audio: AudioDebug;
+  /** GLB fetches this session (key, duration, bytes, ok). */
+  glbLoads: OperativeLoadRecord[];
 }
 
 export class GameEngine {
@@ -361,7 +364,18 @@ export class GameEngine {
         cloud: Number(this.sim.grenade.cloudTimer.toFixed(2)),
       },
       audio: getAudioDebug(),
+      glbLoads: [...operativeLoadLog],
     };
+  }
+
+  /** Presentation-only knockout preview (QA and M1 hook). Plays the clip once and holds it. */
+  debugPlayKnockout(): boolean {
+    return this.renderer.debugPlayKnockout();
+  }
+
+  /** Clears the knockout preview by resetting the mixer so the held confetti never blends back. */
+  debugResetKnockout(): boolean {
+    return this.renderer.debugResetKnockout();
   }
 
   dispose(): void {
