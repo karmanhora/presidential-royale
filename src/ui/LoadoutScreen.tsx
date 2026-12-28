@@ -15,6 +15,7 @@ import {
   type ClassId,
 } from "../data/roster";
 import { CONTROL_LEGEND } from "../data/controls";
+import { playSfx, unlockAudio } from "../game/audio/audio";
 import { clamp } from "../game/math";
 import { DeployButton } from "./DeployButton";
 import { CheckIcon, DragIcon, LockIcon } from "./Icons";
@@ -139,6 +140,8 @@ export function LoadoutScreen({
     if (nextIndex === null) return;
     event.preventDefault();
     const next = POLITICIANS[nextIndex];
+    unlockAudio();
+    playSfx("uiSelect");
     onSelectPolitician(next.id);
     window.requestAnimationFrame(() => radioRefs.current[next.id]?.focus());
   };
@@ -157,6 +160,8 @@ export function LoadoutScreen({
     if (nextIndex === null) return;
     event.preventDefault();
     const next = CAMPAIGN_CLASSES[nextIndex];
+    unlockAudio();
+    playSfx("uiSelect");
     onSelectClass(next.id);
     window.requestAnimationFrame(() => classRefs.current[next.id]?.focus());
   };
@@ -316,7 +321,12 @@ export function LoadoutScreen({
                     aria-checked={selected}
                     tabIndex={selected ? 0 : -1}
                     className={`president-card party-edge--${candidate.team}${selected ? " is-selected" : ""}`}
-                    onClick={() => onSelectPolitician(candidate.id)}
+                    onPointerEnter={() => playSfx("uiHover")}
+                    onClick={() => {
+                      unlockAudio();
+                      playSfx("uiSelect");
+                      onSelectPolitician(candidate.id);
+                    }}
                     onKeyDown={(event) => handlePresidentKeyDown(event, index)}
                   >
                     <span className="president-card-top">
@@ -361,7 +371,12 @@ export function LoadoutScreen({
                     aria-controls="inspect-stage"
                     tabIndex={selected ? 0 : -1}
                     className={`class-tab${selected ? " is-selected" : ""}`}
-                    onClick={() => onSelectClass(campaignClass.id)}
+                    onPointerEnter={() => playSfx("uiHover")}
+                    onClick={() => {
+                      unlockAudio();
+                      playSfx("uiSelect");
+                      onSelectClass(campaignClass.id);
+                    }}
                     onKeyDown={(event) => handleClassKeyDown(event, index)}
                   >
                     {campaignClass.name}

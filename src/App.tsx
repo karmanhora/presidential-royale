@@ -4,6 +4,7 @@ import {
   getPolitician,
   type ClassId,
 } from "./data/roster";
+import { applyAudioSettings, playSfx, unlockAudio } from "./game/audio/audio";
 import type { PoliticianLoadout } from "./game/types";
 import { loadSettings, saveSettings, type GameSettings } from "./state/settings";
 import { LoadoutScreen } from "./ui/LoadoutScreen";
@@ -29,10 +30,16 @@ export default function App() {
   const [paused, setPaused] = useState(false);
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
   const wipeTimer = useRef<number | null>(null);
+  const pausedRef = useRef(false);
 
   useEffect(() => {
     saveSettings(settings);
   }, [settings]);
+
+  // The master gain follows the saved volume and mute toggle everywhere, loadout included.
+  useEffect(() => {
+    applyAudioSettings(settings.volume, settings.muted);
+  }, [settings.volume, settings.muted]);
 
   // Warm the arena chunk after the loadout screen settles, without blocking first paint.
   useEffect(() => {
@@ -58,7 +65,11 @@ export default function App() {
 
   const handleDeploy = useCallback(() => {
     if (deploying) return;
+    // The Deploy click is the user gesture that unlocks the single AudioContext.
+    unlockAudio();
+    playSfx("uiDeploy");
     void loadArena();
+    pausedRef.current = false;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (reduced) {
       setPaused(false);
@@ -74,9 +85,20 @@ export default function App() {
     }, WIPE_MS);
   }, [deploying]);
 
-  const handlePauseRequest = useCallback(() => setPaused(true), []);
-  const handleResume = useCallback(() => setPaused(false), []);
+  const handlePauseRequest = useCallback(() => {
+    if (pausedRef.current) return;
+    pausedRef.current = true;
+    setPaused(true);
+    playSfx("uiPauseOpen");
+  }, []);
+  const handleResume = useCallback(() => {
+    if (!pausedRef.current) return;
+    pausedRef.current = false;
+    setPaused(false);
+    playSfx("uiPauseClose");
+  }, []);
   const handleQuit = useCallback(() => {
+    pausedRef.current = false;
     setPaused(false);
     setScreen("loadout");
   }, []);

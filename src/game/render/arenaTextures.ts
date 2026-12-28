@@ -20,7 +20,7 @@ export type ArenaTextureKey =
   | "concrete";
 
 export const SIGN_ATLAS_COLS = 4;
-export const SIGN_ATLAS_ROWS = 4;
+export const SIGN_ATLAS_ROWS = 6;
 
 export interface ArenaTextures {
   tiles: Record<ArenaTextureKey, THREE.CanvasTexture>;
@@ -504,6 +504,12 @@ const SIGN_CELLS: SignCell[] = [
   { lines: ["SHRUB"], background: "#f6eee0", color: "#b3232a", accent: "#b3232a", serif: true },
   { lines: ["VOTE HERE \u2192"], background: "#f6eee0", color: "#3d2c4a", accent: "#e7b54a" },
   { lines: ["MAPLE HEIGHTS"], background: "#3d2c4a", color: "#f6eee0", accent: "#e7b54a", small: true },
+  // Meme-format signs and posters (original text only).
+  { lines: ["POV: THE DISTRICT", "IS SWINGING"], background: "#f6eee0", color: "#241423", accent: "#c9a227", small: true },
+  { lines: ["270 OR BUST"], background: "#241423", color: "#f6eee0", accent: "#c9a227" },
+  { lines: ["THIS TOWN HALL", "COULD HAVE BEEN", "AN EMAIL"], background: "#f6eee0", color: "#3d2c4a", accent: "#c9a227", small: true },
+  { lines: ["PROVE ME", "WRONG-ISH"], background: "#f6eee0", color: "#241423", accent: "#b3232a" },
+  { lines: ["THE FILES", "(REDACTED)"], background: "#241423", color: "#f6eee0", accent: "#f6eee0", small: true },
 ];
 
 function makeSignAtlas(): HTMLCanvasElement {
@@ -551,10 +557,14 @@ function makeSignAtlas(): HTMLCanvasElement {
       ctx.font = `${weight} ${px}px ${family}`;
       ctx.fillText(lines[0], cx + cellW / 2, cy + cellH / 2 + 2);
     } else {
-      const start = cell.small ? 34 : 38;
+      // Works for any line count (2 or 3): fit each line, then centre the block.
+      const threeLine = lines.length >= 3;
+      const start = cell.small ? (threeLine ? 30 : 34) : 38;
       const sizes = lines.map((line) => fit(line, start, 14));
-      const lineH = Math.min(48, Math.max(sizes[0], sizes[1]) + 8);
-      const top = cy + cellH / 2 - lineH / 2 + 2;
+      const maxSize = Math.max(...sizes);
+      let lineH = Math.min(48, maxSize + 8);
+      if (threeLine) lineH = Math.min(lineH, 36);
+      const top = cy + cellH / 2 - (lineH * (lines.length - 1)) / 2 + 2;
       lines.forEach((line, li) => {
         ctx.font = `${weight} ${sizes[li]}px ${family}`;
         ctx.fillText(line, cx + cellW / 2, top + li * lineH);

@@ -701,6 +701,417 @@
   color: var(--label-ink);
 }
 
+/* Meme layer: held item, effect chips, knockout banners, live feed. */
+
+.hud-bottomcenter {
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.hud-meme {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.hud-held {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  border: 1px solid var(--ink);
+  border-radius: 8px;
+  background: var(--hud-panel);
+  box-shadow: 3px 3px 0 var(--hud-shadow);
+  animation: hud-held-in 220ms var(--ease-out) both;
+}
+
+.hud-held-tag {
+  color: var(--team-deep);
+}
+
+.hud-held-name {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 17px;
+  line-height: 1;
+  letter-spacing: -0.005em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.hud-held-cue {
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+  color: var(--label-ink);
+  white-space: nowrap;
+}
+
+.hud-effects {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  max-width: 72vw;
+}
+
+.hud-effect {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--hud-chip-border);
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--on-ink-soft);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.hud-effect-time {
+  color: var(--gold);
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Knockout banners, under the district pills and above the crosshair. */
+
+.hud-banner-slot {
+  position: absolute;
+  top: 112px;
+  left: 50%;
+  z-index: 1;
+  display: flex;
+  justify-content: center;
+  width: max-content;
+  max-width: min(600px, 64vw);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.hud-banner {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  animation-name: banner-in;
+  animation-timing-function: var(--ease-out);
+  animation-fill-mode: both;
+  transform-origin: 50% 0;
+}
+
+.banner-card {
+  border: 1px solid var(--ink);
+  border-radius: 8px;
+  background: var(--hud-panel);
+  color: var(--ink);
+  box-shadow: 4px 4px 0 var(--hud-shadow-strong);
+}
+
+/* Phone-call panels */
+
+.banner-phone {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 368px;
+  padding: 8px;
+}
+
+.phone-heads {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.phone-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.phone-head svg {
+  width: 12px;
+  height: 12px;
+}
+
+.phone-head--win {
+  background: var(--team);
+  color: var(--cream);
+}
+
+.phone-head--lose {
+  background: var(--ink);
+  color: var(--on-ink-soft);
+}
+
+.phone-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.phone-line {
+  max-width: 84%;
+  padding: 4px 8px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 8px;
+  background: var(--hud-banner-bubble);
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 17px;
+  line-height: 1.2;
+  animation: line-pop 240ms var(--ease-out) both;
+}
+
+.phone-line--a {
+  align-self: flex-start;
+}
+
+.phone-line--b {
+  align-self: flex-end;
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--cream);
+}
+
+.phone-line:nth-child(2) {
+  animation-delay: 140ms;
+}
+
+.phone-line:nth-child(3) {
+  animation-delay: 280ms;
+}
+
+/* Split-screen comparison */
+
+.banner-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 2px minmax(0, 1fr);
+  width: 500px;
+  overflow: hidden;
+}
+
+.split-half {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+}
+
+.split-half--win {
+  background: var(--card);
+}
+
+.split-half--lose {
+  background: var(--hud-banner-loser);
+}
+
+.split-divider {
+  background: var(--ink);
+}
+
+.split-micro {
+  font-size: 10.5px;
+}
+
+.split-half--win .split-micro {
+  color: var(--team-deep);
+}
+
+.split-title {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 18px;
+  line-height: 1.15;
+  color: var(--ink);
+}
+
+.split-title--lose {
+  color: var(--label-ink);
+}
+
+.split-sub {
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--label-ink);
+}
+
+/* Judge score cards */
+
+.banner-cards {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+}
+
+.judge-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  width: 148px;
+  min-height: 88px;
+  padding: 8px 8px 12px;
+  border: 1px solid var(--ink);
+  border-radius: 8px;
+  background: var(--hud-panel);
+  box-shadow: 4px 4px 0 var(--hud-shadow-strong);
+  animation: judge-pop 360ms var(--ease-out) both;
+}
+
+.judge-score {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 34px;
+  line-height: 1;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.judge-score--text {
+  font-size: 17px;
+  line-height: 1.15;
+  text-align: center;
+}
+
+/* Mic drop */
+
+.banner-micdrop {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 20px 8px 12px;
+  border-color: var(--cream);
+  background: var(--ink);
+  color: var(--cream);
+}
+
+.micdrop-glyph {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--team);
+  color: var(--cream);
+}
+
+.micdrop-glyph svg {
+  width: 18px;
+  height: 18px;
+}
+
+.micdrop-title {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 30px;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  color: var(--cream);
+}
+
+/* Feed */
+
+.hud-feed {
+  width: 216px;
+  padding: 4px 8px 8px;
+}
+
+.feed-row {
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.feed-row.is-new {
+  animation: feed-pop 300ms var(--ease-out) both;
+}
+
+@keyframes hud-held-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes banner-in {
+  0% {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.94);
+  }
+  7% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes line-pop {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes judge-pop {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.7);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes feed-pop {
+  from {
+    opacity: 0;
+    transform: translateX(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 @keyframes hud-in {
   from {
     opacity: 0;

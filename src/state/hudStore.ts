@@ -1,8 +1,15 @@
 import type { Team } from "../data/roster";
 import { locationAt } from "../game/map";
+import {
+  MEME_ITEMS,
+  TAUNT_NAMES,
+  type BannerKind,
+  type MemeItemId,
+  type TauntId,
+} from "../game/meme";
 import { RIFLE, SCATTERGUN, scattergunName, type WeaponId } from "../game/weapons";
 import { currentWeapon } from "../game/simulation";
-import type { SimulationState } from "../game/types";
+import type { FeedEntry, SimulationState } from "../game/types";
 
 export interface HudSnapshot {
   hp: number;
@@ -22,6 +29,22 @@ export interface HudSnapshot {
   aiming: boolean;
   sliding: boolean;
   abilityActive: boolean;
+  /** Meme layer. */
+  heldItem: MemeItemId | null;
+  heldItemName: string;
+  heldItemCue: string;
+  redactedTimer: number;
+  shieldTimer: number;
+  laserTimer: number;
+  filibusterTimer: number;
+  taunt: TauntId;
+  tauntName: string;
+  bannerSerial: number;
+  bannerKind: BannerKind | null;
+  bannerTimer: number;
+  bannerMax: number;
+  feed: FeedEntry[];
+  knockoutCount: number;
 }
 
 export type HitKind = "hit" | "knockout";
@@ -32,6 +55,11 @@ export interface HitSnapshot {
 }
 
 export const MAX_HP = 100;
+
+const INITIAL_FEED: FeedEntry[] = [
+  { id: -1, line: "O'Bama ▸ Shrub", team: "blue" },
+  { id: -2, line: "Grump ▸ Byden", team: "red" },
+];
 
 const INITIAL_HUD: HudSnapshot = {
   hp: MAX_HP,
@@ -51,6 +79,21 @@ const INITIAL_HUD: HudSnapshot = {
   aiming: false,
   sliding: false,
   abilityActive: false,
+  heldItem: null,
+  heldItemName: "",
+  heldItemCue: "",
+  redactedTimer: 0,
+  shieldTimer: 0,
+  laserTimer: 0,
+  filibusterTimer: 0,
+  taunt: 0,
+  tauntName: "",
+  bannerSerial: 0,
+  bannerKind: null,
+  bannerTimer: 0,
+  bannerMax: 0,
+  feed: INITIAL_FEED,
+  knockoutCount: 0,
 };
 
 const INITIAL_HIT: HitSnapshot = { id: 0, kind: "hit" };
@@ -69,6 +112,11 @@ export function formatMatchTime(seconds: number): string {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
+/** Tenth-of-a-second steps keep HUD re-renders bounded while timers count down. */
+function tenths(value: number): number {
+  return Math.max(0, Math.ceil(value * 10) / 10);
+}
+
 export function snapshotFromSimulation(sim: SimulationState): HudSnapshot {
   const p = sim.player;
   const weapon = currentWeapon(sim);
@@ -78,6 +126,7 @@ export function snapshotFromSimulation(sim: SimulationState): HudSnapshot {
       ? `${SCATTERGUN.pellets} pellets · close range`
       : weapon.kicker;
   const reloadProgress = p.reloading ? 1 - Math.max(0, p.reloadTimer) / weapon.reloadTime : 0;
+  const item = p.heldItem;
   return {
     hp: MAX_HP,
     maxHp: MAX_HP,
@@ -96,7 +145,33 @@ export function snapshotFromSimulation(sim: SimulationState): HudSnapshot {
     aiming: p.aiming,
     sliding: p.sliding,
     abilityActive: p.abilityTimer > 0,
+    heldItem: item,
+    heldItemName: item ? MEME_ITEMS[item].name : "",
+    heldItemCue: item ? MEME_ITEMS[item].cue : "",
+    redactedTimer: tenths(p.redactedTimer),
+    shieldTimer: tenths(p.shieldTimer),
+    laserTimer: tenths(p.laserTimer),
+    filibusterTimer: tenths(p.filibusterTimer),
+    taunt: p.taunt,
+    tauntName: p.taunt ? TAUNT_NAMES[p.taunt as 1 | 2 | 3 | 4] : "",
+    bannerSerial: sim.banner ? sim.banner.serial : 0,
+    bannerKind: sim.banner ? sim.banner.kind : null,
+    bannerTimer: sim.banner ? tenths(sim.banner.timer) : 0,
+    bannerMax: sim.banner ? sim.banner.maxTimer : 0,
+    // Copy the feed: the simulation mutates its array in place, and a shared reference
+    // would hide new knockout lines from the snapshot comparison.
+    feed: sim.feed.slice(),
+    knockoutCount: sim.knockoutCount,
   };
+}
+
+function feedEqual(a: FeedEntry[], b: FeedEntry[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].id !== b[i].id || a[i].line !== b[i].line || a[i].team !== b[i].team) return false;
+  }
+  return true;
 }
 
 function hudEqual(a: HudSnapshot, b: HudSnapshot): boolean {
@@ -117,7 +192,18 @@ function hudEqual(a: HudSnapshot, b: HudSnapshot): boolean {
     a.timerSeconds === b.timerSeconds &&
     a.aiming === b.aiming &&
     a.sliding === b.sliding &&
-    a.abilityActive === b.abilityActive
+    a.abilityActive === b.abilityActive &&
+    a.heldItem === b.heldItem &&
+    a.redactedTimer === b.redactedTimer &&
+    a.shieldTimer === b.shieldTimer &&
+    a.laserTimer === b.laserTimer &&
+    a.filibusterTimer === b.filibusterTimer &&
+    a.taunt === b.taunt &&
+    a.bannerSerial === b.bannerSerial &&
+    a.bannerKind === b.bannerKind &&
+    a.bannerTimer === b.bannerTimer &&
+    a.knockoutCount === b.knockoutCount &&
+    feedEqual(a.feed, b.feed)
   );
 }
 

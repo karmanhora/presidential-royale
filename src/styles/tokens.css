@@ -62,6 +62,10 @@
   --hud-outline: rgba(24, 12, 22, 0.85);
   --hud-scrim: rgba(24, 12, 22, 0.36);
 
+  /* Meme layer cards over the arena. */
+  --hud-banner-loser: #efe5d4;
+  --hud-banner-bubble: #fffdf8;
+
   --font-display: "Playfair Display", Georgia, "Times New Roman", serif;
   --font-sans: "Instrument Sans Variable", "Instrument Sans", system-ui, "Helvetica Neue", Arial,
     sans-serif;

@@ -14,6 +14,7 @@ import {
 } from "react";
 import { CONTROL_LEGEND } from "../data/controls";
 import type { Team } from "../data/roster";
+import { playSfx } from "../game/audio/audio";
 import {
   QUALITY_DETAIL,
   QUALITY_LABEL,
@@ -136,14 +137,28 @@ export function PauseMenu({
                   <span>Resume</span>
                   <kbd className="keycap keycap--onink">ESC</kbd>
                 </button>
-                <button type="button" className="pause-btn" onClick={() => setView("howto")}>
+                <button
+                  type="button"
+                  className="pause-btn"
+                  onClick={() => {
+                    playSfx("uiSelect");
+                    setView("howto");
+                  }}
+                >
                   How to play
                 </button>
-                <button type="button" className="pause-btn pause-btn--quiet" onClick={onQuit}>
+                <button
+                  type="button"
+                  className="pause-btn pause-btn--quiet"
+                  onClick={() => {
+                    playSfx("uiSelect");
+                    onQuit();
+                  }}
+                >
                   Quit to loadout
                 </button>
                 <p className="pause-note">
-                  M0 field test: target dummies only. No bots, no scoring, no audio.
+                  M0 field test: target dummies only. No bots, no scoring.
                 </p>
               </div>
 
@@ -169,9 +184,10 @@ export function PauseMenu({
                     max={2.5}
                     step={0.05}
                     value={settings.sensitivity}
-                    onChange={(event) =>
-                      onSettingsChange({ ...settings, sensitivity: Number(event.target.value) })
-                    }
+                    onChange={(event) => {
+                      playSfx("uiSlider");
+                      onSettingsChange({ ...settings, sensitivity: Number(event.target.value) });
+                    }}
                   />
                 </div>
 
@@ -192,9 +208,10 @@ export function PauseMenu({
                     max={100}
                     step={1}
                     value={settings.fov}
-                    onChange={(event) =>
-                      onSettingsChange({ ...settings, fov: Number(event.target.value) })
-                    }
+                    onChange={(event) => {
+                      playSfx("uiSlider");
+                      onSettingsChange({ ...settings, fov: Number(event.target.value) });
+                    }}
                   />
                 </div>
 
@@ -211,7 +228,10 @@ export function PauseMenu({
                         type="button"
                         className={`quality-option${settings.quality === quality ? " is-selected" : ""}`}
                         aria-pressed={settings.quality === quality}
-                        onClick={() => onSettingsChange({ ...settings, quality })}
+                        onClick={() => {
+                          playSfx("uiSelect");
+                          onSettingsChange({ ...settings, quality });
+                        }}
                       >
                         {QUALITY_LABEL[quality]}
                       </button>
@@ -222,7 +242,7 @@ export function PauseMenu({
                   </p>
                 </div>
 
-                <div className="setting-row setting-row--disabled">
+                <div className="setting-row">
                   <div className="setting-label-row">
                     <label htmlFor="pause-volume">Master volume</label>
                     <output htmlFor="pause-volume" className="setting-value setting-value--quiet">
@@ -239,14 +259,44 @@ export function PauseMenu({
                     max={100}
                     step={5}
                     value={settings.volume}
-                    disabled
                     aria-describedby="volume-note"
-                    onChange={(event) =>
-                      onSettingsChange({ ...settings, volume: Number(event.target.value) })
-                    }
+                    onChange={(event) => {
+                      playSfx("uiSlider");
+                      onSettingsChange({ ...settings, volume: Number(event.target.value) });
+                    }}
                   />
                   <p className="setting-note" id="volume-note">
-                    No audio in M0. This slider is inert until sound lands.
+                    Master volume for all game audio. Saved with your settings.
+                  </p>
+                </div>
+
+                <div className="setting-row">
+                  <div className="setting-label-row">
+                    <span id="mute-label" className="setting-label">
+                      Mute all sound
+                    </span>
+                    <output className="setting-value setting-value--quiet">
+                      {settings.muted ? "On" : "Off"}
+                    </output>
+                  </div>
+                  <div className="quality-options" role="group" aria-labelledby="mute-label">
+                    {([false, true] as const).map((muted) => (
+                      <button
+                        key={String(muted)}
+                        type="button"
+                        className={`quality-option${settings.muted === muted ? " is-selected" : ""}`}
+                        aria-pressed={settings.muted === muted}
+                        onClick={() => {
+                          playSfx("uiSelect");
+                          onSettingsChange({ ...settings, muted });
+                        }}
+                      >
+                        {muted ? "Muted" : "Sound on"}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="setting-note">
+                    Silences all sound effects and ambience.
                   </p>
                 </div>
               </div>
@@ -267,7 +317,10 @@ export function PauseMenu({
                 type="button"
                 className="pause-close"
                 aria-label="Back to pause menu"
-                onClick={() => setView("pause")}
+                onClick={() => {
+                  playSfx("uiSelect");
+                  setView("pause");
+                }}
               >
                 <CloseIcon />
               </button>
@@ -296,6 +349,11 @@ export function PauseMenu({
                   your weapon.
                 </p>
                 <p>
+                  Walk over a glowing pad at the Library, Town Hall or Diner to load a meme item.
+                  Press F to use it and T to taunt. All sound is synthesized in the browser; the
+                  volume and mute controls are in Settings.
+                </p>
+                <p>
                   Escape releases the mouse and pauses. Arrow keys rotate the loadout figure if
                   dragging is awkward.
                 </p>
@@ -307,7 +365,10 @@ export function PauseMenu({
                 type="button"
                 className="pause-btn pause-btn--primary howto-back"
                 data-autofocus
-                onClick={() => setView("pause")}
+                onClick={() => {
+                  playSfx("uiSelect");
+                  setView("pause");
+                }}
               >
                 <ArrowLeftIcon />
                 <span>Back to pause</span>

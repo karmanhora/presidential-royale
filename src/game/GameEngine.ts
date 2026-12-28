@@ -5,6 +5,18 @@ import {
   snapshotFromSimulation,
   type HitKind,
 } from "../state/hudStore";
+import {
+  applyAudioSettings,
+  getAudioDebug,
+  playSfx,
+  playWorldSfx,
+  startAmbience,
+  stopAmbience,
+  updateAmbienceListener,
+  type AudioDebug,
+} from "./audio/audio";
+import type { BannerKind, MemeItemId, TauntId } from "./meme";
+import type { FeedEntry } from "./types";
 import { InputController } from "./input";
 import { Renderer, type RenderStats } from "./render/Renderer";
 import type { CharacterDebugStats } from "./render/operative";
@@ -68,7 +80,24 @@ export interface EngineDebugStats {
     respawn: number;
     recoil: number;
     flash: number;
+    sleep: number;
   }>;
+  /** Meme layer and audio diagnostics. */
+  heldItem: MemeItemId | null;
+  taunt: TauntId;
+  tauntTimer: number;
+  redactedTimer: number;
+  shieldTimer: number;
+  laserTimer: number;
+  filibusterTimer: number;
+  micFlash: number;
+  bannerKind: BannerKind | null;
+  bannerTimer: number;
+  feed: FeedEntry[];
+  knockoutCount: number;
+  pads: Array<{ id: string; item: string | null; respawn: number }>;
+  grenade: { active: boolean; flying: boolean; x: number; y: number; z: number; cloud: number };
+  audio: AudioDebug;
 }
 
 export class GameEngine {
@@ -86,6 +115,7 @@ export class GameEngine {
   private destroying = false;
   private hadLock = false;
   private needsRender = true;
+  private ambienceAccum = 0;
 
   private fpsFrames = 0;
   private fpsElapsed = 0;
@@ -110,6 +140,7 @@ export class GameEngine {
     this.renderStats = this.renderer.getStats();
 
     this.applySettings(settings);
+    startAmbience();
     publishHud(snapshotFromSimulation(this.sim));
 
     document.addEventListener("pointerlockchange", this.onPointerLockChange);
@@ -127,6 +158,7 @@ export class GameEngine {
     this.input.setSensitivity(settings.sensitivity);
     setBaseFov(this.sim, settings.fov);
     this.renderer.setQuality(settings.quality);
+    applyAudioSettings(settings.volume, settings.muted);
     this.needsRender = true;
   }
 
@@ -217,7 +249,16 @@ export class GameEngine {
         if (event.type === "hitmarker") {
           this.hitCount++;
           pulseHit(event.kind);
+          playSfx("hitTick", { gain: event.kind === "knockout" ? 1.3 : 1 });
           this.callbacks.onHit?.(event.kind);
+        } else if (event.type === "sfx") {
+          // World cues fade with distance from the player; player cues stay centred.
+          if (event.x !== undefined && event.z !== undefined) {
+            const pl = this.sim.player;
+            playWorldSfx(event.name, event.x, event.z, pl.x, pl.z, { value: event.value });
+          } else {
+            playSfx(event.name, { value: event.value });
+          }
         } else {
           this.renderer.onSimEvent(event);
         }
@@ -237,6 +278,13 @@ export class GameEngine {
     if (this.hudAccumulator >= HUD_INTERVAL) {
       this.hudAccumulator %= HUD_INTERVAL;
       publishHud(snapshotFromSimulation(this.sim));
+    }
+
+    // The crowd bed follows the player near Town Hall without per-frame audio calls.
+    this.ambienceAccum += realDt;
+    if (this.ambienceAccum >= 0.25) {
+      this.ambienceAccum = 0;
+      updateAmbienceListener(this.sim.player.x, this.sim.player.z);
     }
   };
 
@@ -285,7 +333,34 @@ export class GameEngine {
         respawn: Number(d.respawnTimer.toFixed(2)),
         recoil: Number(Math.hypot(d.recoilX, d.recoilZ).toFixed(2)),
         flash: Number(d.flashTimer.toFixed(2)),
+        sleep: Number(d.sleepTimer.toFixed(2)),
       })),
+      heldItem: p.heldItem,
+      taunt: p.taunt,
+      tauntTimer: Number(p.tauntTimer.toFixed(2)),
+      redactedTimer: Number(p.redactedTimer.toFixed(2)),
+      shieldTimer: Number(p.shieldTimer.toFixed(2)),
+      laserTimer: Number(p.laserTimer.toFixed(2)),
+      filibusterTimer: Number(p.filibusterTimer.toFixed(2)),
+      micFlash: Number(p.micFlash.toFixed(2)),
+      bannerKind: this.sim.banner ? this.sim.banner.kind : null,
+      bannerTimer: this.sim.banner ? Number(this.sim.banner.timer.toFixed(2)) : 0,
+      feed: this.sim.feed,
+      knockoutCount: this.sim.knockoutCount,
+      pads: this.sim.pads.map((pad) => ({
+        id: pad.id,
+        item: pad.item,
+        respawn: Number(pad.respawnTimer.toFixed(1)),
+      })),
+      grenade: {
+        active: this.sim.grenade.active,
+        flying: this.sim.grenade.flying,
+        x: Number(this.sim.grenade.x.toFixed(2)),
+        y: Number(this.sim.grenade.y.toFixed(2)),
+        z: Number(this.sim.grenade.z.toFixed(2)),
+        cloud: Number(this.sim.grenade.cloudTimer.toFixed(2)),
+      },
+      audio: getAudioDebug(),
     };
   }
 
@@ -304,6 +379,7 @@ export class GameEngine {
         // The browser may have already released the lock.
       }
     }
+    stopAmbience();
     this.renderer.dispose();
   }
 }

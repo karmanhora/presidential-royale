@@ -14,10 +14,12 @@ import type {
 } from "../types";
 import { buildArenaGeometries } from "./buildArena";
 import { createArenaTextures, type ArenaTextureKey, type ArenaTextures } from "./arenaTextures";
+import { MemeWorldFx } from "./memeFx";
 import { OperativeRig, type CharacterDebugStats } from "./operative";
 
 const MAX_TRACERS = 96;
 const MAX_PARTICLES = 180;
+const SLEEPY_TIME = 3;
 const FOG_COLOR = 0xd6a084;
 const SUN_DIR = new THREE.Vector3(-0.74, 0.075, 0.66).normalize();
 const TEAM_HEX: Record<Team, string> = { red: "#b3232a", blue: "#1d4e9e" };
@@ -312,9 +314,13 @@ export class Renderer {
   private readonly abilityRing: THREE.Mesh;
   private readonly abilityMaterial: THREE.MeshBasicMaterial;
 
+  // Meme layer: pickup pads, Sleepy Grenade, Zzz clouds, Filibuster bubbles, Fact-Check Shield.
+  private readonly memeFx: MemeWorldFx;
+
   // Pooled tracers.
   private readonly tracers: TracerSlot[] = [];
   private readonly tracerNext = { index: 0 };
+  private wasRedacted = false;
   private readonly tracerGeometry: THREE.BufferGeometry;
   private readonly tracerPositions: Float32Array;
   private readonly tracerColors: Float32Array;
@@ -335,8 +341,10 @@ export class Renderer {
   private readonly dummyTiltX = new THREE.Matrix4();
   private readonly dummyTiltZ = new THREE.Matrix4();
   private readonly dummyYaw = new THREE.Matrix4();
+  private readonly dummySleepTilt = new THREE.Matrix4();
   private readonly dummyScale = new THREE.Matrix4();
   private readonly dummyColor = new THREE.Color();
+  private readonly dummySleepColor = new THREE.Color("#6b5c6b");
 
   constructor(canvas: HTMLCanvasElement, politician: Politician, quality: Quality) {
     this.canvas = canvas;
@@ -578,6 +586,9 @@ export class Renderer {
     this.abilityRing.visible = false;
     this.abilityRing.renderOrder = 2;
     this.scene.add(this.abilityRing);
+
+    // Meme layer world effects (pads, grenade, Zzz, speech bubbles, shield).
+    this.memeFx = new MemeWorldFx(this.scene, this.team);
 
     // Tracer pool: one draw call for every live tracer.
     this.tracerPositions = new Float32Array(MAX_TRACERS * 6);
@@ -833,6 +844,41 @@ export class Renderer {
     slot.life = slot.maxLife;
   }
 
+  /** Redacted Files: a few paper sheets flutter off the operative when the effect starts. */
+  private addPaperBurst(x: number, y: number, z: number): void {
+    const sheets = ["#f7f1e3", "#ece3cf", "#fffaf0", "#241423", "#d9cfb9"];
+    const floorY = y - 1.3 + 0.05;
+    for (let i = 0; i < 16; i++) {
+      const p = this.particles[this.confettiNext.index % MAX_PARTICLES];
+      this.confettiNext.index++;
+      p.active = true;
+      p.x = x + (Math.random() - 0.5) * 0.6;
+      p.y = y + (Math.random() - 0.5) * 1.1;
+      p.z = z + (Math.random() - 0.5) * 0.5;
+      const ang = Math.random() * Math.PI * 2;
+      const speed = 0.7 + Math.random() * 2.1;
+      p.vx = Math.cos(ang) * speed;
+      p.vz = Math.sin(ang) * speed;
+      p.vy = 0.9 + Math.random() * 2.2;
+      p.rx = Math.random() * Math.PI * 2;
+      p.ry = Math.random() * Math.PI * 2;
+      p.rz = Math.random() * Math.PI * 2;
+      p.vrx = (Math.random() - 0.5) * 9;
+      p.vry = (Math.random() - 0.5) * 8;
+      p.vrz = (Math.random() - 0.5) * 9;
+      p.maxLife = 1.05 + Math.random() * 0.45;
+      p.life = p.maxLife;
+      p.size = 1.3 + Math.random() * 0.9;
+      p.floorY = floorY;
+      this.confettiColor.set(sheets[Math.floor(Math.random() * sheets.length)]);
+      p.r = this.confettiColor.r;
+      p.g = this.confettiColor.g;
+      p.b = this.confettiColor.b;
+      this.confetti.setColorAt((this.confettiNext.index - 1) % MAX_PARTICLES, this.confettiColor);
+    }
+    if (this.confetti.instanceColor) this.confetti.instanceColor.needsUpdate = true;
+  }
+
   private addBurst(event: BurstEvent): void {
     const palette = [
       event.team === "red" ? "#b3232a" : "#1d4e9e",
@@ -961,6 +1007,13 @@ export class Renderer {
       this.abilityRing.visible = false;
     }
 
+    // Paper sheets flutter off at the moment the Redacted Files effect starts.
+    const redactedNow = p.redactedTimer > 0;
+    if (redactedNow && !this.wasRedacted) this.addPaperBurst(px, py + 1.3, pz);
+    this.wasRedacted = redactedNow;
+
+    this.memeFx.update(sim, px, py, pz, renderYaw, frameDt, this.camera);
+
     this.updateTracers(frameDt);
     this.updateConfetti(frameDt);
 
@@ -986,12 +1039,30 @@ export class Renderer {
         continue;
       }
       const spawn = d.spawnTimer > 0 ? 0.62 + 0.38 * (1 - d.spawnTimer / 0.28) : 1;
-      this.dummyRoot.makeTranslation(d.anchorX + d.recoilX, d.anchorY, d.anchorZ + d.recoilZ);
+      // Sleepy Grenade: ease into a forward slump with a slow bob, then wake up.
+      let sleepW = 0;
+      if (d.sleepTimer > 0) {
+        sleepW = clamp(d.sleepTimer / 0.25, 0, 1) * clamp((SLEEPY_TIME - d.sleepTimer) / 0.22, 0, 1);
+      }
+      const sleepBob = sleepW > 0 ? Math.sin(sim.time * 1.7 + i * 0.9) * 0.05 : 0;
+      const sleepNod = sleepW > 0 ? Math.sin(sim.time * 1.7 + i * 1.3) * 0.06 : 0;
+      this.dummyRoot.makeTranslation(
+        d.anchorX + d.recoilX,
+        d.anchorY - 0.12 * sleepW + sleepBob * sleepW,
+        d.anchorZ + d.recoilZ,
+      );
       this.dummyTiltX.makeRotationX(-d.recoilZ * 0.62);
       this.dummyTiltZ.makeRotationZ(d.recoilX * 0.62);
       this.dummyYaw.makeRotationY(d.facing);
+      // Local X tilt tips the board top toward its facing (+Z local) = a forward slump.
+      this.dummySleepTilt.makeRotationX(sleepW * (0.36 + sleepNod));
       this.dummyScale.makeScale(spawn, spawn, spawn);
-      this.dummyRoot.multiply(this.dummyTiltX).multiply(this.dummyTiltZ).multiply(this.dummyYaw).multiply(this.dummyScale);
+      this.dummyRoot
+        .multiply(this.dummyTiltX)
+        .multiply(this.dummyTiltZ)
+        .multiply(this.dummyYaw)
+        .multiply(this.dummySleepTilt)
+        .multiply(this.dummyScale);
       this.dummyBase.setMatrixAt(i, this.dummyRoot);
       this.dummyBoard.setMatrixAt(i, this.dummyRoot);
       this.dummyRings.setMatrixAt(i, this.dummyRoot);
@@ -1000,6 +1071,7 @@ export class Renderer {
         this.dummyColor.set("#fff7e8");
       } else {
         this.dummyColor.set(TEAM_HEX[d.team]);
+        if (sleepW > 0) this.dummyColor.lerp(this.dummySleepColor, 0.45 * sleepW);
       }
       this.dummyBoard.setColorAt(i, this.dummyColor);
     }

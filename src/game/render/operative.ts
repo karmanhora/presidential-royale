@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Politician, Team } from "../../data/roster";
 import { clamp, lerp } from "../math";
+import { READING_TAUNT_LINE } from "../meme";
 import type { SimulationState } from "../types";
 import { WEAPONS, type WeaponId } from "../weapons";
 
@@ -81,6 +82,39 @@ const HEAD_PIVOT_Y = 0.585;
 const HEAD_CENTER_Y = 0.105;
 const TIE_BASE_PITCH = -0.045;
 const UP = new THREE.Vector3(0, 1, 0);
+
+// Meme presentation constants (render-side only).
+const MIC_FLASH_TIME = 0.7;
+const DANCE_BEAT = 0.65;
+const BOOK_PITCH = -0.95;
+const BOOK_YAW = 0.2;
+/** Arm-letter dance: left hand IK target in upper-body space for each beat. */
+const DANCE_HAND: readonly (readonly [number, number, number])[] = [
+  [-0.44, 0.88, -0.05], // both arms up
+  [-0.64, 0.56, -0.08], // arms straight out
+  [-0.28, 0.95, -0.06], // left up, blaster low
+  [-0.5, 0.28, -0.1], // left low-out, blaster high
+];
+/** Arm-letter dance: weapon anchor in upper-body space: x, y, z, pitch, yaw, roll. */
+const DANCE_WEAPON: readonly (readonly [number, number, number, number, number, number])[] = [
+  [0.42, 0.68, -0.03, 0.18, -0.45, 0.25],
+  [0.5, 0.47, -0.04, 0.05, -0.8, 0.1],
+  [0.4, 0.34, -0.02, 0.45, -0.45, 0.2],
+  [0.42, 0.68, -0.03, 0.25, -0.45, 0.3],
+];
+/** Alter-ego speed lines: x, y, z, length, z-tilt (root space, behind and beside the operative). */
+const SPEED_STREAKS: readonly (readonly [number, number, number, number, number])[] = [
+  [-0.55, 1.5, 0.35, 2.4, 0.06],
+  [0.58, 1.2, 0.32, 2.2, -0.05],
+  [-0.42, 0.9, -0.15, 1.9, 0.1],
+  [0.48, 1.8, 0.45, 2.6, -0.08],
+  [-0.72, 1.1, 0.5, 2.5, 0.04],
+  [0.72, 0.75, 0.18, 1.8, -0.03],
+  [-0.34, 2.0, 0.28, 2.0, 0.12],
+  [0.36, 0.55, 0.42, 2.0, -0.1],
+  [-0.6, 0.5, 0.2, 2.2, 0.05],
+  [0.62, 1.55, 0.08, 2.3, -0.06],
+];
 
 function identityFor(politician: Politician): OperativeIdentity {
   const found = IDENTITIES[politician.id];
@@ -265,6 +299,10 @@ export interface CharacterDebugStats {
   hairStyle: HairStyle;
   skinHex: string;
   hairHex: string;
+  /** Meme presentation state. */
+  taunt: number;
+  redacted: boolean;
+  alterEgo: boolean;
 }
 
 export class OperativeRig {
@@ -314,6 +352,37 @@ export class OperativeRig {
   private readonly flashMesh: THREE.Mesh;
   private readonly nameplateCanvas: HTMLCanvasElement;
   private readonly nameplateTex: THREE.CanvasTexture;
+
+  // Meme FX. Presentational only; all hidden unless a meme item or taunt is active.
+  // Sprites that sit outside the body (redacted nameplate, speech bubble) live in this.fx,
+  // a child of root that getDebug() detaches so it never inflates the measured bounding box.
+  private readonly fx = new THREE.Group();
+  private readonly laserEyes = new THREE.Group();
+  private readonly tauntTarget = new THREE.Vector3();
+  private nameplateRedacted!: THREE.Sprite;
+  private redactBars!: THREE.Mesh;
+  private redactMat!: THREE.MeshBasicMaterial;
+  private redactedTex!: THREE.CanvasTexture;
+  private speechTex!: THREE.CanvasTexture;
+  private speechBubble!: THREE.Sprite;
+  private book!: THREE.Group;
+  private bookPageMat!: THREE.MeshStandardMaterial;
+  private bookCoverMat!: THREE.MeshStandardMaterial;
+  private laserMat!: THREE.MeshBasicMaterial;
+  private laserHaloMat!: THREE.MeshBasicMaterial;
+  private speedLines!: THREE.Mesh;
+  private speedMat!: THREE.MeshBasicMaterial;
+  private micProp!: THREE.Group;
+  private micBurst!: THREE.Sprite;
+  private micBurstTex!: THREE.CanvasTexture;
+  private micDarkMat!: THREE.MeshStandardMaterial;
+  private micMetalMat!: THREE.MeshStandardMaterial;
+  private bodyMats: THREE.Material[] = [];
+  private tauntW = 0;
+  private tauntKind = 0;
+  private lastTaunt = 0;
+  private lastRedacted = false;
+  private lastAlterEgo = false;
 
   private readonly shoulderL = new THREE.Vector3(-SHOULDER_X, SHOULDER_Y, -0.03);
   private readonly shoulderR = new THREE.Vector3(SHOULDER_X, SHOULDER_Y, 0.0);
@@ -489,6 +558,10 @@ export class OperativeRig {
     this.nameplate.position.set(0, 2.2, 0);
     this.nameplate.renderOrder = 5;
 
+    // Meme layer props (bars, book, laser eyes, speed lines, mic, redacted plate, speech bubble).
+    this.root.add(this.fx);
+    this.buildMemeFx();
+
     // Neutral stance until the first update so the inspect stage never sees a T-pose frame.
     this.applyNeutralPose();
   }
@@ -517,6 +590,374 @@ export class OperativeRig {
     ctx.font = 'italic 700 52px "Playfair Display", Georgia, serif';
     ctx.textAlign = "left";
     ctx.fillText(this.politician.lastName.toUpperCase(), 116, 69);
+  }
+
+  /** Builds every meme prop once. Everything starts hidden; updateMemeFx toggles it. */
+  private buildMemeFx(): void {
+    this.bodyMats = [
+      this.suitMat,
+      this.lapelMat,
+      this.shirtMat,
+      this.teamMat,
+      this.skinMat,
+      this.hairMat,
+      this.shoeMat,
+      this.inkMat,
+      this.leatherMat,
+      this.eyeMat,
+      this.lensMat,
+      this.creamMat,
+      this.darkMat,
+      this.orangeMat,
+    ];
+
+    // --- Redacted Files: black bars over the eyes (ride on the head group). ---
+    this.redactMat = new THREE.MeshBasicMaterial({ color: 0x08080b, toneMapped: false });
+    const bars = [
+      rb(0.09, 0.05, 0.016, 0.004, -0.055, 0.133, -0.156),
+      rb(0.09, 0.05, 0.016, 0.004, 0.055, 0.133, -0.156),
+    ];
+    this.redactBars = this.makeMesh(mergeParts(bars), this.redactMat, false);
+    this.redactBars.visible = false;
+    this.redactBars.renderOrder = 2;
+    this.head.add(this.redactBars);
+
+    // Redacted nameplate: a black redaction bar that draws over the nameplate pill.
+    const rc = document.createElement("canvas");
+    rc.width = 512;
+    rc.height = 128;
+    const rctx = rc.getContext("2d");
+    if (rctx) {
+      rctx.clearRect(0, 0, 512, 128);
+      roundedRectPath(rctx, 8, 14, 496, 100, 50);
+      rctx.fillStyle = "#0a0a0d";
+      rctx.fill();
+      rctx.save();
+      roundedRectPath(rctx, 8, 14, 496, 100, 50);
+      rctx.clip();
+      rctx.fillStyle = "rgba(255, 255, 255, 0.07)";
+      rctx.fillRect(42, 38, 322, 10);
+      rctx.fillRect(122, 60, 348, 30);
+      rctx.fillRect(66, 94, 244, 8);
+      rctx.fillStyle = "rgba(246, 238, 224, 0.22)";
+      rctx.fillRect(414, 42, 46, 42);
+      rctx.restore();
+      rctx.lineWidth = 4;
+      rctx.strokeStyle = "rgba(246, 238, 224, 0.3)";
+      roundedRectPath(rctx, 8, 14, 496, 100, 50);
+      rctx.stroke();
+    }
+    this.redactedTex = new THREE.CanvasTexture(rc);
+    this.redactedTex.colorSpace = THREE.SRGBColorSpace;
+    this.nameplateRedacted = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: this.redactedTex,
+        transparent: true,
+        depthTest: false,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
+    this.nameplateRedacted.scale.set(1.34, 0.335, 1);
+    this.nameplateRedacted.position.set(0, 2.14, 0);
+    this.nameplateRedacted.renderOrder = 7;
+    this.nameplateRedacted.visible = false;
+    this.fx.add(this.nameplateRedacted);
+
+    // Deadpan reading speech bubble (cream pill with ink text, two lines).
+    const sc = document.createElement("canvas");
+    sc.width = 640;
+    sc.height = 250;
+    const sctx = sc.getContext("2d");
+    if (sctx) {
+      const parts = READING_TAUNT_LINE.split(". ");
+      const line1 = parts.length > 1 ? `${parts[0]}.` : READING_TAUNT_LINE;
+      const line2 = parts.length > 1 ? parts.slice(1).join(". ") : "";
+      roundedRectPath(sctx, 14, 12, 612, 196, 44);
+      sctx.fillStyle = "rgba(246, 238, 224, 0.98)";
+      sctx.fill();
+      sctx.lineWidth = 6;
+      sctx.strokeStyle = "#241423";
+      sctx.stroke();
+      sctx.beginPath();
+      sctx.moveTo(96, 202);
+      sctx.lineTo(64, 240);
+      sctx.lineTo(150, 202);
+      sctx.closePath();
+      sctx.fillStyle = "rgba(246, 238, 224, 0.98)";
+      sctx.fill();
+      sctx.beginPath();
+      sctx.moveTo(96, 206);
+      sctx.lineTo(64, 240);
+      sctx.lineTo(150, 206);
+      sctx.stroke();
+      sctx.fillStyle = "#241423";
+      sctx.textAlign = "center";
+      sctx.textBaseline = "middle";
+      sctx.font = '700 italic 50px "Playfair Display", Georgia, serif';
+      sctx.fillText(line1, 320, line2 ? 80 : 112);
+      if (line2) sctx.fillText(line2, 320, 142);
+    }
+    this.speechTex = new THREE.CanvasTexture(sc);
+    this.speechTex.colorSpace = THREE.SRGBColorSpace;
+    this.speechTex.anisotropy = 4;
+    this.speechBubble = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: this.speechTex,
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+        opacity: 0,
+      }),
+    );
+    this.speechBubble.scale.set(2.3, 0.9, 1);
+    this.speechBubble.position.set(0, 2.86, 0);
+    this.speechBubble.renderOrder = 6;
+    this.speechBubble.visible = false;
+    this.fx.add(this.speechBubble);
+
+    // --- Alter-Ego Laser Eyes: additive eye glows, forward beams and a soft head halo. ---
+    this.laserMat = new THREE.MeshBasicMaterial({
+      color: this.teamHex,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+      side: THREE.DoubleSide,
+    });
+    this.laserHaloMat = new THREE.MeshBasicMaterial({
+      color: this.teamHex,
+      transparent: true,
+      opacity: 0.16,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+      side: THREE.DoubleSide,
+    });
+    const eyeParts = [
+      ellipsoid(0.036, -0.054, 0, 0, 1.15, 0.85, 0.4, 0, 0, 0, 10, 6),
+      ellipsoid(0.036, 0.054, 0, 0, 1.15, 0.85, 0.4, 0, 0, 0, 10, 6),
+      cylZ(0.024, 0.006, 0.55, 8, -0.054, 0, -0.33),
+      cylZ(0.024, 0.006, 0.55, 8, 0.054, 0, -0.33),
+    ];
+    const eyesMesh = this.makeMesh(mergeParts(eyeParts), this.laserMat, false);
+    eyesMesh.renderOrder = 3;
+    const halo = this.makeMesh(
+      ellipsoid(0.2, 0, -0.027, 0.168, 0.9, 1.06, 0.95, 0, 0, 0, 14, 10),
+      this.laserHaloMat,
+      false,
+    );
+    halo.renderOrder = 2;
+    this.laserEyes.add(eyesMesh, halo);
+    this.laserEyes.position.set(0, 0.133, -0.156);
+    this.laserEyes.visible = false;
+    this.head.add(this.laserEyes);
+
+    // Speed lines: one merged additive mesh behind/beside the operative, sliding along Y.
+    this.speedMat = new THREE.MeshBasicMaterial({
+      color: this.teamHex,
+      transparent: true,
+      opacity: 0.55,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+      side: THREE.DoubleSide,
+    });
+    const streaks: THREE.BufferGeometry[] = [];
+    for (const [x, y, z, len, rz] of SPEED_STREAKS) {
+      streaks.push(rb(0.03, len, 0.03, 0.01, x, y, z, 0, 0, rz));
+    }
+    this.speedLines = this.makeMesh(mergeParts(streaks), this.speedMat, false);
+    this.speedLines.visible = false;
+    this.speedLines.renderOrder = 3;
+    this.fx.add(this.speedLines);
+
+    // --- Debate Mic: giant microphone prop with a starburst that pops in for 0.7 s. ---
+    this.micDarkMat = new THREE.MeshStandardMaterial({ color: 0x262430, roughness: 0.45, metalness: 0.25 });
+    this.micMetalMat = new THREE.MeshStandardMaterial({ color: 0xa7adba, roughness: 0.28, metalness: 0.8 });
+    this.micProp = new THREE.Group();
+    this.micProp.add(
+      this.makeMesh(
+        mergeParts([
+          cylY(0.027, 0.034, 0.6, 12, 0, 0.3, 0),
+          cylY(0.056, 0.044, 0.055, 12, 0, 0.615, 0),
+          cylY(0.036, 0.036, 0.05, 12, 0, 0.02, 0),
+        ]),
+        this.micDarkMat,
+        false,
+      ),
+    );
+    const micBand = this.makeMesh(cylY(0.04, 0.04, 0.1, 12, 0, 0.12, 0), this.teamMat, false);
+    this.micProp.add(micBand);
+    this.micProp.add(
+      this.makeMesh(ellipsoid(0.145, 0, 0.79, 0, 1, 1.06, 1, 0, 0, 0, 16, 12), this.micMetalMat, false),
+    );
+    const ringParts: THREE.BufferGeometry[] = [];
+    for (const [ry, rr] of [
+      [0.72, 0.118],
+      [0.79, 0.148],
+      [0.86, 0.118],
+    ] as const) {
+      const tg = new THREE.TorusGeometry(rr, 0.011, 6, 20);
+      tg.rotateX(Math.PI / 2);
+      tg.translate(0, ry, 0);
+      ringParts.push(tg);
+    }
+    ringParts.push(cylY(0.012, 0.012, 0.3, 6, 0, 0.79, 0), cylX(0.012, 0.3, 6, 0, 0.79, 0));
+    this.micProp.add(this.makeMesh(mergeParts(ringParts), this.micDarkMat, false));
+
+    const bc = document.createElement("canvas");
+    bc.width = 256;
+    bc.height = 256;
+    const bctx = bc.getContext("2d");
+    if (bctx) {
+      bctx.translate(128, 128);
+      bctx.beginPath();
+      for (let i = 0; i < 24; i++) {
+        const a = (i / 24) * Math.PI * 2;
+        const r = i % 2 === 0 ? 122 : 46;
+        const px = Math.cos(a) * r;
+        const py = Math.sin(a) * r;
+        if (i === 0) bctx.moveTo(px, py);
+        else bctx.lineTo(px, py);
+      }
+      bctx.closePath();
+      bctx.fillStyle = "rgba(246, 238, 224, 0.92)";
+      bctx.fill();
+    }
+    this.micBurstTex = new THREE.CanvasTexture(bc);
+    this.micBurstTex.colorSpace = THREE.SRGBColorSpace;
+    this.micBurst = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: this.micBurstTex,
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+        opacity: 0.9,
+      }),
+    );
+    this.micBurst.scale.set(1, 1, 1);
+    this.micBurst.position.set(-0.08, 0.62, 0.12);
+    this.micProp.add(this.micBurst);
+    this.micProp.visible = false;
+    this.fx.add(this.micProp);
+
+    // --- Deadpan reading: a tiny open book in the left hand. ---
+    this.bookPageMat = new THREE.MeshStandardMaterial({
+      color: 0xf3ead7,
+      roughness: 0.82,
+      metalness: 0,
+      emissive: 0x241f16,
+      emissiveIntensity: 0.25,
+    });
+    this.bookCoverMat = new THREE.MeshStandardMaterial({ color: 0x7a1f2a, roughness: 0.55, metalness: 0.05 });
+    this.book = new THREE.Group();
+    this.book.add(
+      this.makeMesh(
+        mergeParts([
+          rb(0.112, 0.165, 0.02, 0.004, -0.057, 0, 0, 0, 0, -0.14),
+          rb(0.112, 0.165, 0.02, 0.004, 0.057, 0, 0, 0, 0, 0.14),
+        ]),
+        this.bookPageMat,
+        false,
+      ),
+    );
+    this.book.add(
+      this.makeMesh(
+        mergeParts([rb(0.255, 0.19, 0.014, 0.005, 0, 0, 0.018), rb(0.022, 0.195, 0.036, 0.007, 0, 0, 0.006)]),
+        this.bookCoverMat,
+        false,
+      ),
+    );
+    // Hidden book collapses to the elbow origin so it never inflates the debug box while off.
+    this.book.position.set(0, 0, 0);
+    this.book.scale.setScalar(0.00001);
+    this.book.visible = false;
+    this.foreArmL.add(this.book);
+  }
+
+  /** Per-frame meme presentation: redaction fade, laser eyes, mic pop, book and speech bubble. */
+  private updateMemeFx(sim: SimulationState, tw: number, tk: number): void {
+    const p = sim.player;
+    const time = sim.time;
+
+    const redacted = p.redactedTimer > 0;
+    if (redacted !== this.lastRedacted) {
+      this.lastRedacted = redacted;
+      for (const mat of this.bodyMats) {
+        const sm = mat as THREE.MeshStandardMaterial;
+        sm.transparent = redacted;
+        sm.opacity = redacted ? 0.4 : 1;
+        sm.depthWrite = !redacted;
+      }
+    }
+    this.redactBars.visible = redacted;
+    this.nameplateRedacted.visible = redacted;
+
+    const alterEgo = p.laserTimer > 0;
+    this.lastAlterEgo = alterEgo;
+    this.laserEyes.visible = alterEgo;
+    this.speedLines.visible = alterEgo;
+    if (alterEgo) {
+      this.laserEyes.scale.setScalar(1 + 0.24 * Math.sin(time * Math.PI * 2 * 8));
+      const cycle = (time * 4.4) % 1;
+      this.speedLines.position.y = (1 - cycle) * 0.6;
+      this.speedMat.opacity = 0.42 + 0.22 * Math.sin(cycle * Math.PI);
+    }
+
+    const micOn = p.micFlash > 0;
+    this.micProp.visible = micOn;
+    if (micOn) {
+      const micT = clamp(1 - p.micFlash / MIC_FLASH_TIME, 0, 1);
+      const popIn = easeOutCubic(clamp(micT / 0.17, 0, 1));
+      const popOut = 1 - smoothstep(0.72, 1, micT);
+      this.micProp.scale.setScalar(Math.max(0.001, (0.2 + 1.05 * popIn) * popOut));
+      this.micProp.position.set(0.56, 0.86 + 0.5 * easeOutCubic(micT), -0.48);
+      this.micProp.rotation.set(0.28, 0.55, -0.42 + 0.55 * micT);
+      (this.micBurst.material as THREE.SpriteMaterial).opacity = 0.9 * popOut;
+    }
+
+    const showRead = tk === 4 && tw > 0.06;
+    this.book.visible = showRead;
+    if (showRead) {
+      this.book.position.set(0, 0.405, -0.07);
+      this.book.scale.setScalar(1);
+      this.book.rotation.set(BOOK_PITCH + Math.sin(time * 2.2) * 0.025, BOOK_YAW, 0.1);
+    } else {
+      this.book.position.set(0, 0, 0);
+      this.book.scale.setScalar(0.00001);
+    }
+    this.speechBubble.visible = showRead;
+    (this.speechBubble.material as THREE.SpriteMaterial).opacity = showRead
+      ? smoothstep(0.06, 0.55, tw)
+      : 0;
+    this.lastTaunt = p.taunt;
+  }
+
+  /** Hidden pose for the loadout inspect stage: every meme prop off and materials opaque. */
+  private hideMemeFx(): void {
+    this.nameplateRedacted.visible = false;
+    this.redactBars.visible = false;
+    this.laserEyes.visible = false;
+    this.speedLines.visible = false;
+    this.micProp.visible = false;
+    this.book.visible = false;
+    this.speechBubble.visible = false;
+    (this.speechBubble.material as THREE.SpriteMaterial).opacity = 0;
+    this.tauntW = 0;
+    this.tauntKind = 0;
+    this.lastTaunt = 0;
+    this.lastAlterEgo = false;
+    if (this.lastRedacted) {
+      this.lastRedacted = false;
+      for (const mat of this.bodyMats) {
+        const sm = mat as THREE.MeshStandardMaterial;
+        sm.transparent = false;
+        sm.opacity = 1;
+        sm.depthWrite = true;
+      }
+    }
   }
 
   private makeMesh(geometry: THREE.BufferGeometry, material: THREE.Material, castShadow = true): THREE.Mesh {
@@ -1331,6 +1772,13 @@ export class OperativeRig {
       this.sprintW = approach(this.sprintW, p.sprinting ? 1 : 0, 8, frameDt);
       this.slideW = approach(this.slideW, p.sliding ? 1 : 0, p.sliding ? 18 : 9, frameDt);
       this.airW = approach(this.airW, p.grounded ? 0 : 1, 13, frameDt);
+      // Meme taunts blend in while one is active and relax back to the normal pose when it ends.
+      this.tauntW = approach(this.tauntW, p.taunt > 0 ? 1 : 0, 10, frameDt);
+      if (p.taunt > 0) this.tauntKind = p.taunt;
+      if (p.taunt === 0 && this.tauntW < 0.01) {
+        this.tauntW = 0;
+        this.tauntKind = 0;
+      }
       if (speed > 0.25) {
         // One cycle covers two steps; the cadence follows ground speed so planted feet read as gripping.
         this.phase += (4.0 + speed * 2.5) * frameDt;
@@ -1353,6 +1801,11 @@ export class OperativeRig {
     const airW = this.airW;
     const cW = clamp(clamp(p.crouchBlend, 0, 1) - slideW, 0, 1);
     this.lastCrouchW = cW;
+    // Taunt weight/kind and beat clock (sim.time freezes while paused).
+    const tw = this.tauntW;
+    const tk = tw > 0.001 ? this.tauntKind : 0;
+    const tauntT = sim.time;
+    const danceBeat = tauntT / DANCE_BEAT;
 
     const cy = Math.cos(this.bodyYaw);
     const sy = Math.sin(this.bodyYaw);
@@ -1409,11 +1862,24 @@ export class OperativeRig {
     kL -= 0.62 * landW;
     kR -= 0.62 * landW;
 
-    const hipDrop = (0.39 * cW + 0.47 * slideW) * (1 - airW * 0.5) + 0.075 * landW;
+    // Rally dance: knees dip and hips sway on every beat; the foot IK below keeps the soles planted.
+    const danceBounce = tk === 3 ? Math.abs(Math.sin(danceBeat * Math.PI)) * tw : 0;
+    const danceSide = (Math.floor(danceBeat) % 2 === 0 ? 1 : -1) * danceBounce;
+    hxL += 0.22 * danceBounce;
+    hxR += 0.22 * danceBounce;
+    kL -= 0.38 * danceBounce;
+    kR -= 0.38 * danceBounce;
+
+    const hipDrop =
+      (0.39 * cW + 0.47 * slideW) * (1 - airW * 0.5) + 0.075 * landW + 0.05 * danceBounce;
     const hipY = HIP_Y - hipDrop;
-    const hipSway = Math.sin(this.phase) * 0.022 * runMag;
+    const hipSway = Math.sin(this.phase) * 0.022 * runMag - 0.03 * danceSide;
     this.hips.position.set(hipSway * 0.5, hipY, 0);
-    this.hips.rotation.set(0, -Math.sin(this.phase) * 0.05 * runMag, Math.sin(this.phase) * 0.025 * runMag);
+    this.hips.rotation.set(
+      0,
+      -Math.sin(this.phase) * 0.05 * runMag,
+      Math.sin(this.phase) * 0.025 * runMag + 0.055 * danceSide,
+    );
     this.legL.position.set(-LEG_X, hipY, 0);
     this.legR.position.set(LEG_X, hipY, 0);
     this.legL.rotation.set(hxL, 0, hzL);
@@ -1463,6 +1929,31 @@ export class OperativeRig {
       0,
       Math.sin(this.phase) * 0.05 * runMag - bodyRoll * 0.6,
     );
+
+    // Taunt body language, layered on top of the locomotion pose.
+    if (tw > 0.001) {
+      if (tk === 1) {
+        const chuckle = Math.abs(Math.sin(tauntT * 13.5));
+        this.upper.rotation.x += (0.07 + 0.035 * chuckle) * tw;
+        this.upper.position.y += 0.012 * chuckle * tw;
+        this.head.rotation.x -= (0.14 + 0.05 * chuckle) * tw;
+        this.head.rotation.z += 0.05 * Math.sin(tauntT * 6.7) * tw;
+      } else if (tk === 2) {
+        this.head.rotation.z -= 0.08 * tw;
+        this.upper.rotation.z += 0.035 * Math.sin(tauntT * 4.2) * tw;
+      } else if (tk === 3) {
+        this.upper.rotation.y += 0.12 * danceSide;
+        this.upper.rotation.z += 0.07 * danceSide;
+        this.upper.position.y += 0.02 * danceBounce;
+        this.head.rotation.z -= 0.07 * danceSide;
+        this.head.rotation.y -= 0.06 * danceSide;
+      } else if (tk === 4) {
+        this.head.rotation.x -= 0.19 * tw;
+        this.head.rotation.z += 0.03 * tw;
+        this.upper.rotation.x += 0.03 * tw;
+      }
+      this.tie.rotation.z += Math.sin(tauntT * 5.5) * 0.05 * tw;
+    }
 
     // Weapon swap flips the visible model while the weapon is at the bottom of its dip.
     let shownSlot: 0 | 1 = p.weaponSlot;
@@ -1583,6 +2074,54 @@ export class OperativeRig {
     wPitch += swapDip * 0.2;
     wRoll -= swapDip * 0.3;
 
+    // Taunts carry the blaster one-handed out to the right side: it never crosses torso or face.
+    if (tw > 0.001) {
+      let tx = 0.37;
+      let ty = 0.44;
+      let tz = -0.02;
+      let tPitch = 0.46;
+      let tYaw = -0.5;
+      let tRoll = 0.2;
+      if (tk === 1) {
+        const chuckle = Math.abs(Math.sin(tauntT * 13.5));
+        tx = 0.37 + 0.02 * chuckle;
+        ty = 0.44 + 0.025 * chuckle;
+        tPitch = 0.42 + 0.08 * chuckle;
+      } else if (tk === 2) {
+        tx = 0.36;
+        ty = 0.43;
+        tPitch = 0.36;
+        tYaw = -0.35;
+        tRoll = 0.12;
+      } else if (tk === 3) {
+        const bi = Math.floor(danceBeat);
+        const e = smoothstep(0.72, 1, danceBeat - bi);
+        const i0 = ((bi % 4) + 4) % 4;
+        const i1 = (i0 + 1) % 4;
+        const a = DANCE_WEAPON[i0];
+        const b = DANCE_WEAPON[i1];
+        tx = lerp(a[0], b[0], e);
+        ty = lerp(a[1], b[1], e) + 0.02 * danceBounce;
+        tz = lerp(a[2], b[2], e);
+        tPitch = lerp(a[3], b[3], e);
+        tYaw = lerp(a[4], b[4], e);
+        tRoll = lerp(a[5], b[5], e);
+      } else if (tk === 4) {
+        tx = 0.33;
+        ty = 0.33;
+        tz = 0;
+        tPitch = 0.62;
+        tYaw = -0.5;
+        tRoll = -0.2;
+      }
+      wx = lerp(wx, tx, tw);
+      wy = lerp(wy, ty, tw);
+      wz = lerp(wz, tz, tw);
+      wPitch = lerp(wPitch, tPitch, tw);
+      worldYaw = lerp(worldYaw, tYaw, tw);
+      wRoll = lerp(wRoll, tRoll, tw);
+    }
+
     const wYaw = worldYaw - twist;
     this.weaponRig.position.set(wx, wy, wz);
     this.weaponRig.rotation.set(wPitch, wYaw, wRoll);
@@ -1599,6 +2138,31 @@ export class OperativeRig {
       this.magTarget.y += magHandY;
       this.magTarget.applyQuaternion(wq).add(this.weaponRig.position);
       this.gripLTarget.lerp(this.magTarget, magBlend);
+    }
+
+    // Taunts: the support hand leaves the blaster for the gag (IK keeps it reachable).
+    if (tw > 0.001) {
+      if (tk === 1) {
+        const chuckle = Math.abs(Math.sin(tauntT * 13.5));
+        this.tauntTarget.set(-0.25, 0.63 + 0.055 * chuckle, -0.57);
+      } else if (tk === 2) {
+        this.tauntTarget.set(
+          -0.36 + 0.1 * Math.sin(tauntT * 18.85),
+          0.86 + 0.02 * Math.sin(tauntT * 3.1),
+          -0.06,
+        );
+      } else if (tk === 3) {
+        const bi = Math.floor(danceBeat);
+        const e = smoothstep(0.72, 1, danceBeat - bi);
+        const i0 = ((bi % 4) + 4) % 4;
+        const i1 = (i0 + 1) % 4;
+        const a = DANCE_HAND[i0];
+        const b = DANCE_HAND[i1];
+        this.tauntTarget.set(lerp(a[0], b[0], e), lerp(a[1], b[1], e), lerp(a[2], b[2], e));
+      } else {
+        this.tauntTarget.set(-0.09, 0.5 + Math.sin(tauntT * 2.2) * 0.006, -0.3);
+      }
+      this.gripLTarget.lerp(this.tauntTarget, tw);
     }
 
     this.reachError = 0;
@@ -1621,6 +2185,7 @@ export class OperativeRig {
       this.root.position.y = py + (py - lowest);
     }
     this.nameplate.position.set(this.root.position.x, this.root.position.y + 2.14, this.root.position.z);
+    this.updateMemeFx(sim, tw, tk);
 
     if (this.flashTimer > 0) {
       this.flashTimer -= frameDt;
@@ -1649,6 +2214,7 @@ export class OperativeRig {
    */
   updateInspect(yaw: number, pitch: number, time: number): void {
     this.nameplate.visible = false;
+    this.hideMemeFx();
     const t = time;
     const breath = Math.sin(t * 1.5) * 0.004 + Math.sin(t * 0.7 + 1.2) * 0.002;
     const lean = -0.03 - pitch * 0.35 + Math.sin(t * 0.6) * 0.006;
@@ -1730,8 +2296,15 @@ export class OperativeRig {
   getDebug(camera: THREE.PerspectiveCamera): CharacterDebugStats {
     const flashVisible = this.flashMesh.visible;
     this.flashMesh.visible = false;
+    // Meme FX (speed lines, mic prop, FX sprites, laser halo) never count toward the measured body box.
+    const fxAttached = this.fx.parent === this.root;
+    if (fxAttached) this.root.remove(this.fx);
+    const laserParent = this.laserEyes.parent;
+    if (laserParent) laserParent.remove(this.laserEyes);
     this.root.updateMatrixWorld(true);
     const box = this.boxScratch.setFromObject(this.root);
+    if (fxAttached) this.root.add(this.fx);
+    if (laserParent) laserParent.add(this.laserEyes);
     this.flashMesh.visible = flashVisible;
 
     let minX = Infinity;
@@ -1781,6 +2354,9 @@ export class OperativeRig {
       hairStyle: this.identity.hairStyle,
       skinHex: hex(this.identity.skin),
       hairHex: hex(this.identity.hair),
+      taunt: this.lastTaunt,
+      redacted: this.lastRedacted,
+      alterEgo: this.lastAlterEgo,
     };
   }
 
@@ -1799,5 +2375,8 @@ export class OperativeRig {
     for (const g of geometries) g.dispose();
     for (const m of materials) m.dispose();
     this.nameplateTex.dispose();
+    this.redactedTex.dispose();
+    this.speechTex.dispose();
+    this.micBurstTex.dispose();
   }
 }

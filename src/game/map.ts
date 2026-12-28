@@ -220,6 +220,15 @@ export function supportHeightAt(x: number, z: number, feetY: number): number {
   return height;
 }
 
+/** Footstep surface: paved roads, plazas and decks are hard; lawns are grass. */
+export function surfaceAt(x: number, y: number, z: number): "grass" | "hard" {
+  if (y > 0.25) return "hard";
+  if (Math.abs(z) <= 4.6) return "hard";
+  if (Math.abs(z) >= 15.2 && Math.abs(z) <= 21.2) return "hard";
+  if (Math.abs(x) >= 31.0) return "hard";
+  return "grass";
+}
+
 export function locationAt(x: number, y: number, z: number): string {
   if (insideDeck(x, z) && y > DECK.y - 0.6) return "Rooftop Lane";
   let nearest = ZONES[0];

@@ -4,7 +4,10 @@ export interface GameSettings {
   sensitivity: number;
   fov: number;
   quality: Quality;
+  /** Master volume, 0-100. Wired to the audio engine's master gain. */
   volume: number;
+  /** Mute toggle. Persisted with the other settings. */
+  muted: boolean;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -12,6 +15,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   fov: 78,
   quality: "medium",
   volume: 70,
+  muted: false,
 };
 
 const STORAGE_KEY = "rvd.settings.v1";
@@ -32,6 +36,7 @@ function sanitize(raw: unknown): GameSettings {
     fov: clamp(Number(r.fov) || DEFAULT_SETTINGS.fov, 65, 100),
     quality,
     volume: clamp(Number.isFinite(Number(r.volume)) ? Number(r.volume) : 70, 0, 100),
+    muted: r.muted === true,
   };
 }
 

@@ -1,4 +1,6 @@
 import type { CampaignClass, Politician, Team } from "../data/roster";
+import type { SfxName } from "./audio/synth";
+import type { BannerKind, MemeItemId, PadId, TauntId } from "./meme";
 import type { WeaponId } from "./weapons";
 
 export type Vec3 = { x: number; y: number; z: number };
@@ -51,7 +53,18 @@ export interface HitmarkerEvent {
   kind: "hit" | "knockout";
 }
 
-export type SimEvent = TracerEvent | BurstEvent | MuzzleEvent | HitmarkerEvent;
+/** Sound cue published by the simulation. The audio layer alone decides how it sounds. */
+export interface SfxEvent {
+  type: "sfx";
+  name: SfxName;
+  /** World position for attenuation (optional). */
+  x?: number;
+  z?: number;
+  /** Generic magnitude, e.g. landing speed. */
+  value?: number;
+}
+
+export type SimEvent = TracerEvent | BurstEvent | MuzzleEvent | HitmarkerEvent | SfxEvent;
 
 export interface PlayerState {
   x: number;
@@ -82,10 +95,21 @@ export interface PlayerState {
   muzzleKick: number;
   reloading: boolean;
   reloadTimer: number;
+  reloadOutSent: boolean;
+  reloadInSent: boolean;
   swapToSlot: 0 | 1 | null;
   swapTimer: number;
   abilityTimer: number;
   cameraDist: number;
+  /** Meme layer. */
+  heldItem: MemeItemId | null;
+  taunt: TauntId;
+  tauntTimer: number;
+  redactedTimer: number;
+  shieldTimer: number;
+  laserTimer: number;
+  filibusterTimer: number;
+  micFlash: number;
 }
 
 export interface DummyState {
@@ -105,6 +129,48 @@ export interface DummyState {
   recoilZ: number;
   recoilVX: number;
   recoilVZ: number;
+  /** Sleepy Grenade nap timer. */
+  sleepTimer: number;
+}
+
+export interface MemePadState {
+  id: PadId;
+  label: string;
+  x: number;
+  z: number;
+  item: MemeItemId | null;
+  /** Index in PAD_ROTATION for the next item this pad will show. */
+  nextIndex: number;
+  respawnTimer: number;
+  itemTimer: number;
+}
+
+export interface FeedEntry {
+  id: number;
+  line: string;
+  team: Team;
+}
+
+export interface KnockoutBanner {
+  serial: number;
+  kind: BannerKind;
+  timer: number;
+  maxTimer: number;
+}
+
+export interface GrenadeState {
+  active: boolean;
+  flying: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  fuse: number;
+  cloudTimer: number;
+  cloudX: number;
+  cloudZ: number;
 }
 
 export interface SimulationState {
@@ -126,6 +192,15 @@ export interface SimulationState {
   rng: number;
   events: SimEvent[];
   steps: number;
+  /** Meme layer. */
+  pads: MemePadState[];
+  feed: FeedEntry[];
+  banner: KnockoutBanner | null;
+  bannerSerial: number;
+  knockoutCount: number;
+  grenade: GrenadeState;
+  stepAccum: number;
+  stepFoot: 0 | 1;
 }
 
 export interface SimulationInput {
@@ -142,6 +217,8 @@ export interface SimulationInput {
   firePressed: boolean;
   slotPressed: 0 | 1 | null;
   abilityPressed: boolean;
+  useItemPressed: boolean;
+  tauntPressed: boolean;
   lookDX: number;
   lookDY: number;
 }

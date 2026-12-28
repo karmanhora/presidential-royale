@@ -10,6 +10,8 @@ const PREVENT_KEYS = new Set([
   "KeyC",
   "KeyR",
   "KeyQ",
+  "KeyF",
+  "KeyT",
   "Space",
   "ShiftLeft",
   "ShiftRight",
@@ -44,6 +46,8 @@ export class InputController {
   private pendingCrouch = false;
   private pendingReload = false;
   private pendingAbility = false;
+  private pendingUseItem = false;
+  private pendingTaunt = false;
   private pendingFire = false;
   private pendingSlot: 0 | 1 | null = null;
   private lookDX = 0;
@@ -118,6 +122,8 @@ export class InputController {
     this.pendingCrouch = false;
     this.pendingReload = false;
     this.pendingAbility = false;
+    this.pendingUseItem = false;
+    this.pendingTaunt = false;
     this.pendingFire = false;
     this.pendingSlot = null;
   }
@@ -142,6 +148,12 @@ export class InputController {
         break;
       case "KeyQ":
         this.pendingAbility = true;
+        break;
+      case "KeyF":
+        this.pendingUseItem = true;
+        break;
+      case "KeyT":
+        this.pendingTaunt = true;
         break;
       case "Digit1":
         this.pendingSlot = 0;
@@ -217,6 +229,8 @@ export class InputController {
       firePressed: this.pendingFire,
       slotPressed: this.pendingSlot,
       abilityPressed: this.pendingAbility,
+      useItemPressed: this.pendingUseItem,
+      tauntPressed: this.pendingTaunt,
       lookDX: this.lookDX,
       lookDY: this.lookDY,
     };
@@ -224,6 +238,8 @@ export class InputController {
     this.pendingCrouch = false;
     this.pendingReload = false;
     this.pendingAbility = false;
+    this.pendingUseItem = false;
+    this.pendingTaunt = false;
     this.pendingFire = false;
     this.pendingSlot = null;
     this.lookDX = 0;

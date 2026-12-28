@@ -1646,6 +1646,73 @@ function newsVan(x: number, z: number, ry: number): void {
   contactShadow(x, z, 5.9, 2.8, ry);
 }
 
+/** Folding debate table with a "PROVE ME WRONG-ISH" banner (set dressing only, no people). */
+function debateTable(x: number, z: number, ry: number): void {
+  const f = frame(x, 0, z, ry);
+  // Folding top with edge trim.
+  fbox("opaque", f, 1.84, 0.06, 0.74, 0, 0.75, 0, C.creamBright);
+  fbox("wood", f, 1.84, 0.045, 0.74, 0, 0.705, 0, C.woodLight);
+  fbox("opaque", f, 1.88, 0.035, 0.06, 0, 0.76, 0.37, C.stoneCap);
+  fbox("opaque", f, 1.88, 0.035, 0.06, 0, 0.76, -0.37, C.stoneCap);
+  // Folding legs and cross braces.
+  for (const sx of [-0.76, 0.76]) {
+    fbox("opaque", f, 0.05, 0.72, 0.05, sx, 0.36, 0.25, C.pole, { rx: 0.16 });
+    fbox("opaque", f, 0.05, 0.72, 0.05, sx, 0.36, -0.25, C.pole, { rx: -0.16 });
+    fbox("opaque", f, 0.045, 0.045, 0.56, sx, 0.26, 0, C.pole);
+  }
+  // Hanging banner panels front (+Z) and back (-Z), each carrying the sign text.
+  fbox("opaque", f, 1.42, 0.42, 0.035, 0, 0.5, 0.36, C.ink);
+  fbox("opaque", f, 1.42, 0.42, 0.03, 0, 0.5, -0.36, C.ink);
+  const [fx, fy, fz] = framePoint(f, 0, 0.5, 0.384);
+  signQuad(19, 1.28, 0.34, fx, fy, fz, ry);
+  const [bx, by, bz] = framePoint(f, 0, 0.5, -0.384);
+  signQuad(19, 1.28, 0.34, bx, by, bz, ry + Math.PI);
+  // Tabletop microphone and folded name card.
+  fcyl("opaque", f, 0.11, 0.13, 0.035, 12, -0.48, 0.8, -0.02, C.ink);
+  fcyl("opaque", f, 0.02, 0.025, 0.2, 8, -0.48, 0.9, -0.02, C.pole);
+  const micBall = new THREE.SphereGeometry(0.055, 10, 8);
+  place(micBall, f, -0.48, 1.02, -0.02);
+  paint(micBall, C.chrome, "opaque");
+  fbox("opaque", f, 0.24, 0.1, 0.035, 0.44, 0.83, 0.03, C.creamBright, { rx: -0.3 });
+  fbox("opaque", f, 0.22, 0.1, 0.03, 0.44, 0.79, -0.06, C.creamBright, { rx: 0.3 });
+  contactShadow(x, z, 2.2, 1.05, ry);
+}
+
+/** "THE FILES (REDACTED)" crate with black redaction bars (set dressing, no real case). */
+function redactedCrate(x: number, z: number, ry: number): void {
+  // Sits on the library pavement strip, so the frame starts at pavement height.
+  const f = frame(x, 0.04, z, ry);
+  const w = 0.95;
+  const h = 0.68;
+  const d = 0.72;
+  // Skids and slatted wooden body.
+  fbox("wood", f, w - 0.06, 0.08, 0.1, 0, 0.04, d / 2 - 0.14, C.wood);
+  fbox("wood", f, w - 0.06, 0.08, 0.1, 0, 0.04, -(d / 2 - 0.14), C.wood);
+  for (let i = 0; i < 3; i++) {
+    const y = 0.16 + i * 0.2;
+    fbox("wood", f, w, 0.17, d, 0, y, 0, i === 1 ? C.woodLight : C.wood);
+  }
+  // Lid with overhang and steel corner strips.
+  fbox("wood", f, w + 0.08, 0.07, d + 0.08, 0, h + 0.05, 0, C.woodLight);
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      fbox("opaque", f, 0.07, 0.66, 0.07, sx * (w / 2 - 0.02), 0.37, sz * (d / 2 - 0.02), C.pole);
+    }
+  }
+  // Paper sheets peeking out below the lid.
+  fbox("opaque", f, 0.3, 0.025, 0.2, -0.18, 0.635, d / 2 + 0.07, C.creamBright, { rz: 0.06, rx: -0.18 });
+  fbox("opaque", f, 0.26, 0.025, 0.16, 0.2, 0.615, -(d / 2 + 0.06), C.creamBright, { rz: -0.05, rx: 0.16 });
+  // Dark label panels on the front (+Z) and back (-Z), with black redaction bars.
+  for (const side of [1, -1] as const) {
+    fbox("opaque", f, 0.82, 0.42, 0.02, 0, 0.4, side * (d / 2 + 0.012), C.ink);
+    const [sx, sy, sz] = framePoint(f, 0, 0.4, side * (d / 2 + 0.028));
+    signQuad(20, 0.78, 0.39, sx, sy, sz, side > 0 ? ry : ry + Math.PI);
+    fbox("opaque", f, 0.6, 0.055, 0.016, -0.05, 0.5, side * (d / 2 + 0.036), "#08060c");
+    fbox("opaque", f, 0.4, 0.05, 0.016, 0.09, 0.31, side * (d / 2 + 0.036), "#08060c");
+  }
+  contactShadow(x, z, 1.5, 1.2, ry);
+}
+
 function buildProps(): void {
   // Yard signs across lawns and HQ greens (fictional parody slogans only).
   const signs: Array<[number, number, number, number]> = [
@@ -1665,8 +1732,19 @@ function buildProps(): void {
     [4, 7.6, 8.3, 0],
     [14, -33.0, 10.4, 0],
     [14, 33.0, 10.4, 0],
+    // Meme-format signs (original text only).
+    [18, -2.9, 9.0, 0],
+    [17, 26.6, 15.5, 0],
+    [16, -22.8, 15.5, 0],
+    [17, -30.6, 14.3, 0],
+    [16, 30.6, 14.3, 0],
+    [18, 7.4, -14.6, Math.PI],
   ];
   for (const [cell, x, z, ry] of signs) yardSign(cell, x, z, ry);
+
+  // Meme set dressing: debate table at Town Hall, redacted files crate at the Library.
+  debateTable(-5.1, 7.25, 0.14);
+  redactedCrate(-18.3, 15.44, -0.22);
 
   // Benches on the HQ plazas, facing the centre lane.
   bench(-33.0, 8.45, 0);

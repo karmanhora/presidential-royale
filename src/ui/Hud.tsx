@@ -1,10 +1,16 @@
 import { useSyncExternalStore } from "react";
 import { ZONES } from "../game/map";
 import {
+  CARDS_GAG_SCORES,
+  PHONE_GAG_LINES,
+  SPLIT_GAG_LABEL,
+} from "../game/meme";
+import {
   getHitSnapshot,
   getHudSnapshot,
   subscribeHits,
   subscribeHud,
+  type HudSnapshot,
 } from "../state/hudStore";
 
 const DISPLAY_RED = 187;
@@ -67,6 +73,158 @@ export function HitMarker() {
   );
 }
 
+function PhoneGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+      <path d="M6.5 3.5h3l1.5 4-2 1.5a12 12 0 0 0 6 6l1.5-2 4 1.5v3a2 2 0 0 1-2.2 2A16.5 16.5 0 0 1 4.5 5.7 2 2 0 0 1 6.5 3.5Z" />
+    </svg>
+  );
+}
+
+function MicGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+      <rect x="9" y="2.5" width="6" height="11" rx="3" />
+      <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5v4M8.5 21.5h7" />
+    </svg>
+  );
+}
+
+/** Bottom-centre meme status: the held pickup item and any running effect timers. */
+function MemeStatus({ hud }: { hud: HudSnapshot }) {
+  const effects: Array<{ key: string; label: string; seconds?: number }> = [];
+  if (hud.redactedTimer > 0) effects.push({ key: "redacted", label: "Redacted", seconds: hud.redactedTimer });
+  if (hud.shieldTimer > 0) effects.push({ key: "shield", label: "Shield", seconds: hud.shieldTimer });
+  if (hud.laserTimer > 0) effects.push({ key: "laser", label: "Laser eyes", seconds: hud.laserTimer });
+  if (hud.filibusterTimer > 0) effects.push({ key: "filibuster", label: "Filibuster", seconds: hud.filibusterTimer });
+  if (hud.taunt > 0 && hud.tauntName) effects.push({ key: "taunt", label: `Taunt · ${hud.tauntName}` });
+
+  if (!hud.heldItem && effects.length === 0) return null;
+
+  return (
+    <div className="hud-meme">
+      {hud.heldItem && (
+        <div className="hud-held" role="status" aria-live="polite" key={hud.heldItem}>
+          <span className="hud-micro hud-held-tag">Held item</span>
+          <span className="hud-held-name">{hud.heldItemName}</span>
+          <span className="hud-held-cue">{hud.heldItemCue}</span>
+        </div>
+      )}
+      {effects.length > 0 && (
+        <div className="hud-effects" aria-hidden="true">
+          {effects.map((fx) => (
+            <span className="hud-effect" key={fx.key}>
+              <span>{fx.label}</span>
+              {fx.seconds !== undefined && (
+                <strong className="hud-effect-time">{fx.seconds.toFixed(1)}s</strong>
+              )}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Phone-call panel gag: two panels, three deadpan lines. */
+function PhoneGag() {
+  return (
+    <div className="banner-card banner-phone">
+      <div className="phone-heads">
+        <span className="phone-head phone-head--win">
+          <PhoneGlyph />
+          On the phone
+        </span>
+        <span className="phone-head phone-head--lose">
+          <PhoneGlyph />
+          Also on the phone
+        </span>
+      </div>
+      <div className="phone-lines">
+        {PHONE_GAG_LINES.map((line, index) => (
+          <p key={line} className={`phone-line phone-line--${index % 2 === 0 ? "a" : "b"}`}>
+            {line}
+          </p>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Split-screen comparison reel. */
+function SplitGag() {
+  return (
+    <div className="banner-card banner-split">
+      <div className="split-half split-half--win">
+        <span className="hud-micro split-micro">Winner</span>
+        <p className="split-title">AT THE RALLY</p>
+        <span className="split-sub">Your crowd. Your confetti.</span>
+      </div>
+      <span className="split-divider" aria-hidden="true" />
+      <div className="split-half split-half--lose">
+        <span className="hud-micro split-micro">Loser</span>
+        <p className="split-title split-title--lose">{SPLIT_GAG_LABEL}</p>
+        <span className="split-sub">Same rally. Worse optics.</span>
+      </div>
+    </div>
+  );
+}
+
+/** Three judge score cards. */
+function CardsGag() {
+  return (
+    <div className="banner-cards">
+      {CARDS_GAG_SCORES.map((score, index) => {
+        const isText = score.length > 5;
+        return (
+          <div
+            key={score}
+            className="judge-card"
+            style={{ animationDelay: `${100 + index * 130}ms` }}
+          >
+            <span className="hud-micro">Judge {index + 1}</span>
+            <span className={`judge-score${isText ? " judge-score--text" : ""}`}>{score}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function MicDropGag() {
+  return (
+    <div className="banner-card banner-micdrop">
+      <span className="micdrop-glyph" aria-hidden="true">
+        <MicGlyph />
+      </span>
+      <p className="micdrop-title">MIC DROP</p>
+    </div>
+  );
+}
+
+/** Rotating knockout banner. Keyed by serial so each knockout replays its short gag. */
+function KnockoutBanner({ hud }: { hud: HudSnapshot }) {
+  if (!hud.bannerKind) return null;
+  const kind = hud.bannerKind;
+  const duration = `${Math.max(0.8, hud.bannerMax)}s`;
+  return (
+    <div className="hud-banner-slot">
+      <div
+        key={hud.bannerSerial}
+        className="hud-banner"
+        style={{ animationDuration: duration }}
+        role="status"
+        aria-live="polite"
+      >
+        {kind === "phone" && <PhoneGag />}
+        {kind === "split" && <SplitGag />}
+        {kind === "cards" && <CardsGag />}
+        {kind === "mic-drop" && <MicDropGag />}
+      </div>
+    </div>
+  );
+}
+
 export function Hud() {
   const hud = useSyncExternalStore(subscribeHud, getHudSnapshot);
   const hpRatio = Math.max(0, Math.min(1, hud.hp / hud.maxHp));
@@ -105,21 +263,22 @@ export function Hud() {
         </section>
       </div>
 
+      <KnockoutBanner hud={hud} />
+
       <div className="hud-topright">
         <aside className="hud-panel hud-feed" aria-label="Knockout feed">
           <p className="hud-micro">Knockout feed</p>
-          <div className="feed-row">
-            <span className="feed-badge feed-badge--red" aria-hidden="true">
-              R
-            </span>
-            <span className="feed-line">Grump ▸ Byden</span>
-          </div>
-          <div className="feed-row">
-            <span className="feed-badge feed-badge--blue" aria-hidden="true">
-              D
-            </span>
-            <span className="feed-line">O’Bama ▸ Shrub</span>
-          </div>
+          {hud.feed.map((entry, index) => (
+            <div
+              key={entry.id}
+              className={`feed-row${index === 0 && entry.id > 0 ? " is-new" : ""}`}
+            >
+              <span className={`feed-badge feed-badge--${entry.team}`} aria-hidden="true">
+                {entry.team === "red" ? "R" : "D"}
+              </span>
+              <span className="feed-line">{entry.line}</span>
+            </div>
+          ))}
         </aside>
       </div>
 
@@ -154,6 +313,7 @@ export function Hud() {
       </div>
 
       <div className="hud-bottomcenter">
+        <MemeStatus hud={hud} />
         <div
           className="hud-events"
           role="group"

@@ -1,4 +1,25 @@
 import type { CampaignClass, Politician } from "../data/roster";
+import type { SfxName } from "./audio/synth";
+import {
+  FILIBUSTER_CONE_COS,
+  FILIBUSTER_PUSH,
+  FILIBUSTER_RANGE,
+  ITEM_TIMERS,
+  KNOCKOUT_BANNER_KINDS,
+  KO_FEED_LINES,
+  MIC_CONE_COS,
+  MIC_CONE_RANGE,
+  MIC_KNOCKBACK,
+  PAD_PICKUP_RADIUS,
+  PAD_RESPAWN_TIME,
+  PAD_ROTATE_TIME,
+  PAD_ROTATION,
+  PAD_SPOTS,
+  SLEEPY_NAP_TIME,
+  SLEEPY_RADIUS,
+  TAUNT_DURATION,
+  type TauntId,
+} from "./meme";
 import {
   CAMERA_OCCLUDERS,
   DECK,
@@ -8,6 +29,7 @@ import {
   SPAWNS,
   rampHeightAt,
   supportHeightAt,
+  surfaceAt,
 } from "./map";
 import {
   circleOverlapsBox,
@@ -67,6 +89,8 @@ export const EMPTY_INPUT: SimulationInput = {
   firePressed: false,
   slotPressed: null,
   abilityPressed: false,
+  useItemPressed: false,
+  tauntPressed: false,
   lookDX: 0,
   lookDY: 0,
 };
@@ -93,7 +117,17 @@ function makeDummy(spawn: (typeof DUMMY_SPAWNS)[number]): DummyState {
     recoilZ: 0,
     recoilVX: 0,
     recoilVZ: 0,
+    sleepTimer: 0,
   };
+}
+
+/** Publish one sound cue. The audio layer alone decides how it sounds. */
+function cue(sim: SimulationState, name: SfxName, x?: number, z?: number, value?: number): void {
+  if (x !== undefined && z !== undefined) {
+    sim.events.push({ type: "sfx", name, x, z, ...(value !== undefined ? { value } : {}) });
+  } else {
+    sim.events.push({ type: "sfx", name, ...(value !== undefined ? { value } : {}) });
+  }
 }
 
 export function createSimulation(
@@ -131,10 +165,20 @@ export function createSimulation(
     muzzleKick: 0,
     reloading: false,
     reloadTimer: 0,
+    reloadOutSent: false,
+    reloadInSent: false,
     swapToSlot: null,
     swapTimer: 0,
     abilityTimer: 0,
     cameraDist: 6.0,
+    heldItem: null,
+    taunt: 0,
+    tauntTimer: 0,
+    redactedTimer: 0,
+    shieldTimer: 0,
+    laserTimer: 0,
+    filibusterTimer: 0,
+    micFlash: 0,
   };
 
   const sim: SimulationState = {
@@ -156,6 +200,42 @@ export function createSimulation(
     rng: 0x9e3779b9,
     events: [],
     steps: 0,
+    pads: PAD_SPOTS.map((spot) => {
+      const first = PAD_ROTATION.indexOf(spot.first);
+      return {
+        id: spot.id,
+        label: spot.label,
+        x: spot.x,
+        z: spot.z,
+        item: spot.first,
+        nextIndex: (first + 1) % PAD_ROTATION.length,
+        respawnTimer: 0,
+        itemTimer: PAD_ROTATE_TIME,
+      };
+    }),
+    feed: [
+      { id: -1, line: "O'Bama \u25b8 Shrub", team: "blue" },
+      { id: -2, line: "Grump \u25b8 Byden", team: "red" },
+    ],
+    banner: null,
+    bannerSerial: 0,
+    knockoutCount: 0,
+    grenade: {
+      active: false,
+      flying: false,
+      x: 0,
+      y: 0,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      fuse: 0,
+      cloudTimer: 0,
+      cloudX: 0,
+      cloudZ: 0,
+    },
+    stepAccum: 0,
+    stepFoot: 0,
   };
 
   sim.camera.fov = baseFov;
@@ -216,6 +296,7 @@ export function stepSimulation(
   const wishZ = fz * normZ + rz * normX;
 
   // Slide, crouch, aim and sprint states.
+  const wasCrouching = p.crouching;
   const canStartSlide =
     input.crouchPressed &&
     !p.sliding &&
@@ -238,6 +319,7 @@ export function stepSimulation(
     p.crouching = true;
     p.sprinting = false;
     p.aiming = false;
+    cue(sim, "slide");
   }
 
   if (p.sliding) {
@@ -263,6 +345,7 @@ export function stepSimulation(
       !p.crouching &&
       p.grounded;
   }
+  if (p.crouching && !p.sliding && !wasCrouching) cue(sim, "crouch");
 
   const postureTarget = p.crouching || p.sliding ? 1 : 0;
   p.crouchBlend += (postureTarget - p.crouchBlend) * damp(p.sliding ? 19 : 13, dt);
@@ -280,6 +363,7 @@ export function stepSimulation(
     p.coyote = 0;
     p.jumpBuffer = 0;
     jumped = true;
+    cue(sim, "jump");
     if (p.sliding) {
       p.sliding = false;
       p.slideTimer = 0;
@@ -435,10 +519,12 @@ export function stepSimulation(
     if (p.vy <= 0) {
       const landSupport = supportHeightAt(p.x, p.z, oldY);
       if (p.y <= landSupport) {
+        const impact = -p.vy;
         p.y = landSupport;
         p.vy = 0;
         p.grounded = true;
         p.coyote = COYOTE_TIME;
+        cue(sim, "land", undefined, undefined, impact);
       }
     }
   }
@@ -447,8 +533,30 @@ export function stepSimulation(
   p.x = clamp(p.x, PLAY_BOUNDS.minX, PLAY_BOUNDS.maxX);
   p.z = clamp(p.z, PLAY_BOUNDS.minZ, PLAY_BOUNDS.maxZ);
 
+  // Soft footsteps follow ground distance so they stay in step with planted feet.
+  if (p.grounded && !p.sliding && p.speed > 0.9) {
+    sim.stepAccum += p.speed * dt;
+    const stride = p.sprinting ? 2.3 : 1.85;
+    if (sim.stepAccum >= stride) {
+      sim.stepAccum -= stride;
+      sim.stepFoot = sim.stepFoot === 0 ? 1 : 0;
+      cue(
+        sim,
+        surfaceAt(p.x, p.y, p.z) === "grass" ? "stepGrass" : "stepHard",
+        undefined,
+        undefined,
+        p.sprinting ? 1.25 : 1,
+      );
+    }
+  } else if (p.grounded) {
+    sim.stepAccum = Math.min(sim.stepAccum, 1.2);
+  } else {
+    sim.stepAccum = 0;
+  }
+
   updateCamera(sim, dt, false);
   updateWeapon(sim, input, dt);
+  updateMeme(sim, input, dt);
   updateDummies(sim, dt);
 }
 
@@ -589,6 +697,7 @@ function updateWeapon(sim: SimulationState, input: SimulationInput, dt: number):
   if (input.abilityPressed && p.abilityTimer <= 0.3) {
     p.abilityTimer = 4.5;
     sim.abilitySerial++;
+    cue(sim, "rallyHorn");
   }
 
   // Weapon swap.
@@ -597,6 +706,7 @@ function updateWeapon(sim: SimulationState, input: SimulationInput, dt: number):
     p.swapTimer = WEAPONS[input.slotPressed].swapTime;
     p.reloading = false;
     p.reloadTimer = 0;
+    cue(sim, "swap");
   }
   if (p.swapToSlot !== null) {
     p.swapTimer -= dt;
@@ -615,9 +725,20 @@ function updateWeapon(sim: SimulationState, input: SimulationInput, dt: number):
     if (p.ammo[p.weaponSlot] < weapon.magSize && p.reserve[p.weaponSlot] > 0) {
       p.reloading = true;
       p.reloadTimer = weapon.reloadTime;
+      p.reloadOutSent = false;
+      p.reloadInSent = false;
     }
   }
   if (p.reloading) {
+    const progress = 1 - p.reloadTimer / weapon.reloadTime;
+    if (!p.reloadOutSent && progress >= 0.1) {
+      p.reloadOutSent = true;
+      cue(sim, "reloadOut");
+    }
+    if (!p.reloadInSent && progress >= 0.84) {
+      p.reloadInSent = true;
+      cue(sim, "reloadIn");
+    }
     p.reloadTimer -= dt;
     if (p.reloadTimer <= 0) {
       const need = weapon.magSize - p.ammo[p.weaponSlot];
@@ -631,7 +752,12 @@ function updateWeapon(sim: SimulationState, input: SimulationInput, dt: number):
 
   if (p.swapToSlot !== null) return;
   const wantFire = weapon.auto ? input.fireHeld : input.firePressed;
-  if (!wantFire || p.fireCooldown > 0 || p.reloading || p.ammo[p.weaponSlot] <= 0) return;
+  if (!wantFire || p.fireCooldown > 0 || p.reloading) return;
+  if (p.ammo[p.weaponSlot] <= 0) {
+    p.fireCooldown = 0.24;
+    cue(sim, "dryFire");
+    return;
+  }
 
   fireWeapon(sim, weapon);
 }
@@ -643,6 +769,9 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
   p.ammo[p.weaponSlot]--;
   p.fireCooldown = weapon.fireInterval;
   p.muzzleKick = 1;
+  p.taunt = 0;
+  p.tauntTimer = 0;
+  cue(sim, weapon.id === "rifle" ? "rifle" : "scatter");
 
   const fx = -Math.sin(p.yaw);
   const fz = -Math.cos(p.yaw);
@@ -797,6 +926,7 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
       d.respawnTimer = DUMMY_RESPAWN;
       knockout = true;
       knockoutAny = true;
+      registerKnockout(sim);
     }
 
     sim.events.push({
@@ -815,13 +945,34 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
 
   if (hitAny) {
     sim.events.push({ type: "hitmarker", kind: knockoutAny ? "knockout" : "hit" });
+    cue(sim, "confettiPop", undefined, undefined, knockoutAny ? 1.5 : 1);
   }
+}
+
+/** Knockout bookkeeping: rotating feed line, rotating banner gag and their sound cues. */
+function registerKnockout(sim: SimulationState): void {
+  sim.knockoutCount++;
+  const line = KO_FEED_LINES[(sim.knockoutCount - 1) % KO_FEED_LINES.length];
+  sim.feed.unshift({ id: sim.knockoutCount, line: line.line, team: line.team });
+  if (sim.feed.length > 3) sim.feed.pop();
+  sim.bannerSerial++;
+  const kind = KNOCKOUT_BANNER_KINDS[(sim.knockoutCount - 1) % KNOCKOUT_BANNER_KINDS.length];
+  sim.banner = {
+    serial: sim.bannerSerial,
+    kind,
+    timer: ITEM_TIMERS.banner,
+    maxTimer: ITEM_TIMERS.banner,
+  };
+  cue(sim, "knockoutPop");
+  cue(sim, "feedPop");
+  cue(sim, kind === "phone" ? "gagPhone" : kind === "split" ? "gagSplit" : "gagCards");
 }
 
 function updateDummies(sim: SimulationState, dt: number): void {
   for (const d of sim.dummies) {
     if (d.flashTimer > 0) d.flashTimer = Math.max(0, d.flashTimer - dt);
     if (d.spawnTimer > 0) d.spawnTimer = Math.max(0, d.spawnTimer - dt);
+    if (d.sleepTimer > 0) d.sleepTimer = Math.max(0, d.sleepTimer - dt);
 
     if (!d.active) {
       d.respawnTimer -= dt;
@@ -834,6 +985,8 @@ function updateDummies(sim: SimulationState, dt: number): void {
         d.recoilZ = 0;
         d.recoilVX = 0;
         d.recoilVZ = 0;
+        d.sleepTimer = 0;
+        cue(sim, "respawnBlip", d.anchorX, d.anchorZ);
       }
     }
 
@@ -853,6 +1006,200 @@ function updateDummies(sim: SimulationState, dt: number): void {
     if (Math.abs(d.recoilZ) < 1e-4 && Math.abs(d.recoilVZ) < 1e-3) {
       d.recoilZ = 0;
       d.recoilVZ = 0;
+    }
+  }
+}
+
+/**
+ * Meme layer: pickup pads, held items, paired effects, taunt cycle, knockout banners and the
+ * Sleepy Grenade. Presentation (meshes, banners, sound) only reads these fields and events.
+ */
+function updateMeme(sim: SimulationState, input: SimulationInput, dt: number): void {
+  const p = sim.player;
+
+  // The Library crate gives one stamp thunk shortly after the arena opens.
+  if (sim.steps === 30) {
+    const library = sim.pads.find((pad) => pad.id === "library");
+    if (library) cue(sim, "crateStamp", library.x, library.z);
+  }
+
+  if (sim.banner) {
+    sim.banner.timer -= dt;
+    if (sim.banner.timer <= 0) sim.banner = null;
+  }
+
+  // Taunt cycle (T): point and laugh, wave, rally dance, deadpan reading.
+  if (input.tauntPressed) {
+    const next = ((p.taunt % 4) + 1) as TauntId;
+    p.taunt = next;
+    p.tauntTimer = TAUNT_DURATION[next as 1 | 2 | 3 | 4];
+    cue(
+      sim,
+      next === 1 ? "tauntLaugh" : next === 2 ? "tauntCheer" : next === 3 ? "tauntDance" : "tauntRead",
+    );
+  }
+  if (p.taunt !== 0) {
+    p.tauntTimer -= dt;
+    if (p.tauntTimer <= 0) {
+      p.taunt = 0;
+      p.tauntTimer = 0;
+    }
+  }
+
+  // Effect timers.
+  if (p.redactedTimer > 0) {
+    p.redactedTimer = Math.max(0, p.redactedTimer - dt);
+    if (p.redactedTimer === 0) cue(sim, "redactedOff");
+  }
+  if (p.shieldTimer > 0) p.shieldTimer = Math.max(0, p.shieldTimer - dt);
+  if (p.laserTimer > 0) p.laserTimer = Math.max(0, p.laserTimer - dt);
+  if (p.micFlash > 0) p.micFlash = Math.max(0, p.micFlash - dt);
+
+  // Filibuster Beam: a 2 s cone of speech bubbles that leans every dummy in front of it.
+  if (p.filibusterTimer > 0) {
+    p.filibusterTimer = Math.max(0, p.filibusterTimer - dt);
+    const fx = -Math.sin(p.yaw);
+    const fz = -Math.cos(p.yaw);
+    for (const d of sim.dummies) {
+      if (!d.active) continue;
+      const dx = d.anchorX - p.x;
+      const dz = d.anchorZ - p.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 0.4 || dist > FILIBUSTER_RANGE) continue;
+      if ((dx * fx + dz * fz) / dist < FILIBUSTER_CONE_COS) continue;
+      d.recoilVX += (dx / dist) * FILIBUSTER_PUSH * dt;
+      d.recoilVZ += (dz / dist) * FILIBUSTER_PUSH * dt;
+    }
+  }
+
+  // Sleepy Grenade: short lob, soft landing, 3 s Zzz cloud.
+  const g = sim.grenade;
+  if (g.flying) {
+    g.fuse -= dt;
+    g.vy -= 14 * dt;
+    g.x += g.vx * dt;
+    g.y += g.vy * dt;
+    g.z += g.vz * dt;
+    if (g.y <= 0.22 || g.fuse <= 0) {
+      g.y = 0.22;
+      g.flying = false;
+      g.cloudTimer = SLEEPY_NAP_TIME;
+      g.cloudX = g.x;
+      g.cloudZ = g.z;
+      cue(sim, "sleepyPoof", g.x, g.z);
+      for (const d of sim.dummies) {
+        if (!d.active) continue;
+        if (Math.hypot(d.anchorX - g.x, d.anchorZ - g.z) <= SLEEPY_RADIUS) {
+          d.sleepTimer = SLEEPY_NAP_TIME;
+        }
+      }
+    }
+  } else if (g.active) {
+    g.cloudTimer -= dt;
+    if (g.cloudTimer <= 0) {
+      g.cloudTimer = 0;
+      g.active = false;
+      cue(sim, "sleepyEnd", g.cloudX, g.cloudZ);
+    }
+  }
+
+  // Pickup pads: load on walk-over, rotate on a timer, respawn after a pickup.
+  for (const pad of sim.pads) {
+    if (pad.item === null) {
+      pad.respawnTimer -= dt;
+      if (pad.respawnTimer <= 0) {
+        pad.respawnTimer = 0;
+        pad.item = PAD_ROTATION[pad.nextIndex];
+        pad.nextIndex = (pad.nextIndex + 1) % PAD_ROTATION.length;
+        pad.itemTimer = PAD_ROTATE_TIME;
+        cue(sim, "padSpawn", pad.x, pad.z);
+        if (pad.item === "redacted-files") cue(sim, "crateStamp", pad.x, pad.z);
+      }
+      continue;
+    }
+    pad.itemTimer -= dt;
+    if (pad.itemTimer <= 0) {
+      pad.item = PAD_ROTATION[pad.nextIndex];
+      pad.nextIndex = (pad.nextIndex + 1) % PAD_ROTATION.length;
+      pad.itemTimer = PAD_ROTATE_TIME;
+      cue(sim, "padSpawn", pad.x, pad.z);
+      if (pad.item === "redacted-files") cue(sim, "crateStamp", pad.x, pad.z);
+    }
+    if (p.heldItem === null && Math.hypot(p.x - pad.x, p.z - pad.z) <= PAD_PICKUP_RADIUS) {
+      p.heldItem = pad.item;
+      pad.item = null;
+      pad.respawnTimer = PAD_RESPAWN_TIME;
+      cue(sim, "pickup", pad.x, pad.z);
+    }
+  }
+
+  // Use the held item (F). Every item is a light test against dummies, not a balance pass.
+  if (input.useItemPressed) {
+    const item = p.heldItem;
+    if (item === null) {
+      cue(sim, "itemEmpty");
+      return;
+    }
+    p.heldItem = null;
+    const fx = -Math.sin(p.yaw);
+    const fz = -Math.cos(p.yaw);
+    switch (item) {
+      case "debate-mic": {
+        p.micFlash = ITEM_TIMERS.micFlash;
+        sim.bannerSerial++;
+        sim.banner = {
+          serial: sim.bannerSerial,
+          kind: "mic-drop",
+          timer: ITEM_TIMERS.micBanner,
+          maxTimer: ITEM_TIMERS.micBanner,
+        };
+        for (const d of sim.dummies) {
+          if (!d.active) continue;
+          const dx = d.anchorX - p.x;
+          const dz = d.anchorZ - p.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 0.4 || dist > MIC_CONE_RANGE) continue;
+          if ((dx * fx + dz * fz) / dist < MIC_CONE_COS) continue;
+          d.recoilVX = clamp(d.recoilVX + (dx / dist) * MIC_KNOCKBACK, -10, 10);
+          d.recoilVZ = clamp(d.recoilVZ + (dz / dist) * MIC_KNOCKBACK, -10, 10);
+          d.flashTimer = Math.max(d.flashTimer, 0.12);
+          d.sleepTimer = Math.max(0, d.sleepTimer - 0.6);
+        }
+        cue(sim, "micDrop");
+        break;
+      }
+      case "redacted-files":
+        p.redactedTimer = ITEM_TIMERS.redacted;
+        cue(sim, "redactedOn");
+        break;
+      case "sleepy-grenade": {
+        g.active = true;
+        g.flying = true;
+        g.x = p.x + fx * 0.7;
+        g.y = p.y + 1.35;
+        g.z = p.z + fz * 0.7;
+        g.vx = fx * 11.5;
+        g.vy = 4.6;
+        g.vz = fz * 11.5;
+        g.fuse = 1.2;
+        g.cloudTimer = 0;
+        g.cloudX = p.x;
+        g.cloudZ = p.z;
+        cue(sim, "sleepyThrow");
+        break;
+      }
+      case "fact-check-shield":
+        p.shieldTimer = ITEM_TIMERS.shield;
+        cue(sim, "shieldOn");
+        break;
+      case "filibuster-beam":
+        p.filibusterTimer = ITEM_TIMERS.filibuster;
+        cue(sim, "filibuster");
+        break;
+      case "laser-eyes":
+        p.laserTimer = ITEM_TIMERS.laser;
+        cue(sim, "alterEgo");
+        break;
     }
   }
 }
