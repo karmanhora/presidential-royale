@@ -20,6 +20,7 @@ import {
   TAUNT_DURATION,
   type TauntId,
 } from "./meme";
+import { SPRINT_SPEED, eyeY, shotSpread } from "./aim";
 import {
   CAMERA_OCCLUDERS,
   DECK,
@@ -72,7 +73,6 @@ export const MATCH_START_SECONDS = 222;
 const GRAVITY = -19.5;
 const JUMP_SPEED = 6.55;
 const WALK_SPEED = 5.1;
-const SPRINT_SPEED = 7.8;
 const CROUCH_SPEED = 2.9;
 const AIM_SPEED = 3.2;
 const COYOTE_TIME = 0.12;
@@ -898,7 +898,7 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
   // reticle. Third-person keeps the existing over-the-shoulder camera origin. The ray
   // direction, spread, falloff, hitboxes and damage are the same in both views.
   const aimX = sim.aimFromEye ? p.x : cam.x;
-  const aimY = sim.aimFromEye ? p.y + 1.66 - 0.5 * clamp(p.crouchBlend, 0, 1) : cam.y;
+  const aimY = sim.aimFromEye ? eyeY(p.y, p.crouchBlend) : cam.y;
   const aimZ = sim.aimFromEye ? p.z : cam.z;
 
   sim.events.push({
@@ -928,11 +928,8 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
   const upY = rz * vdx - rx * vdz;
   const upZ = rx * vdy;
 
-  let spread = p.aiming ? weapon.spreadAim : weapon.spreadHip;
-  spread += Math.min(1, p.speed / SPRINT_SPEED) * weapon.spreadMoveMax * (p.aiming ? 0.35 : 1);
-  if (!p.grounded) spread += 0.014;
-  if (p.crouching && !p.sliding && !p.aiming) spread *= 0.72;
-  spread = Math.max(0.0012, spread);
+  // Shared with the HUD crosshair gap (src/game/aim.ts), so reticle and cone always match.
+  const spread = shotSpread(p, weapon);
 
   type Aggregate = {
     dummy: DummyState;

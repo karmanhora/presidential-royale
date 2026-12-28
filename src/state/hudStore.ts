@@ -16,6 +16,7 @@ import {
   type MeleeSkinId,
   type WeaponId,
 } from "../game/weapons";
+import { crosshairGapForSpread, shotSpread } from "../game/aim";
 import { currentWeapon } from "../game/simulation";
 import type { FeedEntry, SimulationState } from "../game/types";
 
@@ -165,18 +166,12 @@ export interface ViewSnapshot {
 }
 
 /**
- * Dynamic first-person crosshair gap in pixels: the weapon's hip or aim spread plus a movement
- * and airborne term, mapped to the existing tick crosshair. Third-person keeps its CSS gap.
+ * Dynamic first-person crosshair gap in pixels. It maps the same shot-spread value the
+ * simulation fires with (src/game/aim.ts) to the existing tick crosshair, so the reticle
+ * always matches the real cone. Third-person keeps its CSS gap.
  */
 function crosshairGapFor(sim: SimulationState, weapon = currentWeapon(sim)): number {
-  const p = sim.player;
-  const move = p.grounded ? weapon.spreadMoveMax * clamp01(p.speed / 5.1) : 0.03;
-  const spread = (p.aiming ? weapon.spreadAim : weapon.spreadHip) + move;
-  return Math.round(Math.max(4, Math.min(38, 4 + spread * 190)) * 10) / 10;
-}
-
-function clamp01(v: number): number {
-  return Math.min(1, Math.max(0, v));
+  return crosshairGapForSpread(shotSpread(sim.player, weapon));
 }
 
 export function snapshotFromSimulation(sim: SimulationState, view?: ViewSnapshot): HudSnapshot {

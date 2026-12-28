@@ -7,6 +7,7 @@ import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js"
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Politician, Team } from "../../data/roster";
 import { QUALITY_SPEC, type Quality } from "../../state/settings";
+import { eyeY } from "../aim";
 import { ZONES, type DistrictZone } from "../map";
 import { clamp, lerp } from "../math";
 import { specialForPolitician } from "../specials";
@@ -1375,10 +1376,10 @@ export class Renderer {
     }
     const fpEase = this.fpBlend * this.fpBlend * (3 - 2 * this.fpBlend);
     if (fpEase > 0) {
-      // Eye height of the 1.80 m operative: 1.66 m standing, 1.16 m crouched/sliding.
-      const eyeY = py + 1.66 - 0.5 * clamp(p.crouchBlend, 0, 1);
+      // Eye height of the 1.80 m operative (1.66 m standing, 1.16 m crouched/sliding), shared
+      // with the simulation's first-person hitscan origin through src/game/aim.ts.
       cx = lerp(cx, px, fpEase);
-      cy = lerp(cy, eyeY, fpEase);
+      cy = lerp(cy, eyeY(py, p.crouchBlend), fpEase);
       cz = lerp(cz, pz, fpEase);
     }
 

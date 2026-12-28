@@ -395,9 +395,7 @@ export function Hud() {
       />
       {hud.scoped && <ScopeOverlay />}
       {hud.firstPerson && hud.redactedTimer > 0 && <FpRedactionBars />}
-      {hud.firstPerson && hud.laserTimer > 0 && (
-        <div className={`fp-laser fp-laser--${hud.team}`} aria-hidden="true" />
-      )}
+      {hud.firstPerson && hud.laserTimer > 0 && <div className="fp-laser" aria-hidden="true" />}
       <HitMarker />
 
       <div className="hud-bottomleft">

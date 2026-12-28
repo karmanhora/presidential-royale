@@ -16,7 +16,7 @@ import {
   MELEE_IDS,
   buildGunRigFromTemplate,
   buildMeleeRigFromTemplate,
-  disposeRigMaterials,
+  cloneWeaponMaterial,
   loadGunTemplate,
   loadMeleeTemplate,
   type GunRig,
@@ -51,8 +51,6 @@ const SKIN_HEX: Record<string, number> = {
   "joel-byden": 0xe8bea1,
   "barry-obama": 0x8a5a3d,
 };
-const TEAM_RED = new THREE.Color(0xb3232a);
-const TEAM_BLUE = new THREE.Color(0x1d4e9e);
 
 /** Viewmodel camera: fixed 55° vertical so the gun does not stretch at the wide world FOV. */
 export const VIEW_FOV = 55;
@@ -81,9 +79,9 @@ interface GunViewSpec {
   grip: Vec3;
   /** Left (support) hand anchor in gun-local space (fore-end). */
   fore: Vec3;
-  /** Hand-to-elbow direction in gun-local space. */
-  rightDir: Vec3;
-  leftDir: Vec3;
+  /** Hand-to-elbow direction in gun-local space. Optional: defaults to RIGHT_ARM / LEFT_ARM. */
+  rightDir?: Vec3;
+  leftDir?: Vec3;
   /** Exit Poll scope: the gun hides behind the reticle overlay at full ADS. */
   adsHide?: boolean;
 }
@@ -103,8 +101,6 @@ const GUN_VIEW: Record<WeaponId, GunViewSpec> = {
     scale: 0.68,
     grip: [0, -0.035, 0.0],
     fore: [0, -0.03, -0.2],
-    rightDir: RIGHT_ARM,
-    leftDir: LEFT_ARM,
   },
   smg: {
     hipPos: [0.22, -0.145, -0.5],
@@ -114,8 +110,6 @@ const GUN_VIEW: Record<WeaponId, GunViewSpec> = {
     scale: 0.84,
     grip: [0, -0.055, 0.03],
     fore: [0, -0.025, -0.16],
-    rightDir: RIGHT_ARM,
-    leftDir: LEFT_ARM,
   },
   marksman: {
     hipPos: [0.22, -0.145, -0.52],
@@ -125,8 +119,6 @@ const GUN_VIEW: Record<WeaponId, GunViewSpec> = {
     scale: 0.82,
     grip: [0, -0.055, 0.05],
     fore: [0, -0.015, -0.2],
-    rightDir: RIGHT_ARM,
-    leftDir: LEFT_ARM,
     adsHide: true,
   },
   redtape: {
@@ -137,8 +129,6 @@ const GUN_VIEW: Record<WeaponId, GunViewSpec> = {
     scale: 0.78,
     grip: [0, -0.055, 0.06],
     fore: [0, -0.015, -0.12],
-    rightDir: RIGHT_ARM,
-    leftDir: LEFT_ARM,
   },
   porkbarrel: {
     hipPos: [0.25, -0.15, -0.78],
@@ -148,8 +138,6 @@ const GUN_VIEW: Record<WeaponId, GunViewSpec> = {
     scale: 0.66,
     grip: [0.02, -0.07, 0.03],
     fore: [0.06, -0.005, -0.18],
-    rightDir: RIGHT_ARM,
-    leftDir: LEFT_ARM,
   },
   scattergun: {
     hipPos: [0.21, -0.14, -0.5],
@@ -159,8 +147,6 @@ const GUN_VIEW: Record<WeaponId, GunViewSpec> = {
     scale: 0.86,
     grip: [0, -0.045, 0.05],
     fore: [0, -0.008, -0.2],
-    rightDir: RIGHT_ARM,
-    leftDir: LEFT_ARM,
   },
 };
 
@@ -356,7 +342,8 @@ export class FirstPersonViewModel {
     this.armLeft = buildArm(skinHex, this.teamHex);
     this.armMelee = buildArm(skinHex, this.teamHex);
     this.weaponPivot.add(this.armRight.group, this.armLeft.group);
-    this.meleePivot.add(this.armMelee.group, this.meleeRootHolder());
+    this.meleeRoot.name = "ViewModelMeleeRoot";
+    this.meleePivot.add(this.armMelee.group, this.meleeRoot);
 
     this.flashMesh = createConfettiPuffMesh(this.teamHex);
     this.flashMesh.visible = false;
@@ -399,11 +386,6 @@ export class FirstPersonViewModel {
         .catch((error) => console.warn(`Viewmodel melee ${id} failed to load.`, error));
     }
     this.scene.updateMatrixWorld(true);
-  }
-
-  private meleeRootHolder(): THREE.Object3D {
-    this.meleeRoot.name = "ViewModelMeleeRoot";
-    return this.meleeRoot;
   }
 
   /* ----------------------------- building ----------------------------- */
@@ -464,24 +446,13 @@ export class FirstPersonViewModel {
 
     const materials: THREE.Material[] = [];
     const matMap = new Map<THREE.Material, THREE.Material>();
+    // Same material rules as the v2 guns, with a softer env map so the white blaster keeps its shading.
     const cloneMat = (source: THREE.Material): THREE.Material => {
       const hit = matMap.get(source);
       if (hit) return hit;
-      const mat = source.clone() as THREE.MeshStandardMaterial;
+      const mat = cloneWeaponMaterial(source, this.env, 0.55);
       matMap.set(source, mat);
       materials.push(mat);
-      if (mat.isMeshStandardMaterial) {
-        mat.envMap = this.env;
-        mat.envMapIntensity = 0.55;
-        if (mat.name === "Team_Red") {
-          mat.color.copy(TEAM_RED);
-          mat.emissive.copy(TEAM_RED).multiplyScalar(0.12);
-        } else if (mat.name === "Team_Blue") {
-          mat.color.copy(TEAM_BLUE);
-          mat.emissive.copy(TEAM_BLUE).multiplyScalar(0.12);
-        }
-        mat.needsUpdate = true;
-      }
       return mat;
     };
     const addClone = (source: THREE.Object3D | undefined, visible = true): THREE.Object3D | null => {
@@ -819,13 +790,13 @@ export class FirstPersonViewModel {
       const magFollow = gun.magStyle === "drop" ? -0.3 * reloadE : 0;
       const magFollowX = gun.magStyle === "pull" ? 0.22 * reloadE : 0;
       this.armRight.group.position.set(grip[0], grip[1], grip[2]);
-      this.orientArm(this.armRight.group, spec.rightDir);
+      this.orientArm(this.armRight.group, spec.rightDir ?? RIGHT_ARM);
       this.armLeft.group.position.set(
         fore[0] + magFollowX + 0.02 * reloadW,
         fore[1] + magFollow + 0.035 * reloadW,
         fore[2] + 0.03 * reloadW,
       );
-      this.orientArm(this.armLeft.group, spec.leftDir);
+      this.orientArm(this.armLeft.group, spec.leftDir ?? LEFT_ARM);
     }
 
     // Melee pose: procedural wind-up and sweep, scissor blades open and snap shut at the hit frame.
@@ -908,9 +879,13 @@ export class FirstPersonViewModel {
     this.activeFlashParent = parent;
   }
 
+  /**
+   * Free viewmodel resources. Each item has exactly one owner: rigMaterials holds every cloned
+   * weapon rig material (guns, melee props, rifle blaster); the arm rigs own their materials and
+   * geometries; owned* holds the flash mesh and mic parts. Nothing is disposed twice.
+   */
   dispose(): void {
     this.disposed = true;
-    for (const rig of this.meleeRigs.values()) disposeRigMaterials(rig.materials);
     for (const material of this.rigMaterials) material.dispose();
     for (const arm of [this.armRight, this.armLeft, this.armMelee]) {
       for (const material of arm.materials) material.dispose();
@@ -919,11 +894,6 @@ export class FirstPersonViewModel {
         if (mesh.isMesh && mesh.geometry) mesh.geometry.dispose();
       });
     }
-    // Disposing the scene's remaining meshes (mic group) covers their geometries.
-    this.micGroup.traverse((object) => {
-      const mesh = object as THREE.Mesh;
-      if (mesh.isMesh && mesh.geometry) mesh.geometry.dispose();
-    });
     for (const geometry of this.ownedGeometries) geometry.dispose();
     for (const material of this.ownedMaterials) material.dispose();
     for (const texture of this.ownedTextures) texture.dispose();

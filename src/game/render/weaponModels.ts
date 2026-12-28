@@ -158,6 +158,32 @@ function teamWordOf(team: Team): "Red" | "Blue" {
 }
 
 /**
+ * Clone one weapon template material: applies the env map, tints the team-coloured materials
+ * (Team_Red / Team_Blue) and flags it for recompile. Shared by the third-person and loadout
+ * rigs (env 0.95) and the first-person viewmodel's blaster clone (env 0.55).
+ */
+export function cloneWeaponMaterial(
+  source: THREE.Material,
+  env: THREE.Texture | null,
+  envMapIntensity: number,
+): THREE.Material {
+  const mat = source.clone() as THREE.MeshStandardMaterial;
+  if (mat.isMeshStandardMaterial) {
+    if (env) {
+      mat.envMap = env;
+      mat.envMapIntensity = envMapIntensity;
+    }
+    const tint = mat.name === "Team_Red" ? TEAM_RED : mat.name === "Team_Blue" ? TEAM_BLUE : null;
+    if (tint) {
+      mat.color.copy(tint);
+      mat.emissive.copy(tint).multiplyScalar(0.12);
+    }
+    mat.needsUpdate = true;
+  }
+  return mat;
+}
+
+/**
  * Clone the template scene, clone its materials, set the env map, tint the team materials and
  * hide the opposite team stripe. Returns the clone plus its cloned materials.
  */
@@ -172,23 +198,9 @@ function cloneWithMaterials(
   const cloneMat = (source: THREE.Material): THREE.Material => {
     const existing = cloned.get(source);
     if (existing) return existing;
-    const mat = source.clone() as THREE.MeshStandardMaterial;
+    const mat = cloneWeaponMaterial(source, weaponEnv, 0.95);
     cloned.set(source, mat);
     materials.push(mat);
-    if (mat.isMeshStandardMaterial) {
-      if (weaponEnv) {
-        mat.envMap = weaponEnv;
-        mat.envMapIntensity = 0.95;
-      }
-      if (mat.name === "Team_Red") {
-        mat.color.copy(TEAM_RED);
-        mat.emissive.copy(TEAM_RED).multiplyScalar(0.12);
-      } else if (mat.name === "Team_Blue") {
-        mat.color.copy(TEAM_BLUE);
-        mat.emissive.copy(TEAM_BLUE).multiplyScalar(0.12);
-      }
-      mat.needsUpdate = true;
-    }
     return mat;
   };
   scene.traverse((object) => {
