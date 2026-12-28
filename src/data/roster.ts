@@ -147,3 +147,18 @@ export function scattergunNameFor(team: Team): string {
 export function teamColorFor(team: Team): string {
   return team === "red" ? "#b3232a" : "#1d4e9e";
 }
+
+/** Run 2.0: the rival candidate each president faces in the 1v1 match (opposing party). */
+const RIVALS: Record<string, string> = {
+  "ronald-grump": "barry-obama",
+  "george-shrub": "joel-byden",
+  "joel-byden": "george-shrub",
+  "barry-obama": "ronald-grump",
+};
+
+export function opponentFor(politician: Politician): Politician {
+  const rivalId = RIVALS[politician.id];
+  const rival = rivalId ? POLITICIANS.find((p) => p.id === rivalId) : undefined;
+  if (rival) return rival;
+  return POLITICIANS.find((p) => p.team !== politician.team) ?? POLITICIANS[0];
+}

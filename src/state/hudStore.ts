@@ -72,6 +72,19 @@ export interface HudSnapshot {
   specialName: string;
   specialBanner: string;
   specialRule: string;
+  /** Run 2.0 1v1 match: real scores, match end state, damage direction and respawn countdown. */
+  redScore: number;
+  blueScore: number;
+  targetScore: number;
+  winner: Team | null;
+  matchOver: boolean;
+  suddenDeath: boolean;
+  dead: boolean;
+  respawnTimer: number;
+  /** Seconds left on the hit indicator (0 = hidden). */
+  hurtTimer: number;
+  /** Screen-relative direction toward the attacker in degrees, 0 = ahead, +90 = right. */
+  hurtAngle: number;
 }
 
 export type HitKind = "hit" | "knockout";
@@ -137,6 +150,16 @@ const INITIAL_HUD: HudSnapshot = {
   specialName: "The Rally King",
   specialBanner: "HUGE RALLY",
   specialRule: "",
+  redScore: 0,
+  blueScore: 0,
+  targetScore: 10,
+  winner: null,
+  matchOver: false,
+  suddenDeath: false,
+  dead: false,
+  respawnTimer: 0,
+  hurtTimer: 0,
+  hurtAngle: 0,
 };
 
 const INITIAL_HIT: HitSnapshot = { id: 0, kind: "hit" };
@@ -186,6 +209,17 @@ export function snapshotFromSimulation(sim: SimulationState, view?: ViewSnapshot
   const item = p.heldItem;
   const skin = meleeSkinById(p.meleeSkin);
   const special = specialForPolitician(sim.politicianId);
+  // Damage direction in the player's yaw frame: 0 degrees is ahead, +90 is to the right.
+  let hurtAngle = 0;
+  if (p.hurtTimer > 0) {
+    const fx = -Math.sin(p.yaw);
+    const fz = -Math.cos(p.yaw);
+    const rx = Math.cos(p.yaw);
+    const rz = -Math.sin(p.yaw);
+    const relRight = p.hurtDirX * rx + p.hurtDirZ * rz;
+    const relFwd = p.hurtDirX * fx + p.hurtDirZ * fz;
+    hurtAngle = Math.round((Math.atan2(relRight, relFwd) * 180) / Math.PI);
+  }
   return {
     hp: Math.round(p.hp * 10) / 10,
     maxHp: MAX_HP,
@@ -237,6 +271,16 @@ export function snapshotFromSimulation(sim: SimulationState, view?: ViewSnapshot
     specialName: special.name,
     specialBanner: special.banner,
     specialRule: special.rule,
+    redScore: sim.score.red,
+    blueScore: sim.score.blue,
+    targetScore: sim.targetScore,
+    winner: sim.winner,
+    matchOver: sim.matchOver,
+    suddenDeath: sim.suddenDeath,
+    dead: p.dead,
+    respawnTimer: p.dead ? tenths(p.respawnTimer) : 0,
+    hurtTimer: p.dead || sim.matchOver ? 0 : Math.round(p.hurtTimer * 20) / 20,
+    hurtAngle,
   };
 }
 
@@ -288,6 +332,16 @@ function hudEqual(a: HudSnapshot, b: HudSnapshot): boolean {
     a.specialActive === b.specialActive &&
     a.specialTimer === b.specialTimer &&
     a.specialSerial === b.specialSerial &&
+    a.redScore === b.redScore &&
+    a.blueScore === b.blueScore &&
+    a.targetScore === b.targetScore &&
+    a.winner === b.winner &&
+    a.matchOver === b.matchOver &&
+    a.suddenDeath === b.suddenDeath &&
+    a.dead === b.dead &&
+    a.respawnTimer === b.respawnTimer &&
+    a.hurtTimer === b.hurtTimer &&
+    a.hurtAngle === b.hurtAngle &&
     feedEqual(a.feed, b.feed)
   );
 }

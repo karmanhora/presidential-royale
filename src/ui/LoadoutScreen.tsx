@@ -269,7 +269,7 @@ export function LoadoutScreen({
             <span className="logo-blue">Royale</span>
           </h1>
           <div className="masthead-row">
-            <p className="logo-tagline">First to 270.</p>
+            <p className="logo-tagline">First to 10.</p>
             <div className="mode-tabs" role="tablist" aria-label="Game mode">
               <button
                 type="button"

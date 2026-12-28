@@ -4,8 +4,7 @@ import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import type { Politician, Team } from "../../data/roster";
+import { opponentFor, type Politician, type Team } from "../../data/roster";
 import { QUALITY_SPEC, type Quality } from "../../state/settings";
 import { eyeY } from "../aim";
 import { ZONES, type DistrictZone } from "../map";
@@ -14,12 +13,14 @@ import { specialForPolitician } from "../specials";
 import type {
   BurstEvent,
   CameraPose,
-  DummyState,
   MeleeEvent,
+  PlayerState,
   SimulationState,
   SimEvent,
   TracerEvent,
 } from "../types";
+import { RESPAWN_TIME } from "../simulation";
+import { RIFLE } from "../weapons";
 import { ArsenalWorldFx } from "./arsenalFx";
 import { buildArenaGeometries } from "./buildArena";
 import { createArenaTextures, type ArenaTextureKey, type ArenaTextures } from "./arenaTextures";
@@ -31,7 +32,7 @@ import { FirstPersonViewModel } from "./viewmodel";
 
 const MAX_TRACERS = 96;
 const MAX_PARTICLES = 180;
-const SLEEPY_TIME = 3;
+const BOT_KNOCKOUT_HOLD = 0.9;
 const FOG_COLOR = 0xa5708f;
 const TEAM_HEX: Record<Team, string> = { red: "#b3232a", blue: "#1d4e9e" };
 const EXPOSURE = 1.0;
@@ -297,46 +298,23 @@ function buildSky(): THREE.Group {
   return group;
 }
 
-function buildDummyBaseGeometry(): THREE.BufferGeometry {
-  const base = new THREE.CylinderGeometry(0.36, 0.43, 0.12, 12);
-  base.translate(0, 0.06, 0);
-  const post = new THREE.CylinderGeometry(0.055, 0.07, 1.12, 8);
-  post.translate(0, 0.66, 0);
-  const knob = new THREE.CylinderGeometry(0.15, 0.17, 0.16, 10);
-  knob.translate(0, 2.3, 0);
-  const collar = new THREE.CylinderGeometry(0.11, 0.13, 0.12, 10);
-  collar.translate(0, 0.66, 0);
-  const merged = mergeGeometries([base, post, knob, collar], false);
-  base.dispose();
-  post.dispose();
-  knob.dispose();
-  collar.dispose();
-  if (!merged) throw new Error("Could not build dummy base geometry.");
-  return merged;
-}
-
-function buildDummyBoardGeometry(): THREE.BufferGeometry {
-  const g = new THREE.BoxGeometry(0.94, 1.52, 0.16);
-  g.translate(0, 1.5, 0);
-  return g;
-}
-
-function buildDummyBullseyeGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  for (const side of [1, -1]) {
-    const ring = new THREE.RingGeometry(0.21, 0.33, 24);
-    if (side < 0) ring.rotateY(Math.PI);
-    ring.translate(0, 1.5, side * 0.086);
-    parts.push(ring);
-    const dot = new THREE.CircleGeometry(0.115, 20);
-    if (side < 0) dot.rotateY(Math.PI);
-    dot.translate(0, 1.5, side * 0.088);
-    parts.push(dot);
-  }
-  const merged = mergeGeometries(parts, false);
-  for (const p of parts) p.dispose();
-  if (!merged) throw new Error("Could not build dummy bullseye geometry.");
-  return merged;
+/** Operative view for the bot rig: the GLB and primitive rigs read sim.time and sim.player only. */
+function createOperativeView(): PlayerState {
+  return {
+    x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0,
+    grounded: true, coyote: 0, jumpBuffer: 0,
+    crouching: false, crouchBlend: 0, sliding: false, slideTimer: 0, slideDirX: 0, slideDirZ: 0, slideSpeed: 0,
+    sprinting: false, aiming: false, speed: 0, hp: 100,
+    weaponSlot: 0, primaryWeapon: "rifle", slot1Weapon: "rifle",
+    savedPrimaryAmmo: RIFLE.magSize, savedPrimaryReserve: RIFLE.reserveStart,
+    ammo: [RIFLE.magSize, 0], reserve: [0, 0],
+    meleeSkin: "letter-opener", meleeTimer: 0, meleeCooldown: 0, meleeHitDone: false, meleeSerial: 0,
+    fireStreak: 0, opinion: 0, specialTimer: 0, specialLoop: 0, specialSerial: 0,
+    fireCooldown: 0, muzzleKick: 0, reloading: false, reloadTimer: 0, reloadOutSent: false, reloadInSent: false,
+    swapToSlot: null, swapTimer: 0, abilityTimer: 0, cameraDist: 6,
+    heldItem: null, taunt: 0, tauntTimer: 0, redactedTimer: 0, shieldTimer: 0, laserTimer: 0, filibusterTimer: 0, micFlash: 0,
+    dead: false, respawnTimer: 0, spawnProtect: 0, hurtTimer: 0, hurtDirX: 0, hurtDirZ: 0,
+  };
 }
 
 export class Renderer {
@@ -390,12 +368,14 @@ export class Renderer {
   private fpBlend = 0;
   private viewHold = false;
   private bodyHidden = false;
+  private playerWasDead = false;
 
-  // Dummies.
-  private readonly dummyBase: THREE.InstancedMesh;
-  private readonly dummyBoard: THREE.InstancedMesh;
-  private readonly dummyRings: THREE.InstancedMesh;
-  private readonly dummyCount: number;
+  // Run 2.0 enemy bot: the opposing president's rig, driven by sim.bot.
+  private readonly botRig: OperativeRig;
+  private readonly botView: PlayerState;
+  private botSim: SimulationState | null = null;
+  private botWasActive = true;
+  private botHidden = false;
 
   // Ability ring.
   private readonly abilityRing: THREE.Mesh;
@@ -429,17 +409,6 @@ export class Renderer {
   private readonly confettiEuler = new THREE.Euler();
   private readonly confettiScale = new THREE.Vector3();
   private readonly confettiColor = new THREE.Color();
-
-  // Scratch.
-  private readonly dummyRoot = new THREE.Matrix4();
-  private readonly dummyTiltX = new THREE.Matrix4();
-  private readonly dummyTiltZ = new THREE.Matrix4();
-  private readonly dummyYaw = new THREE.Matrix4();
-  private readonly dummySleepTilt = new THREE.Matrix4();
-  private readonly dummyScale = new THREE.Matrix4();
-  private readonly dummyColor = new THREE.Color();
-  private readonly dummySleepColor = new THREE.Color("#6b5c6b");
-  private readonly dummySlowColor = new THREE.Color("#e0425a");
 
   constructor(canvas: HTMLCanvasElement, politician: Politician, quality: Quality) {
     this.canvas = canvas;
@@ -693,56 +662,17 @@ export class Renderer {
     this.addSigns();
     this.addZoneLabels();
 
-    // Dummies.
-    this.dummyCount = 10;
-    this.dummyBase = new THREE.InstancedMesh(
-      buildDummyBaseGeometry(),
-      new THREE.MeshLambertMaterial({ color: 0x2b1b29 }),
-      this.dummyCount,
-    );
-    this.dummyBase.castShadow = true;
-    this.dummyBase.receiveShadow = true;
-    this.dummyBase.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.dummyBase.frustumCulled = false;
-    this.scene.add(this.dummyBase);
-
-    this.dummyBoard = new THREE.InstancedMesh(
-      buildDummyBoardGeometry(),
-      new THREE.MeshLambertMaterial({ color: 0xffffff }),
-      this.dummyCount,
-    );
-    this.dummyBoard.castShadow = true;
-    this.dummyBoard.receiveShadow = true;
-    this.dummyBoard.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.dummyBoard.frustumCulled = false;
-    this.scene.add(this.dummyBoard);
-
-    this.dummyRings = new THREE.InstancedMesh(
-      buildDummyBullseyeGeometry(),
-      new THREE.MeshBasicMaterial({
-        color: 0xfff3dc,
-        side: THREE.DoubleSide,
-        toneMapped: false,
-      }),
-      this.dummyCount,
-    );
-    this.dummyRings.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.dummyRings.frustumCulled = false;
-    this.scene.add(this.dummyRings);
-
-    for (let i = 0; i < this.dummyCount; i++) {
-      this.dummyBoard.setColorAt(i, this.dummyColor.set(TEAM_HEX[this.team]));
-      this.dummyBase.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0));
-      this.dummyBoard.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0));
-      this.dummyRings.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0));
-    }
-    if (this.dummyBoard.instanceColor) this.dummyBoard.instanceColor.needsUpdate = true;
-
     // Campaign operative: the selected president's GLB (the primitive fallback only covers the load).
     const teamColor = new THREE.Color(TEAM_HEX[this.team]).multiplyScalar(1.85);
     this.operative = new OperativeRig(politician);
     this.scene.add(this.operative.root);
     this.scene.add(this.operative.nameplate);
+
+    // Run 2.0 enemy bot: the opposing party's president, driven by sim.bot each frame.
+    this.botRig = new OperativeRig(opponentFor(politician));
+    this.scene.add(this.botRig.root);
+    this.scene.add(this.botRig.nameplate);
+    this.botView = createOperativeView();
 
     // Q ability rally ring.
     this.abilityMaterial = new THREE.MeshBasicMaterial({
@@ -1068,8 +998,12 @@ export class Renderer {
     } else if (event.type === "burst") {
       this.addBurst(event);
     } else if (event.type === "muzzle") {
-      this.operative.flashMuzzle(event.weapon);
-      this.viewmodel.flashMuzzle(event.weapon);
+      if (event.bot) {
+        this.botRig.flashMuzzle(event.weapon);
+      } else {
+        this.operative.flashMuzzle(event.weapon);
+        this.viewmodel.flashMuzzle(event.weapon);
+      }
     } else if (event.type === "explosion") {
       // Pork Barrel blast: big confetti burst plus the expanding ring and flash.
       this.addBurst({
@@ -1202,9 +1136,16 @@ export class Renderer {
     slot.fx = event.fromX;
     slot.fy = event.fromY;
     slot.fz = event.fromZ;
-    // Every tracer leaves the player's weapon: in first-person from the visible viewmodel
-    // muzzle, otherwise from the operative's GLB barrel tip. The sim's own estimate covers the load.
-    if (this.fpBlend > 0.5) {
+    // Every tracer leaves the gun that fired it: the bot's GLB barrel tip for its own shots;
+    // the player's weapon in first-person from the visible viewmodel muzzle, otherwise from the
+    // player operative's GLB barrel tip. The sim's own estimate covers the load.
+    if (event.bot) {
+      if (this.botRig.getMuzzleWorld(this.muzzleScratch)) {
+        slot.fx = this.muzzleScratch.x;
+        slot.fy = this.muzzleScratch.y;
+        slot.fz = this.muzzleScratch.z;
+      }
+    } else if (this.fpBlend > 0.5) {
       if (this.viewmodel.getMuzzleWorld(this.muzzleScratch, this.camera)) {
         slot.fx = this.muzzleScratch.x;
         slot.fy = this.muzzleScratch.y;
@@ -1400,11 +1341,17 @@ export class Renderer {
       this.bodyHidden = hideBody;
       this.operative.setHidden(hideBody);
     }
+    // Run 2.0: a knocked-out player's operative plays the knockout clip until the respawn.
+    if (p.dead !== this.playerWasDead) {
+      this.playerWasDead = p.dead;
+      if (p.dead) this.operative.playKnockout();
+      else this.operative.resetKnockout();
+    }
     if (!hideBody) this.operative.update(sim, px, py, pz, renderYaw, frameDt);
 
-    // Viewmodel rises into frame during the second half of the dolly.
+    // Viewmodel rises into frame during the second half of the dolly; hidden while knocked out.
     const reveal = clamp((this.fpBlend - 0.5) / 0.5, 0, 1);
-    const fpVisible = reveal > 0.001;
+    const fpVisible = reveal > 0.001 && !p.dead;
     if (fpVisible) {
       this.viewmodel.update(sim, frameDt, reveal);
       this.viewmodel.setVisible(true);
@@ -1412,7 +1359,7 @@ export class Renderer {
       this.viewmodel.setVisible(false);
     }
 
-    this.updateDummies(sim);
+    this.updateBot(sim, alpha, frameDt);
 
     // Ability ring visual.
     if (p.abilityTimer > 0) {
@@ -1485,59 +1432,43 @@ export class Renderer {
     };
   }
 
-  private updateDummies(sim: SimulationState): void {
-    for (let i = 0; i < this.dummyCount; i++) {
-      const d: DummyState | undefined = sim.dummies[i];
-      if (!d || !d.active) {
-        this.dummyScale.makeScale(0, 0, 0);
-        this.dummyBase.setMatrixAt(i, this.dummyScale);
-        this.dummyBoard.setMatrixAt(i, this.dummyScale);
-        this.dummyRings.setMatrixAt(i, this.dummyScale);
-        continue;
-      }
-      const spawn = d.spawnTimer > 0 ? 0.62 + 0.38 * (1 - d.spawnTimer / 0.28) : 1;
-      // Sleepy Grenade: ease into a forward slump with a slow bob, then wake up.
-      let sleepW = 0;
-      if (d.sleepTimer > 0) {
-        sleepW = clamp(d.sleepTimer / 0.25, 0, 1) * clamp((SLEEPY_TIME - d.sleepTimer) / 0.22, 0, 1);
-      }
-      const sleepBob = sleepW > 0 ? Math.sin(sim.time * 1.7 + i * 0.9) * 0.05 : 0;
-      const sleepNod = sleepW > 0 ? Math.sin(sim.time * 1.7 + i * 1.3) * 0.06 : 0;
-      this.dummyRoot.makeTranslation(
-        d.anchorX + d.recoilX,
-        d.anchorY - 0.12 * sleepW + sleepBob * sleepW,
-        d.anchorZ + d.recoilZ,
-      );
-      this.dummyTiltX.makeRotationX(-d.recoilZ * 0.62);
-      this.dummyTiltZ.makeRotationZ(d.recoilX * 0.62);
-      this.dummyYaw.makeRotationY(d.facing);
-      // Local X tilt tips the board top toward its facing (+Z local) = a forward slump.
-      this.dummySleepTilt.makeRotationX(sleepW * (0.36 + sleepNod));
-      this.dummyScale.makeScale(spawn, spawn, spawn);
-      this.dummyRoot
-        .multiply(this.dummyTiltX)
-        .multiply(this.dummyTiltZ)
-        .multiply(this.dummyYaw)
-        .multiply(this.dummySleepTilt)
-        .multiply(this.dummyScale);
-      this.dummyBase.setMatrixAt(i, this.dummyRoot);
-      this.dummyBoard.setMatrixAt(i, this.dummyRoot);
-      this.dummyRings.setMatrixAt(i, this.dummyRoot);
+  /** Run 2.0: drive the bot's operative rig from sim.bot, interpolated like the player. */
+  private updateBot(sim: SimulationState, alpha: number, frameDt: number): void {
+    const bot = sim.bot;
+    const v = this.botView;
+    if (!this.botSim) this.botSim = { ...sim, player: v, team: sim.botTeam };
+    this.botSim.time = sim.time;
 
-      if (d.flashTimer > 0) {
-        this.dummyColor.set("#fff7e8");
+    // Knockout edge: play the knockout clip once and hold it; hide the rig for the rest of the
+    // 3 s respawn timer, then bring it back at the bot's HQ with resetKnockout().
+    if (bot.active !== this.botWasActive) {
+      this.botWasActive = bot.active;
+      if (bot.active) {
+        this.botRig.resetKnockout();
       } else {
-        this.dummyColor.set(TEAM_HEX[d.team]);
-        if (sleepW > 0) this.dummyColor.lerp(this.dummySleepColor, 0.45 * sleepW);
-        // Red Tape slow: the board flushes tape red while the slow timer runs.
-        if (d.slowTimer > 0) this.dummyColor.lerp(this.dummySlowColor, 0.5);
+        this.botRig.setHidden(false);
+        this.botRig.playKnockout();
       }
-      this.dummyBoard.setColorAt(i, this.dummyColor);
     }
-    this.dummyBase.instanceMatrix.needsUpdate = true;
-    this.dummyBoard.instanceMatrix.needsUpdate = true;
-    this.dummyRings.instanceMatrix.needsUpdate = true;
-    if (this.dummyBoard.instanceColor) this.dummyBoard.instanceColor.needsUpdate = true;
+    const wantHidden = !bot.active && bot.respawnTimer < RESPAWN_TIME - BOT_KNOCKOUT_HOLD;
+    if (wantHidden !== this.botHidden) {
+      this.botHidden = wantHidden;
+      this.botRig.setHidden(wantHidden);
+    }
+    if (wantHidden) return;
+
+    v.vx = bot.vx;
+    v.vz = bot.vz;
+    v.aiming = bot.aiming;
+    v.speed = bot.speed;
+    v.reloading = bot.reloading;
+    v.reloadTimer = bot.reloadTimer;
+    v.ammo[0] = bot.ammo;
+    v.muzzleKick = bot.muzzleKick;
+    const bx = lerp(bot.prevX, bot.x, alpha);
+    const by = lerp(bot.prevY, bot.y, alpha);
+    const bz = lerp(bot.prevZ, bot.z, alpha);
+    this.botRig.update(this.botSim, bx, by, bz, bot.yaw, frameDt);
   }
 
   private updateTracers(dt: number): void {
@@ -1721,6 +1652,7 @@ export class Renderer {
       }
     });
     this.operative.dispose();
+    this.botRig.dispose();
     this.viewmodel.dispose();
     this.arsenalFx.dispose();
     setWeaponEnvironment(null);

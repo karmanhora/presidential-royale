@@ -13,8 +13,10 @@ import {
   type HudSnapshot,
 } from "../state/hudStore";
 
-const DISPLAY_RED = 187;
-const DISPLAY_BLUE = 164;
+interface HudProps {
+  /** Run 2.0: Play Again on the win/lose screen. */
+  onPlayAgain: () => void;
+}
 
 function DistrictPills({ current }: { current: string }) {
   const activeLabel = current === "Rooftop Lane" ? "Town Hall" : current;
@@ -328,10 +330,13 @@ function KnockoutBanner({ hud }: { hud: HudSnapshot }) {
   );
 }
 
-export function Hud() {
+export function Hud({ onPlayAgain }: HudProps) {
   const hud = useSyncExternalStore(subscribeHud, getHudSnapshot);
   const hpRatio = Math.max(0, Math.min(1, hud.hp / hud.maxHp));
   const partyLetter = hud.team === "red" ? "R" : "D";
+  const win = hud.winner === hud.team;
+  const ruleLabel = hud.matchOver ? "MATCH OVER" : hud.suddenDeath ? "SUDDEN DEATH" : `FIRST TO ${hud.targetScore}`;
+  const hurtOpacity = Math.min(1, hud.hurtTimer / 0.5);
 
   return (
     <div className="hud" role="region" aria-label="Presidential Royale match HUD">
@@ -348,17 +353,17 @@ export function Hud() {
       <div className="hud-topcenter">
         <section
           className="hud-scoreboard"
-          aria-label={`Red ${DISPLAY_RED}. Clock ${hud.timer}. Blue ${DISPLAY_BLUE}. First to 270.`}
+          aria-label={`Red ${hud.redScore}. Clock ${hud.timer}. Blue ${hud.blueScore}. ${ruleLabel}.`}
         >
           <div className="score-panel" aria-hidden="true">
-            <span className="score-num score-num--red">{DISPLAY_RED}</span>
+            <span className="score-num score-num--red">{hud.redScore}</span>
             <span className="score-sep">·</span>
             <span className="score-clock">{hud.timer}</span>
             <span className="score-sep">·</span>
-            <span className="score-num score-num--blue">{DISPLAY_BLUE}</span>
+            <span className="score-num score-num--blue">{hud.blueScore}</span>
           </div>
-          <p className="score-rule" aria-hidden="true">
-            FIRST TO 270
+          <p className={`score-rule${hud.suddenDeath && !hud.matchOver ? " is-sudden" : ""}`} aria-hidden="true">
+            {ruleLabel}
           </p>
           <div aria-hidden="true">
             <DistrictPills current={hud.location} />
@@ -391,12 +396,26 @@ export function Hud() {
         sliding={hud.sliding}
         firstPerson={hud.firstPerson}
         gap={hud.crosshairGap}
-        hidden={hud.scoped}
+        hidden={hud.scoped || hud.dead}
       />
       {hud.scoped && <ScopeOverlay />}
-      {hud.firstPerson && hud.redactedTimer > 0 && <FpRedactionBars />}
-      {hud.firstPerson && hud.laserTimer > 0 && <div className="fp-laser" aria-hidden="true" />}
+      {hud.firstPerson && !hud.dead && hud.redactedTimer > 0 && <FpRedactionBars />}
+      {hud.firstPerson && !hud.dead && hud.laserTimer > 0 && <div className="fp-laser" aria-hidden="true" />}
       <HitMarker />
+      {hud.hurtTimer > 0 && !hud.matchOver && (
+        <>
+          <div
+            className="hurt-vignette"
+            style={{ opacity: (hurtOpacity * 0.6).toFixed(2) }}
+            aria-hidden="true"
+          />
+          <div
+            className="hurt-arc"
+            style={{ "--hurt-angle": `${hud.hurtAngle}deg`, "--hurt-alpha": hurtOpacity.toFixed(2) } as CSSProperties}
+            aria-hidden="true"
+          />
+        </>
+      )}
 
       <div className="hud-bottomleft">
         <section
@@ -495,6 +514,47 @@ export function Hud() {
           )}
         </section>
       </div>
+
+      {hud.dead && !hud.matchOver && (
+        <div className="respawn-card" role="status" aria-live="polite">
+          <p className="respawn-title">Knocked out</p>
+          <p className="respawn-sub">
+            Back at {hud.team === "red" ? "Red" : "Blue"} HQ in {hud.respawnTimer.toFixed(1)} s
+          </p>
+        </div>
+      )}
+
+      {hud.matchOver && hud.winner && (
+        <div
+          className={`match-over match-over--${win ? "win" : "lose"}`}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="match-over-title"
+        >
+          <div className="match-over-card">
+            <p className="match-over-kicker">Match over</p>
+            <h2 id="match-over-title" className="match-over-title">
+              {win ? "Victory" : "Defeat"}
+            </h2>
+            <p
+              className="match-over-score"
+              aria-label={`Final score: Red ${hud.redScore}, Blue ${hud.blueScore}`}
+            >
+              <span className="score-num score-num--red">Red {hud.redScore}</span>
+              <span className="score-sep">·</span>
+              <span className="score-num score-num--blue">Blue {hud.blueScore}</span>
+            </p>
+            <p className="match-over-sub">
+              {win
+                ? "Maple Heights is yours. The other candidate is drafting a concession speech."
+                : "The other candidate took Maple Heights. Call for a recount and run it back."}
+            </p>
+            <button type="button" className="match-over-btn" onClick={onPlayAgain}>
+              Play Again
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

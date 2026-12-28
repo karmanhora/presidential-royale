@@ -1669,3 +1669,225 @@
     animation: none;
   }
 }
+
+/* ------------------------------------------------------------------------- */
+/* Run 2.0: 1v1 match HUD, damage direction, respawn card and win/lose screen. */
+/* ------------------------------------------------------------------------- */
+
+.score-rule.is-sudden {
+  background: var(--red);
+  color: var(--cream);
+}
+
+.hurt-vignette {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(200, 32, 32, 0) 52%, rgba(190, 22, 28, 0.62) 100%);
+}
+
+/* Arc around the reticle: 0deg = shot from ahead, +90deg = from the right. */
+.hurt-arc {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 2;
+  width: 300px;
+  height: 300px;
+  margin: -150px 0 0 -150px;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: var(--hurt-alpha, 1);
+  transform: rotate(var(--hurt-angle, 0deg));
+  background: conic-gradient(
+    from -26deg,
+    rgba(255, 64, 56, 0) 0deg,
+    rgba(255, 72, 60, 0.95) 26deg,
+    rgba(255, 64, 56, 0) 52deg
+  );
+  -webkit-mask: radial-gradient(circle, transparent 0 116px, #000 119px 136px, transparent 139px);
+  mask: radial-gradient(circle, transparent 0 116px, #000 119px 136px, transparent 139px);
+}
+
+.respawn-card {
+  position: absolute;
+  left: 50%;
+  top: 62%;
+  z-index: 12;
+  min-width: 250px;
+  padding: 12px 22px 14px;
+  border: 1px solid var(--ink);
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: 3px 3px 0 var(--hud-shadow);
+  text-align: center;
+  transform: translate(-50%, -50%);
+  animation: respawn-in 220ms var(--ease-out) both;
+}
+
+.respawn-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 28px;
+  line-height: 1.05;
+  color: var(--red);
+}
+
+.respawn-sub {
+  margin: 4px 0 0;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--label-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes respawn-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -42%);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%);
+  }
+}
+
+.match-over {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(21, 11, 19, 0.62);
+  pointer-events: auto;
+  animation: fp-fade-in 260ms var(--ease-out) both;
+}
+
+.match-over-card {
+  width: min(460px, 92vw);
+  padding: 24px 30px 28px;
+  border: 2px solid var(--ink);
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: 6px 6px 0 var(--hud-shadow-strong);
+  text-align: center;
+  animation: match-over-in 360ms var(--ease-out) both;
+}
+
+@keyframes match-over-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.match-over-kicker {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--label-ink);
+}
+
+.match-over-title {
+  margin: 4px 0 2px;
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: clamp(46px, 8.5vh, 76px);
+  line-height: 0.98;
+  letter-spacing: -0.02em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.match-over--win .match-over-title {
+  color: var(--team-deep);
+}
+
+.match-over--lose .match-over-title {
+  color: var(--red);
+}
+
+.match-over-score {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 6px 0 0;
+  padding: 5px 14px;
+  border: 1px solid var(--ink);
+  border-radius: 8px;
+  background: var(--paper);
+}
+
+.match-over-score .score-num {
+  font-size: 22px;
+}
+
+.match-over-sub {
+  margin: 12px auto 18px;
+  max-width: 34ch;
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  font-weight: 550;
+  line-height: 1.4;
+  color: var(--label-ink);
+}
+
+.match-over-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 210px;
+  min-height: 52px;
+  padding: 0 26px;
+  border: 1px solid var(--ink);
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--paper);
+  box-shadow: 3px 3px 0 var(--label);
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 26px;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  transition:
+    background-color 150ms var(--ease-swift),
+    box-shadow 150ms var(--ease-swift),
+    transform 150ms var(--ease-swift);
+}
+
+.match-over-btn:hover {
+  background: var(--ink-hover);
+}
+
+.match-over-btn:active {
+  box-shadow: 1px 1px 0 var(--label);
+  transform: translate(1px, 1px);
+}
+
+.match-over-btn:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .match-over,
+  .match-over-card,
+  .respawn-card {
+    animation: none;
+  }
+}

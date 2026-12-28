@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { PoliticianLoadout } from "../game/types";
 import { GameEngine } from "../game/GameEngine";
-import { resetHits } from "../state/hudStore";
+import { getHudSnapshot, resetHits, subscribeHud } from "../state/hudStore";
 import type { GameSettings } from "../state/settings";
 import { Hud } from "./Hud";
 
@@ -21,6 +21,7 @@ export function Arena({ loadout, settings, paused, onPauseRequest }: ArenaProps)
   const prevPaused = useRef(paused);
   const [ready, setReady] = useState(false);
   const [locked, setLocked] = useState(false);
+  const hud = useSyncExternalStore(subscribeHud, getHudSnapshot);
 
   // Create the engine once per arena visit. React state updates are the only way the shell talks to it.
   useEffect(() => {
@@ -76,6 +77,10 @@ export function Arena({ loadout, settings, paused, onPauseRequest }: ArenaProps)
     engineRef.current?.requestPointerLock();
   }, []);
 
+  const playAgain = useCallback(() => {
+    engineRef.current?.restartMatch();
+  }, []);
+
   return (
     <div className={`arena team-${loadout.politician.team}${locked ? " is-locked" : ""}`}>
       <canvas
@@ -84,8 +89,8 @@ export function Arena({ loadout, settings, paused, onPauseRequest }: ArenaProps)
         aria-label="Maple Heights arena"
         tabIndex={-1}
       />
-      {ready && <Hud />}
-      {ready && !locked && !paused && (
+      {ready && <Hud onPlayAgain={playAgain} />}
+      {ready && !locked && !paused && !hud.matchOver && (
         <div className="arena-lock">
           <button type="button" className="lock-card" onClick={requestLock}>
             <span className="lock-card-title">Click to capture mouse</span>

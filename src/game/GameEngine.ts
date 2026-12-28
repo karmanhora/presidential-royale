@@ -2,6 +2,7 @@ import type { GameSettings, Quality } from "../state/settings";
 import {
   publishHud,
   pulseHit,
+  resetHits,
   snapshotFromSimulation,
   type HitKind,
 } from "../state/hudStore";
@@ -16,7 +17,7 @@ import {
   type AudioDebug,
 } from "./audio/audio";
 import type { BannerKind, MemeItemId, TauntId } from "./meme";
-import type { FeedEntry } from "./types";
+import type { BotMode, FeedEntry } from "./types";
 import { specialForPolitician } from "./specials";
 import { InputController } from "./input";
 import { Renderer, type RenderStats } from "./render/Renderer";
@@ -115,6 +116,48 @@ export interface EngineDebugStats {
   bannerTimer: number;
   feed: FeedEntry[];
   knockoutCount: number;
+  /** Run 2.0 1v1 match state: scores, winner and the player's knockout / respawn state. */
+  match: {
+    redScore: number;
+    blueScore: number;
+    targetScore: number;
+    winner: string | null;
+    matchOver: boolean;
+    suddenDeath: boolean;
+    botTeam: string;
+    botPoliticianId: string;
+  };
+  dead: boolean;
+  respawnTimer: number;
+  spawnProtect: number;
+  hurtTimer: number;
+  bot: {
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    mode: BotMode;
+    hp: number;
+    active: boolean;
+    respawn: number;
+    seesPlayer: boolean;
+    hasTarget: boolean;
+    alert: number;
+    reaction: number;
+    burstLeft: number;
+    burstPause: number;
+    ammo: number;
+    reserve: number;
+    reloading: boolean;
+    reloadTimer: number;
+    grounded: boolean;
+    speed: number;
+    distance: number;
+    patrolIndex: number;
+    retreatCooldown: number;
+    coverHold: number;
+    kills: number;
+  };
   pads: Array<{ id: string; item: string | null; respawn: number }>;
   grenade: { active: boolean; flying: boolean; x: number; y: number; z: number; cloud: number };
   audio: AudioDebug;
@@ -132,10 +175,13 @@ export interface EngineDebugStats {
 
 export class GameEngine {
   readonly canvas: HTMLCanvasElement;
-  readonly sim: SimulationState;
+  /** Live simulation. Replaced by restartMatch() (Play Again). */
+  sim: SimulationState;
+  private readonly loadout: PoliticianLoadout;
   private readonly input: InputController;
   private readonly renderer: Renderer;
   private readonly callbacks: EngineCallbacks;
+  private wasMatchOver = false;
 
   private paused = false;
   private raf = 0;
@@ -162,6 +208,7 @@ export class GameEngine {
   ) {
     this.canvas = canvas;
     this.callbacks = callbacks;
+    this.loadout = loadout;
     this.sim = createSimulation(loadout, settings.fov);
     this.input = new InputController(canvas);
     // The arena starts unpaused, so input must start enabled before the first setPaused() call.
@@ -236,7 +283,8 @@ export class GameEngine {
       this.callbacks.onLockChange(true);
       return;
     }
-    const shouldPause = this.hadLock && !this.paused && !this.destroying;
+    // Run 2.0: losing the lock at match end is expected (the win/lose screen needs the cursor).
+    const shouldPause = this.hadLock && !this.paused && !this.destroying && !this.sim.matchOver;
     this.hadLock = false;
     this.callbacks.onLockChange(false);
     if (shouldPause) this.callbacks.onPauseRequest();
@@ -317,6 +365,18 @@ export class GameEngine {
       this.needsRender = true;
     }
 
+    // Run 2.0: when the match ends, release the mouse once so the win/lose screen is clickable.
+    if (this.sim.matchOver && !this.wasMatchOver) {
+      this.wasMatchOver = true;
+      if (document.pointerLockElement === this.canvas) {
+        try {
+          document.exitPointerLock();
+        } catch {
+          // The browser may have already released the lock.
+        }
+      }
+    }
+
     const alpha = clamp(this.accumulator / FIXED_DT, 0, 1);
     this.renderer.render(this.sim, alpha, realDt);
     this.renderStats = this.renderer.getStats();
@@ -335,9 +395,25 @@ export class GameEngine {
     }
   };
 
+  /** Run 2.0 Play Again: a fresh simulation (0-0, full timers, both back at HQ) and a re-lock. */
+  restartMatch(): void {
+    this.sim = createSimulation(this.loadout, this.sim.baseFov);
+    this.sim.aimFromEye = this.renderer.isFirstPerson();
+    this.wasMatchOver = false;
+    this.accumulator = 0;
+    this.hudAccumulator = HUD_INTERVAL;
+    this.lastTime = performance.now();
+    this.hitCount = 0;
+    resetHits();
+    publishHud(snapshotFromSimulation(this.sim, this.viewSnapshot()));
+    this.needsRender = true;
+    this.requestPointerLock();
+  }
+
   getDebugStats(): EngineDebugStats {
     const p = this.sim.player;
     const cam = this.sim.camera;
+    const bot = this.sim.bot;
     return {
       fps: Number(this.fps.toFixed(1)),
       frameMs: Number(this.frameMs.toFixed(2)),
@@ -431,6 +507,47 @@ export class GameEngine {
       bannerTimer: this.sim.banner ? Number(this.sim.banner.timer.toFixed(2)) : 0,
       feed: this.sim.feed,
       knockoutCount: this.sim.knockoutCount,
+      match: {
+        redScore: this.sim.score.red,
+        blueScore: this.sim.score.blue,
+        targetScore: this.sim.targetScore,
+        winner: this.sim.winner,
+        matchOver: this.sim.matchOver,
+        suddenDeath: this.sim.suddenDeath,
+        botTeam: this.sim.botTeam,
+        botPoliticianId: this.sim.botPoliticianId,
+      },
+      dead: p.dead,
+      respawnTimer: Number(p.respawnTimer.toFixed(2)),
+      spawnProtect: Number(p.spawnProtect.toFixed(2)),
+      hurtTimer: Number(p.hurtTimer.toFixed(2)),
+      bot: {
+        x: Number(bot.x.toFixed(2)),
+        y: Number(bot.y.toFixed(2)),
+        z: Number(bot.z.toFixed(2)),
+        yaw: Number(bot.yaw.toFixed(3)),
+        mode: bot.mode,
+        hp: Number(bot.hp.toFixed(1)),
+        active: bot.active,
+        respawn: Number(bot.respawnTimer.toFixed(2)),
+        seesPlayer: bot.seesPlayer,
+        hasTarget: bot.hasTarget,
+        alert: Number(bot.alertTimer.toFixed(2)),
+        reaction: Number(bot.reactionTimer.toFixed(2)),
+        burstLeft: bot.burstLeft,
+        burstPause: Number(bot.burstPauseTimer.toFixed(2)),
+        ammo: bot.ammo,
+        reserve: bot.reserve,
+        reloading: bot.reloading,
+        reloadTimer: Number(bot.reloadTimer.toFixed(2)),
+        grounded: bot.grounded,
+        speed: Number(bot.speed.toFixed(2)),
+        distance: Number(Math.hypot(bot.x - p.x, bot.z - p.z).toFixed(2)),
+        patrolIndex: bot.patrolIndex,
+        retreatCooldown: Number(bot.retreatCooldown.toFixed(2)),
+        coverHold: Number(bot.coverHoldTimer.toFixed(2)),
+        kills: this.sim.score[this.sim.botTeam],
+      },
       pads: this.sim.pads.map((pad) => ({
         id: pad.id,
         item: pad.item,

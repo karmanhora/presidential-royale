@@ -19,6 +19,8 @@ export type SfxName =
   | "confettiPop"
   | "knockoutPop"
   | "respawnBlip"
+  // Run 2.0 match: the player took a hit.
+  | "hurt"
   // Movement.
   | "stepHard"
   | "stepGrass"
@@ -94,6 +96,7 @@ export const SOUND_NAMES: readonly SfxName[] = [
   "confettiPop",
   "knockoutPop",
   "respawnBlip",
+  "hurt",
   "stepHard",
   "stepGrass",
   "jump",
@@ -508,6 +511,17 @@ export const SOUND_DEFS: Record<SfxName, SoundDef> = {
       const g = opts.gain ?? 1;
       tone(ctx, dest, at, { f0: 560, f1: 880, dur: 0.09, gain: 0.085 * g, attack: 0.006 });
       tone(ctx, dest, at + 0.09, { f0: 880, f1: 1320, dur: 0.11, gain: 0.075 * g, attack: 0.006 });
+    },
+  },
+
+  hurt: {
+    throttleMs: 70,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      // Run 2.0: a dull body thump with a short static crack, so taking a hit reads clearly.
+      tone(ctx, dest, at, { f0: 190, f1: 70, dur: 0.16, gain: 0.42 * g, attack: 0.003 });
+      noise(ctx, dest, at, { dur: 0.09, gain: 0.2 * g, filter: { type: "bandpass", f0: 1500, f1: 520, q: 0.8 } });
+      tone(ctx, dest, at + 0.02, { type: "triangle", f0: 520, f1: 260, dur: 0.08, gain: 0.1 * g });
     },
   },
 

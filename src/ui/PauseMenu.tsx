@@ -158,7 +158,7 @@ export function PauseMenu({
                   Quit to loadout
                 </button>
                 <p className="pause-note">
-                  M0 field test: target dummies only. No bots, no scoring.
+                  1v1 match vs one rival bot. First to 10 knockouts takes Maple Heights.
                 </p>
               </div>
 
@@ -310,7 +310,8 @@ export function PauseMenu({
                   How to play
                 </h2>
                 <p id="pause-desc" className="pause-desc">
-                  Maple Heights is a three-lane suburb. Target dummies are the only opposition in M0.
+                  Maple Heights is a three-lane suburb. One rival candidate patrols it with a Talking Point Rifle.
+                  First to 10 knockouts takes the match; if the clock runs out the leader wins, and a tie goes to sudden death.
                 </p>
               </div>
               <button

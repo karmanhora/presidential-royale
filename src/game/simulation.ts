@@ -1,12 +1,13 @@
 import type { CampaignClass, Politician } from "../data/roster";
+import { getPolitician, opponentFor, type Team } from "../data/roster";
 import type { SfxName } from "./audio/synth";
+import { createBot, onBotDamaged, resetBot, stepBot, type BotContext } from "./bot";
 import {
   FILIBUSTER_CONE_COS,
   FILIBUSTER_PUSH,
   FILIBUSTER_RANGE,
   ITEM_TIMERS,
   KNOCKOUT_BANNER_KINDS,
-  KO_FEED_LINES,
   MIC_CONE_COS,
   MIC_CONE_RANGE,
   MIC_KNOCKBACK,
@@ -24,7 +25,6 @@ import { SPRINT_SPEED, eyeY, shotSpread } from "./aim";
 import {
   CAMERA_OCCLUDERS,
   DECK,
-  DUMMY_SPAWNS,
   PLAY_BOUNDS,
   SOLIDS,
   SPAWNS,
@@ -80,9 +80,14 @@ const FP_ADS_LOOK_SCALE = 0.62;
 const FP_SCOPE_LOOK_SCALE = 0.42;
 const COYOTE_TIME = 0.12;
 const JUMP_BUFFER_TIME = 0.13;
-const DUMMY_RADIUS = 0.55;
-const DUMMY_RESPAWN = 2.2;
-const DUMMY_MAX_HP = 100;
+/** Run 2.0: hit cylinder around the bot operative (radius, feet-relative bottom and top). */
+const BOT_HIT_RADIUS = 0.45;
+const BOT_HIT_BOTTOM = 0.15;
+const BOT_HIT_TOP = 1.85;
+/** Seconds a knocked-out player or bot stays out before respawning at its own HQ. */
+export const RESPAWN_TIME = 3;
+/** Knockouts needed to win the 1v1 match. */
+export const SCORE_TARGET = 10;
 const SLIDE_DURATION = 0.78;
 
 // The camera stops for solids and for thin visual blockers such as the HQ canopy columns.
@@ -118,31 +123,6 @@ function makeCamera(): CameraPose {
   return { x: 0, y: 3, z: 0, dirX: 1, dirY: 0, dirZ: 0, fov: 78 };
 }
 
-function makeDummy(spawn: (typeof DUMMY_SPAWNS)[number]): DummyState {
-  return {
-    id: spawn.id,
-    anchorX: spawn.x,
-    anchorY: spawn.y,
-    anchorZ: spawn.z,
-    team: spawn.team,
-    facing: spawn.facing,
-    active: true,
-    hp: DUMMY_MAX_HP,
-    maxHp: DUMMY_MAX_HP,
-    flashTimer: 0,
-    respawnTimer: 0,
-    spawnTimer: 0.3 + spawn.id * 0.035,
-    recoilX: 0,
-    recoilZ: 0,
-    recoilVX: 0,
-    recoilVZ: 0,
-    sleepTimer: 0,
-    slowTimer: 0,
-    markTimer: 0,
-    bumpTimer: 0,
-  };
-}
-
 /** Publish one sound cue. The audio layer alone decides how it sounds. */
 function cue(sim: SimulationState, name: SfxName, x?: number, z?: number, value?: number): void {
   if (x !== undefined && z !== undefined) {
@@ -158,6 +138,9 @@ export function createSimulation(
 ): SimulationState {
   const team = loadout.politician.team;
   const spawn = SPAWNS[team];
+  const botTeam: Team = team === "red" ? "blue" : "red";
+  const opponent = opponentFor(loadout.politician);
+  const bot = createBot(botTeam);
   const primaryId: WeaponId = PRIMARY_WEAPON_IDS.includes(loadout.primary) ? loadout.primary : RIFLE.id;
   const primaryDef = weaponById(primaryId);
   const player: PlayerState = {
@@ -218,6 +201,12 @@ export function createSimulation(
     laserTimer: 0,
     filibusterTimer: 0,
     micFlash: 0,
+    dead: false,
+    respawnTimer: 0,
+    spawnProtect: 0,
+    hurtTimer: 0,
+    hurtDirX: 0,
+    hurtDirZ: 0,
   };
 
   const sim: SimulationState = {
@@ -228,7 +217,15 @@ export function createSimulation(
     classId: loadout.classId,
     baseFov,
     player,
-    dummies: DUMMY_SPAWNS.map(makeDummy),
+    dummies: [bot],
+    bot,
+    botTeam,
+    botPoliticianId: opponent.id,
+    score: { red: 0, blue: 0 },
+    targetScore: SCORE_TARGET,
+    winner: null,
+    matchOver: false,
+    suddenDeath: false,
     camera: makeCamera(),
     prevCamera: makeCamera(),
     prevX: player.x,
@@ -253,8 +250,8 @@ export function createSimulation(
       };
     }),
     feed: [
-      { id: -1, line: "O'Bama \u25b8 Shrub", team: "blue" },
-      { id: -2, line: "Grump \u25b8 Byden", team: "red" },
+      { id: -1, line: `${opponent.lastName} \u25b8 ${loadout.politician.lastName}`, team: botTeam },
+      { id: -2, line: `${loadout.politician.lastName} \u25b8 ${opponent.lastName}`, team },
     ],
     banner: null,
     bannerSerial: 0,
@@ -329,7 +326,45 @@ export function stepSimulation(
   sim.events.length = 0;
   sim.time += dt;
   sim.steps++;
-  sim.matchTimer = Math.max(0, sim.matchTimer - dt);
+
+  // Match over: gameplay freezes on the final frame (time keeps running for idle animation).
+  if (sim.matchOver) return;
+
+  // Match clock: first to SCORE_TARGET, or the leader when time runs out; a tie goes to sudden death.
+  if (sim.matchTimer > 0) {
+    sim.matchTimer = Math.max(0, sim.matchTimer - dt);
+    if (sim.matchTimer <= 0 && !sim.suddenDeath) {
+      const rival = sim.botTeam;
+      if (sim.score[sim.team] > sim.score[rival]) endMatch(sim, sim.team);
+      else if (sim.score[rival] > sim.score[sim.team]) endMatch(sim, rival);
+      else {
+        sim.suddenDeath = true;
+        cue(sim, "crowdGasp");
+      }
+      if (sim.matchOver) return;
+    }
+  }
+
+  // Knocked-out player: the camera holds at HQ while the respawn timer runs and the bot plays on.
+  if (p.dead) {
+    if (p.hurtTimer > 0) p.hurtTimer = Math.max(0, p.hurtTimer - dt);
+    p.respawnTimer -= dt;
+    p.vx = 0;
+    p.vz = 0;
+    p.speed = 0;
+    p.aiming = false;
+    p.sprinting = false;
+    p.sliding = false;
+    updateCamera(sim, dt, false);
+    updateProjectiles(sim, dt);
+    updateTapeZones(sim, dt);
+    updateDummies(sim, dt);
+    stepBot(sim, dt, makeBotCtx(sim));
+    if (p.dead && p.respawnTimer <= 0) respawnPlayer(sim);
+    return;
+  }
+  if (p.spawnProtect > 0) p.spawnProtect = Math.max(0, p.spawnProtect - dt);
+  if (p.hurtTimer > 0) p.hurtTimer = Math.max(0, p.hurtTimer - dt);
 
   // Look. First-person ADS slows the view (the scope more) so the sight picture stays steady;
   // third-person aiming is unchanged. The gate matches the aim state below: a held RMB does not
@@ -634,6 +669,7 @@ export function stepSimulation(
   updateProjectiles(sim, dt);
   updateTapeZones(sim, dt);
   updateDummies(sim, dt);
+  stepBot(sim, dt, makeBotCtx(sim));
 }
 
 function cameraPivotBlocked(x: number, y: number, z: number): boolean {
@@ -987,9 +1023,9 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
         dz,
         d.anchorX,
         d.anchorZ,
-        DUMMY_RADIUS,
-        d.anchorY + 0.55,
-        d.anchorY + 2.35,
+        BOT_HIT_RADIUS,
+        d.anchorY + BOT_HIT_BOTTOM,
+        d.anchorY + BOT_HIT_TOP,
         dummyT,
       );
       if (t < dummyT) {
@@ -1066,13 +1102,28 @@ function applyRecoil(sim: SimulationState, weapon: WeaponDef): void {
   p.yaw += (rand(sim) * 2 - 1) * weapon.recoilYaw * aimDamp;
 }
 
+function playerLastName(sim: SimulationState): string {
+  return getPolitician(sim.politicianId).lastName;
+}
+
+function botLastName(sim: SimulationState): string {
+  return getPolitician(sim.botPoliticianId).lastName;
+}
+
+/** Run 2.0: freeze the match on the winning knockout or at the final whistle. */
+function endMatch(sim: SimulationState, winner: Team): void {
+  if (sim.matchOver) return;
+  sim.matchOver = true;
+  sim.winner = winner;
+  sim.player.aiming = false;
+  sim.player.sprinting = false;
+  sim.player.reloading = false;
+}
+
 /** Knockout bookkeeping: rotating feed line, rotating banner gag and their sound cues. */
-function registerKnockout(sim: SimulationState, feedLine?: string): void {
+function registerKnockout(sim: SimulationState, team: Team, line: string): void {
   sim.knockoutCount++;
-  const line = feedLine
-    ? { line: feedLine, team: sim.team }
-    : KO_FEED_LINES[(sim.knockoutCount - 1) % KO_FEED_LINES.length];
-  sim.feed.unshift({ id: sim.knockoutCount, line: line.line, team: line.team });
+  sim.feed.unshift({ id: sim.knockoutCount, line, team });
   if (sim.feed.length > 3) sim.feed.pop();
   sim.bannerSerial++;
   const kind = KNOCKOUT_BANNER_KINDS[(sim.knockoutCount - 1) % KNOCKOUT_BANNER_KINDS.length];
@@ -1085,6 +1136,122 @@ function registerKnockout(sim: SimulationState, feedLine?: string): void {
   cue(sim, "knockoutPop");
   cue(sim, "feedPop");
   cue(sim, kind === "phone" ? "gagPhone" : kind === "split" ? "gagSplit" : "gagCards");
+}
+
+/**
+ * Run 2.0: the bot's rifle round hit the player. Approval drops, the HUD shows where the shot
+ * came from, a hit sound plays, and at 0 the player is knocked out for RESPAWN_TIME seconds.
+ */
+function damagePlayer(sim: SimulationState, damage: number, fromX: number, fromZ: number): void {
+  const p = sim.player;
+  if (p.dead || sim.matchOver || p.spawnProtect > 0) return;
+  p.hp -= damage;
+  const dx = fromX - p.x;
+  const dz = fromZ - p.z;
+  const len = Math.hypot(dx, dz) || 1;
+  p.hurtDirX = dx / len;
+  p.hurtDirZ = dz / len;
+  p.hurtTimer = 1.15;
+  cue(sim, "hurt");
+  if (p.hp > 0) return;
+
+  p.hp = 0;
+  p.dead = true;
+  p.respawnTimer = RESPAWN_TIME;
+  p.vx = 0;
+  p.vz = 0;
+  p.vy = 0;
+  p.speed = 0;
+  p.aiming = false;
+  p.sprinting = false;
+  p.sliding = false;
+  p.reloading = false;
+  p.reloadTimer = 0;
+  p.spawnProtect = 0;
+  sim.score[sim.botTeam] += 1;
+  registerKnockout(sim, sim.botTeam, `${botLastName(sim)} \u25b8 ${playerLastName(sim)}`);
+  if (sim.score[sim.botTeam] >= sim.targetScore || sim.suddenDeath) endMatch(sim, sim.botTeam);
+}
+
+/** Put the player back on their HQ pad with full approval, ammo and a short spawn shield. */
+function respawnPlayer(sim: SimulationState): void {
+  const p = sim.player;
+  const spawn = SPAWNS[sim.team];
+  p.dead = false;
+  p.respawnTimer = 0;
+  p.spawnProtect = 1.5;
+  p.hp = 100;
+  p.x = spawn.x;
+  p.y = spawn.y;
+  p.z = spawn.z;
+  p.vx = 0;
+  p.vy = 0;
+  p.vz = 0;
+  p.yaw = spawn.yaw;
+  p.pitch = 0;
+  p.grounded = true;
+  p.coyote = COYOTE_TIME;
+  p.jumpBuffer = 0;
+  p.crouching = false;
+  p.crouchBlend = 0;
+  p.sliding = false;
+  p.slideTimer = 0;
+  p.sprinting = false;
+  p.aiming = false;
+  p.speed = 0;
+  const primary = weaponById(p.primaryWeapon);
+  p.slot1Weapon = p.primaryWeapon;
+  p.savedPrimaryAmmo = primary.magSize;
+  p.savedPrimaryReserve = primary.reserveStart;
+  p.weaponSlot = 0;
+  p.ammo = [primary.magSize, SCATTERGUN.magSize];
+  p.reserve = [primary.reserveStart, SCATTERGUN.reserveStart];
+  p.reloading = false;
+  p.reloadTimer = 0;
+  p.reloadOutSent = false;
+  p.reloadInSent = false;
+  p.swapToSlot = null;
+  p.swapTimer = 0;
+  p.meleeTimer = 0;
+  p.meleeCooldown = 0;
+  p.meleeHitDone = false;
+  p.fireCooldown = 0;
+  p.fireStreak = 0;
+  p.muzzleKick = 0;
+  p.heldItem = null;
+  p.taunt = 0;
+  p.tauntTimer = 0;
+  p.redactedTimer = 0;
+  p.shieldTimer = 0;
+  p.laserTimer = 0;
+  p.filibusterTimer = 0;
+  p.micFlash = 0;
+  p.specialTimer = 0;
+  p.specialLoop = 0;
+  p.abilityTimer = 0;
+  p.hurtTimer = 0;
+  p.hurtDirX = 0;
+  p.hurtDirZ = 0;
+  sim.prevX = p.x;
+  sim.prevY = p.y;
+  sim.prevZ = p.z;
+  sim.prevYaw = p.yaw;
+  sim.stepAccum = 0;
+  sim.projectiles.length = 0;
+  sim.grenade.active = false;
+  sim.grenade.flying = false;
+  sim.grenade.cloudTimer = 0;
+  updateCamera(sim, 1, true);
+  Object.assign(sim.prevCamera, sim.camera);
+  cue(sim, "respawnBlip");
+}
+
+function makeBotCtx(sim: SimulationState): BotContext {
+  return {
+    rand: () => rand(sim),
+    cue: (name, x, z, value) => cue(sim, name, x, z, value),
+    damagePlayer: (damage, fromX, fromZ) => damagePlayer(sim, damage, fromX, fromZ),
+  };
 }
 
 /**
@@ -1116,10 +1283,15 @@ function damageDummy(
   if (d.hp <= 0) {
     d.hp = 0;
     d.active = false;
-    d.respawnTimer = DUMMY_RESPAWN;
+    d.respawnTimer = RESPAWN_TIME;
     knockout = true;
-    registerKnockout(sim, opts.feedLine);
+    registerKnockout(sim, sim.team, opts.feedLine ?? `${playerLastName(sim)} \u25b8 ${botLastName(sim)}`);
     addOpinion(sim, OPINION.gainKnockout);
+    sim.score[sim.team] += 1;
+    if (sim.score[sim.team] >= sim.targetScore || sim.suddenDeath) endMatch(sim, sim.team);
+  } else if (d === sim.bot) {
+    // Shot by the player: turn toward them and hunt, even from outside the view cone.
+    onBotDamaged(sim);
   }
 
   sim.events.push({
@@ -1149,18 +1321,29 @@ function updateDummies(sim: SimulationState, dt: number): void {
     if (!d.active) {
       d.respawnTimer -= dt;
       if (d.respawnTimer <= 0) {
-        d.active = true;
-        d.hp = d.maxHp;
-        d.flashTimer = 0.09;
-        d.spawnTimer = 0.28;
-        d.recoilX = 0;
-        d.recoilZ = 0;
-        d.recoilVX = 0;
-        d.recoilVZ = 0;
-        d.sleepTimer = 0;
-        d.slowTimer = 0;
-        d.markTimer = 0;
-        d.bumpTimer = 0;
+        if (d === sim.bot) {
+          // Bot respawn: back at its own HQ with full approval, ammo and a fresh patrol.
+          resetBot(sim);
+          d.flashTimer = 0.09;
+          d.spawnTimer = 0.28;
+          d.recoilX = 0;
+          d.recoilZ = 0;
+          d.recoilVX = 0;
+          d.recoilVZ = 0;
+        } else {
+          d.active = true;
+          d.hp = d.maxHp;
+          d.flashTimer = 0.09;
+          d.spawnTimer = 0.28;
+          d.recoilX = 0;
+          d.recoilZ = 0;
+          d.recoilVX = 0;
+          d.recoilVZ = 0;
+          d.sleepTimer = 0;
+          d.slowTimer = 0;
+          d.markTimer = 0;
+          d.bumpTimer = 0;
+        }
         cue(sim, "respawnBlip", d.anchorX, d.anchorZ);
       }
     }
@@ -1438,9 +1621,9 @@ function updateProjectiles(sim: SimulationState, dt: number): void {
       for (const d of sim.dummies) {
         if (!d.active) continue;
         if (
-          Math.hypot(pr.x - d.anchorX, pr.z - d.anchorZ) < DUMMY_RADIUS + 0.15 &&
+          Math.hypot(pr.x - d.anchorX, pr.z - d.anchorZ) < BOT_HIT_RADIUS + 0.15 &&
           pr.y > d.anchorY + 0.2 &&
-          pr.y < d.anchorY + 2.35
+          pr.y < d.anchorY + BOT_HIT_TOP
         ) {
           tBest = 0;
           hitDummy = d;
@@ -1466,9 +1649,9 @@ function updateProjectiles(sim: SimulationState, dt: number): void {
             dz,
             d.anchorX,
             d.anchorZ,
-            DUMMY_RADIUS + 0.12,
-            d.anchorY + 0.25,
-            d.anchorY + 2.3,
+            BOT_HIT_RADIUS + 0.12,
+            d.anchorY + BOT_HIT_BOTTOM,
+            d.anchorY + BOT_HIT_TOP,
             tBest,
           );
           if (t < tBest) {

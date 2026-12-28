@@ -26,6 +26,8 @@ export interface TracerEvent {
   toZ: number;
   color: [number, number, number];
   width: number;
+  /** True for the enemy bot's rifle; the renderer then starts the trace at the bot's muzzle. */
+  bot?: boolean;
 }
 
 export interface BurstEvent {
@@ -47,6 +49,8 @@ export interface MuzzleEvent {
   y: number;
   z: number;
   weapon: WeaponId;
+  /** True for the enemy bot's rifle. */
+  bot?: boolean;
 }
 
 export interface HitmarkerEvent {
@@ -171,6 +175,14 @@ export interface PlayerState {
   laserTimer: number;
   filibusterTimer: number;
   micFlash: number;
+  /** Run 2.0 match: knocked out, respawn countdown (3 s) and short spawn protection. */
+  dead: boolean;
+  respawnTimer: number;
+  spawnProtect: number;
+  /** Damage feedback: seconds left on the hit indicator and world direction toward the attacker. */
+  hurtTimer: number;
+  hurtDirX: number;
+  hurtDirZ: number;
 }
 
 export interface DummyState {
@@ -198,6 +210,58 @@ export interface DummyState {
   markTimer: number;
   /** Amtrak Joel shoulder-check cooldown per dummy. */
   bumpTimer: number;
+}
+
+export type BotMode = "patrol" | "chase" | "attack" | "retreat";
+
+/**
+ * Run 2.0: the single enemy bot. It extends DummyState so every weapon, melee swing, special,
+ * projectile and meme item that already targets sim.dummies hits the bot with no extra code.
+ */
+export interface BotState extends DummyState {
+  x: number;
+  y: number;
+  z: number;
+  prevX: number;
+  prevY: number;
+  prevZ: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  yaw: number;
+  pitch: number;
+  grounded: boolean;
+  mode: BotMode;
+  seesPlayer: boolean;
+  hasTarget: boolean;
+  lostSightTimer: number;
+  /** Counts down after the player damages the bot: it turns toward and hunts the player. */
+  alertTimer: number;
+  reactionTimer: number;
+  fireCooldown: number;
+  burstLeft: number;
+  burstPauseTimer: number;
+  reloading: boolean;
+  reloadTimer: number;
+  ammo: number;
+  reserve: number;
+  muzzleKick: number;
+  aiming: boolean;
+  strafeDir: 1 | -1;
+  strafeTimer: number;
+  stuckTimer: number;
+  /** Waypoint indices still to walk (index 0 is where the path started). */
+  path: number[];
+  pathIndex: number;
+  pathGoal: number;
+  patrolIndex: number;
+  repathTimer: number;
+  retreatNode: number;
+  retreatCooldown: number;
+  coverHoldTimer: number;
+  lastSeenX: number;
+  lastSeenZ: number;
+  speed: number;
 }
 
 export interface TapeZoneState {
@@ -279,7 +343,18 @@ export interface SimulationState {
   classId: CampaignClass["id"];
   baseFov: number;
   player: PlayerState;
+  /** Every player-damageable target: just the bot since Run 2.0 (sim.dummies = [sim.bot]). */
   dummies: DummyState[];
+  /** Run 2.0 1v1 match: the enemy bot and its side. */
+  bot: BotState;
+  botTeam: Team;
+  botPoliticianId: string;
+  /** Knockouts per side; first to targetScore wins (or the leader at time out). */
+  score: Record<Team, number>;
+  targetScore: number;
+  winner: Team | null;
+  matchOver: boolean;
+  suddenDeath: boolean;
   camera: CameraPose;
   prevCamera: CameraPose;
   /**
