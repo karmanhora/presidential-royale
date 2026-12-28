@@ -332,9 +332,10 @@ export function stepSimulation(
   sim.matchTimer = Math.max(0, sim.matchTimer - dt);
 
   // Look. First-person ADS slows the view (the scope more) so the sight picture stays steady;
-  // third-person aiming is unchanged.
+  // third-person aiming is unchanged. The gate matches the aim state below: a held RMB does not
+  // aim while sprinting or sliding, so the look stays at full speed there too.
   const adsLook =
-    sim.aimFromEye && input.aimHeld && !p.sliding
+    sim.aimFromEye && input.aimHeld && !p.sprinting && !p.sliding
       ? currentWeapon(sim).id === "marksman"
         ? FP_SCOPE_LOOK_SCALE
         : FP_ADS_LOOK_SCALE

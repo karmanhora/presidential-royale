@@ -98,11 +98,6 @@ interface GunViewSpec {
   grip: Vec3;
   /** Left (support) hand hold centre under the handguard or pump, gun-local. */
   fore: Vec3;
-  /** Reload: offset from the live Magazine node to the support-hand hold centre, gun-local. */
-  reloadHold?: Vec3;
-  /** Arm poses: right = trigger hand, left = support hand. */
-  right: ArmSpec;
-  left: ArmSpec;
   /** Exit Poll scope: the gun hides behind the reticle overlay at full ADS. */
   adsHide?: boolean;
 }
@@ -143,8 +138,6 @@ const GUN_VIEW: Record<WeaponId, GunViewSpec> = {
     adsDist: 0.48,
     grip: [-0.035, -0.02, 0.035],
     fore: [-0.035, 0.02, -0.19],
-    right: RIGHT_ARM,
-    left: LEFT_ARM,
   },
   smg: {
     hipPos: [0.22, -0.145, -0.5],
@@ -155,8 +148,6 @@ const GUN_VIEW: Record<WeaponId, GunViewSpec> = {
     adsDist: 0.5,
     grip: [0, -0.02, 0.035],
     fore: [0, 0.045, -0.19],
-    right: RIGHT_ARM,
-    left: LEFT_ARM,
   },
   marksman: {
     hipPos: [0.22, -0.145, -0.52],
@@ -167,8 +158,6 @@ const GUN_VIEW: Record<WeaponId, GunViewSpec> = {
     adsDist: 0.46,
     grip: [0, -0.02, 0.035],
     fore: [0, 0.055, -0.27],
-    right: RIGHT_ARM,
-    left: LEFT_ARM,
     adsHide: true,
   },
   redtape: {
@@ -179,8 +168,6 @@ const GUN_VIEW: Record<WeaponId, GunViewSpec> = {
     adsDist: 0.62,
     grip: [0, -0.02, 0.03],
     fore: [0, 0.06, -0.17],
-    right: RIGHT_ARM,
-    left: LEFT_ARM,
   },
   porkbarrel: {
     hipPos: [0.25, -0.15, -0.78],
@@ -191,8 +178,6 @@ const GUN_VIEW: Record<WeaponId, GunViewSpec> = {
     adsDist: 0.95,
     grip: [0, -0.02, 0.03],
     fore: [0, 0.038, -0.2],
-    right: RIGHT_ARM,
-    left: LEFT_ARM,
   },
   scattergun: {
     hipPos: [0.21, -0.14, -0.5],
@@ -203,8 +188,6 @@ const GUN_VIEW: Record<WeaponId, GunViewSpec> = {
     adsDist: 0.46,
     grip: [0, -0.02, 0.04],
     fore: [0, 0.038, -0.193],
-    right: RIGHT_ARM,
-    left: LEFT_ARM,
   },
 };
 
@@ -955,15 +938,14 @@ export class FirstPersonViewModel {
       if (gun.magazine) {
         gun.magazine.position.copy(gun.magRest);
         gun.magazine.rotation.copy(gun.magRestRot);
+        // Unlike the third-person clip, the first-person magazine stays visible: the support
+        // hand carries it out and back for the whole reload, so it must never vanish mid-grip.
+        gun.magazine.visible = true;
         if (gun.magStyle === "drop") {
           gun.magazine.position.y -= 0.32 * reloadE;
           gun.magazine.rotation.x += 0.35 * reloadE;
-          // Unlike the third-person clip, the first-person magazine stays visible: the support
-          // hand carries it out and back for the whole reload, so it must never vanish mid-grip.
-          gun.magazine.visible = true;
         } else {
           gun.magazine.position.x += 0.24 * reloadE;
-          gun.magazine.visible = true;
         }
       }
       if (gun.barrelLoad) {
@@ -978,14 +960,14 @@ export class FirstPersonViewModel {
 
       // Hands: trigger hand on the grip; support hand on the fore-end, or on the magazine node
       // itself for the whole reload (its live position, so the hand follows every frame).
-      this.placeArm(this.armRight, spec.grip, spec.right);
+      this.placeArm(this.armRight, spec.grip, RIGHT_ARM);
       let lx = spec.fore[0];
       let ly = spec.fore[1];
       let lz = spec.fore[2];
       if (reloadE > 0 && gun.magazine) {
         this.magazineHoldPoint(gun.magazine, magPoint);
         const drop = gun.magStyle === "drop";
-        const hold = spec.reloadHold ?? (drop ? MAG_HOLD_DROP : MAG_HOLD_PULL);
+        const hold = drop ? MAG_HOLD_DROP : MAG_HOLD_PULL;
         magPoint.x += hold[0];
         magPoint.y += hold[1];
         magPoint.z += hold[2];
@@ -995,7 +977,7 @@ export class FirstPersonViewModel {
         ly += (magPoint.y - ly) * reloadE;
         lz += (magPoint.z - lz) * reloadE;
       }
-      this.placeArm(this.armLeft, [lx, ly, lz], spec.left);
+      this.placeArm(this.armLeft, [lx, ly, lz], LEFT_ARM);
     }
 
     // Melee pose: procedural wind-up and sweep, scissor blades open and snap shut at the hit frame.
