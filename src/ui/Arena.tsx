@@ -22,6 +22,8 @@ export function Arena({ loadout, settings, paused, onPauseRequest }: ArenaProps)
   const [ready, setReady] = useState(false);
   const [locked, setLocked] = useState(false);
   const hud = useSyncExternalStore(subscribeHud, getHudSnapshot);
+  const matchOverRef = useRef(hud.matchOver);
+  matchOverRef.current = hud.matchOver;
 
   // Create the engine once per arena visit. React state updates are the only way the shell talks to it.
   useEffect(() => {
@@ -55,7 +57,8 @@ export function Arena({ loadout, settings, paused, onPauseRequest }: ArenaProps)
     const wasPaused = prevPaused.current;
     prevPaused.current = paused;
     engine.setPaused(paused);
-    if (wasPaused && !paused) engine.requestPointerLock();
+    // Never grab the mouse again once the match is over: the end card needs the cursor.
+    if (wasPaused && !paused && !matchOverRef.current) engine.requestPointerLock();
   }, [paused]);
 
   // Live-apply settings changes made in the pause card.
@@ -66,7 +69,7 @@ export function Arena({ loadout, settings, paused, onPauseRequest }: ArenaProps)
   // Escape should pause even when the pointer is not locked (for example after a denied lock request).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape" || event.defaultPrevented || matchOverRef.current) return;
       onPauseRef.current();
     };
     window.addEventListener("keydown", onKeyDown);

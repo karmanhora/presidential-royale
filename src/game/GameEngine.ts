@@ -295,7 +295,8 @@ export class GameEngine {
   };
 
   private onWindowBlur = (): void => {
-    if (!this.paused && !this.destroying) this.callbacks.onPauseRequest();
+    // A blur on the Victory/Defeat card must not open the pause card over it.
+    if (!this.paused && !this.destroying && !this.sim.matchOver) this.callbacks.onPauseRequest();
   };
 
   private frame = (now: number): void => {

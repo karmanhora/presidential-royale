@@ -255,7 +255,6 @@ export interface BotState extends DummyState {
   pathIndex: number;
   pathGoal: number;
   patrolIndex: number;
-  repathTimer: number;
   retreatNode: number;
   retreatCooldown: number;
   coverHoldTimer: number;

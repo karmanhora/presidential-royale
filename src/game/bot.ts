@@ -337,7 +337,6 @@ export function createBot(team: Team): BotState {
     pathIndex: 0,
     pathGoal: -1,
     patrolIndex: 0,
-    repathTimer: 0,
     retreatNode: -1,
     retreatCooldown: 0,
     coverHoldTimer: 0,
@@ -401,7 +400,6 @@ export function resetBot(sim: SimulationState): void {
   bot.pathIndex = 0;
   bot.pathGoal = -1;
   bot.patrolIndex = 0;
-  bot.repathTimer = 0;
   bot.retreatNode = -1;
   bot.retreatCooldown = 0;
   bot.coverHoldTimer = 0;
@@ -533,6 +531,10 @@ function turnToward(bot: BotState, targetYaw: number, rate: number, dt: number):
 /**
  * Next point to walk toward for a goal. Uses the waypoint graph; aims straight at the goal
  * when allowDirect is set (short, visibly clear chases).
+ *
+ * An active route is kept until it is finished, the goal node changes, or the caller clears
+ * it (stuck reset). Re-rooting the path on a timer used to flip the start node every 0.7 s
+ * around the HQ gap nodes and left the bot walking back and forth in front of them.
  */
 function steerGoal(
   bot: BotState,
@@ -547,13 +549,12 @@ function steerGoal(
     bot.pathGoal = -1;
     return [gx, gz];
   }
-  if (bot.repathTimer <= 0 || bot.pathGoal < 0 || bot.path.length === 0) {
-    const from = nearestNode(bot.x, bot.y, bot.z);
-    const to = nearestNode(gx, gy, gz);
+  const to = nearestNode(gx, gy, gz);
+  if (bot.path.length === 0 || bot.pathGoal !== to) {
+    const from = bestStartNode(bot.x, bot.y, bot.z, to);
     bot.path = findPath(from, to);
-    bot.pathIndex = bot.path.length > 1 ? 1 : 0;
+    bot.pathIndex = 0;
     bot.pathGoal = to;
-    bot.repathTimer = 0.7;
   }
   while (bot.pathIndex < bot.path.length) {
     const node = WAYPOINTS[bot.path[bot.pathIndex]];
@@ -566,6 +567,35 @@ function steerGoal(
   if (bot.pathIndex >= bot.path.length) return [gx, gz];
   const node = WAYPOINTS[bot.path[bot.pathIndex]];
   return [node.x, node.z];
+}
+
+/**
+ * First node to walk to on a new route: the nearest node the bot can see (within 7 m), scored
+ * by the straight walk to it plus the graph distance from it to the goal node. This lets the
+ * bot step back onto the better end of a leg it is standing beside instead of cutting corners.
+ */
+function bestStartNode(bx: number, by: number, bz: number, to: number): number {
+  let best = nearestNode(bx, by, bz);
+  let bestCost = Infinity;
+  for (let i = 0; i < WAYPOINTS.length; i++) {
+    const w = WAYPOINTS[i];
+    const first = Math.hypot(w.x - bx, w.z - bz);
+    if (first > 7 || Math.abs(w.y - by) > 2.2) continue;
+    if (first > 1.2 && !hasLineOfSight(bx, by + 1.0, bz, w.x, w.y + 1.0, w.z)) continue;
+    const path = findPath(i, to);
+    if (path.length === 0 || path[0] !== i || path[path.length - 1] !== to) continue;
+    let len = first;
+    for (let k = 1; k < path.length; k++) {
+      const a = WAYPOINTS[path[k - 1]];
+      const b = WAYPOINTS[path[k]];
+      len += Math.hypot(a.x - b.x, a.z - b.z) + Math.abs(a.y - b.y) * 2;
+    }
+    if (len < bestCost) {
+      bestCost = len;
+      best = i;
+    }
+  }
+  return best;
 }
 
 function pickCoverNode(sim: SimulationState, bot: BotState): number {
@@ -707,7 +737,6 @@ export function stepBot(sim: SimulationState, dt: number, ctx: BotContext): void
   bot.reactionTimer = Math.max(0, bot.reactionTimer - dt);
   bot.burstPauseTimer = Math.max(0, bot.burstPauseTimer - dt);
   bot.retreatCooldown = Math.max(0, bot.retreatCooldown - dt);
-  bot.repathTimer = Math.max(0, bot.repathTimer - dt);
 
   // Sleepy Grenade: nap in place.
   if (bot.sleepTimer > 0) {
@@ -757,8 +786,10 @@ export function stepBot(sim: SimulationState, dt: number, ctx: BotContext): void
     bot.lastSeenX = p.x;
     bot.lastSeenZ = p.z;
   } else if (!targetable) {
-    bot.hasTarget = false;
+    // Spawn protection (or a knocked-out player) hides the target from the bot, but a hit
+    // still leaves it alert: it keeps hunting and turning toward the shooter, without firing.
     bot.burstLeft = 0;
+    if (bot.alertTimer <= 0) bot.hasTarget = false;
   } else if (bot.hasTarget) {
     bot.lostSightTimer += dt;
     if (bot.lostSightTimer >= cfg.loseSightTime) {
@@ -768,13 +799,12 @@ export function stepBot(sim: SimulationState, dt: number, ctx: BotContext): void
   }
 
   // --- State choice.
-  if (bot.mode !== "retreat" && targetable && bot.hp < cfg.retreatHp && bot.retreatCooldown <= 0) {
+  if (bot.mode !== "retreat" && !p.dead && bot.hp < cfg.retreatHp && bot.retreatCooldown <= 0) {
     bot.mode = "retreat";
     bot.retreatNode = pickCoverNode(sim, bot);
     bot.coverHoldTimer = cfg.coverHoldTime;
     bot.path = [];
     bot.pathGoal = -1;
-    bot.repathTimer = 0;
     bot.burstLeft = 0;
   }
   if (bot.mode !== "retreat") {
@@ -849,6 +879,9 @@ export function stepBot(sim: SimulationState, dt: number, ctx: BotContext): void
     if (sees) {
       aiming = true;
       desiredYaw = Math.atan2(-toX, -toZ);
+    } else if (bot.alertTimer > 0) {
+      // Shot from outside sight: keep facing the shooter while hunting.
+      desiredYaw = Math.atan2(-toX, -toZ);
     }
     if (!bot.reloading && bot.ammo < RIFLE.magSize * 0.5 && bot.reserve > 0 && !sees) startReload(bot, ctx);
   } else if (bot.mode === "retreat") {
@@ -880,7 +913,6 @@ export function stepBot(sim: SimulationState, dt: number, ctx: BotContext): void
         bot.retreatNode = -1;
         bot.path = [];
         bot.pathGoal = -1;
-        bot.repathTimer = 0;
         bot.mode = "patrol";
       }
     }
@@ -891,7 +923,6 @@ export function stepBot(sim: SimulationState, dt: number, ctx: BotContext): void
       bot.patrolIndex = (bot.patrolIndex + 1) % PATROL_ROUTE.length;
       bot.path = [];
       bot.pathGoal = -1;
-      bot.repathTimer = 0;
       stop = WAYPOINTS[WP_INDEX[PATROL_ROUTE[bot.patrolIndex]]];
     }
     const [tx, tz] = steerGoal(bot, stop.x, stop.z, stop.y, false);
@@ -923,7 +954,6 @@ export function stepBot(sim: SimulationState, dt: number, ctx: BotContext): void
       if (bot.stuckTimer > 0.5 && bot.mode !== "attack") {
         bot.path = [];
         bot.pathGoal = -1;
-        bot.repathTimer = 0;
         bot.stuckTimer = 0;
       }
     } else {
