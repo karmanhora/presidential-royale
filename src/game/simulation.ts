@@ -75,6 +75,9 @@ const JUMP_SPEED = 6.55;
 const WALK_SPEED = 5.1;
 const CROUCH_SPEED = 2.9;
 const AIM_SPEED = 3.2;
+/** First-person ADS look multipliers (1 = normal look; third-person aiming keeps 1). */
+const FP_ADS_LOOK_SCALE = 0.62;
+const FP_SCOPE_LOOK_SCALE = 0.42;
 const COYOTE_TIME = 0.12;
 const JUMP_BUFFER_TIME = 0.13;
 const DUMMY_RADIUS = 0.55;
@@ -328,9 +331,16 @@ export function stepSimulation(
   sim.steps++;
   sim.matchTimer = Math.max(0, sim.matchTimer - dt);
 
-  // Look.
-  p.yaw -= input.lookDX;
-  p.pitch = clamp(p.pitch - input.lookDY, -1.05, 1.02);
+  // Look. First-person ADS slows the view (the scope more) so the sight picture stays steady;
+  // third-person aiming is unchanged.
+  const adsLook =
+    sim.aimFromEye && input.aimHeld && !p.sliding
+      ? currentWeapon(sim).id === "marksman"
+        ? FP_SCOPE_LOOK_SCALE
+        : FP_ADS_LOOK_SCALE
+      : 1;
+  p.yaw -= input.lookDX * adsLook;
+  p.pitch = clamp(p.pitch - input.lookDY * adsLook, -1.05, 1.02);
 
   const fx = -Math.sin(p.yaw);
   const fz = -Math.cos(p.yaw);
