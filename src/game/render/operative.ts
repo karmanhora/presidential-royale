@@ -73,6 +73,7 @@ export class OperativeRig {
   private fallback: PrimitiveOperative | null;
   private glb: GlbOperative | null = null;
   private disposed = false;
+  private hidden = false;
 
   constructor(politician: Politician, options: OperativeOptions = {}) {
     this.plate = createNameplate(politician);
@@ -115,6 +116,19 @@ export class OperativeRig {
 
   get isGlb(): boolean {
     return this.glb !== null;
+  }
+
+  /**
+   * First-person mode: the whole operative root (body, gun, attachments, world meme props) and
+   * the nameplate are not drawn, so the camera at eye height never sees its own body. The soft
+   * contact-shadow disc under the player stays in the arena. Drawing and motion pause while
+   * hidden; the first update after unhiding catches the rig up in one step.
+   */
+  setHidden(hidden: boolean): void {
+    if (this.hidden === hidden) return;
+    this.hidden = hidden;
+    this.root.visible = !hidden;
+    this.nameplate.visible = !hidden;
   }
 
   update(

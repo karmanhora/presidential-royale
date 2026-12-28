@@ -14,6 +14,7 @@ const PREVENT_KEYS = new Set([
   "KeyT",
   "KeyV",
   "KeyX",
+  "KeyB",
   "Space",
   "ShiftLeft",
   "ShiftRight",
@@ -52,6 +53,7 @@ export class InputController {
   private pendingTaunt = false;
   private pendingMelee = false;
   private pendingSpecial = false;
+  private pendingViewToggle = false;
   private pendingFire = false;
   private pendingSlot: 0 | 1 | null = null;
   private lookDX = 0;
@@ -130,8 +132,16 @@ export class InputController {
     this.pendingTaunt = false;
     this.pendingMelee = false;
     this.pendingSpecial = false;
+    this.pendingViewToggle = false;
     this.pendingFire = false;
     this.pendingSlot = null;
+  }
+
+  /** One-shot camera toggle (B). Presentation only, so the simulation never sees it. */
+  consumeViewToggle(): boolean {
+    const pending = this.pendingViewToggle;
+    this.pendingViewToggle = false;
+    return pending;
   }
 
   private onKeyDown = (event: KeyboardEvent): void => {
@@ -166,6 +176,9 @@ export class InputController {
         break;
       case "KeyX":
         this.pendingSpecial = true;
+        break;
+      case "KeyB":
+        this.pendingViewToggle = true;
         break;
       case "Digit1":
         this.pendingSlot = 0;

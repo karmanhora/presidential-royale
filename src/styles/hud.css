@@ -1463,3 +1463,209 @@
     animation: none;
   }
 }
+
+/* ---------- First-person view: dynamic crosshair, Exit Poll scope, redaction bars, laser glow ---------- */
+
+/* First-person crosshair: the inline --gap (live weapon spread) replaces the fixed CSS gap. */
+.crosshair.is-first-person .crosshair-dot {
+  top: -2.5px;
+  left: -2.5px;
+  width: 5px;
+  height: 5px;
+}
+
+.crosshair.is-first-person .crosshair-tick {
+  transition: transform 70ms linear;
+}
+
+/* Exit Poll Marksman scope: lens mask, cream duplex reticle, gold centre dot, range tag. */
+.fp-scope {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(8, 8, 12, 0) 0,
+    rgba(8, 8, 12, 0) 30.4vmin,
+    rgba(8, 8, 12, 0.8) 31vmin,
+    #07070b 39vmin
+  );
+  animation: fp-fade-in 140ms linear both;
+}
+
+.fp-scope-lens {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 62vmin;
+  height: 62vmin;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 2px solid rgba(246, 238, 224, 0.24);
+  box-shadow:
+    inset 0 0 46px rgba(0, 0, 0, 0.55),
+    inset 0 0 0 1px rgba(36, 20, 35, 0.55);
+}
+
+.fp-scope-line {
+  position: absolute;
+  background: var(--cream);
+  box-shadow: 0 0 0 1px rgba(36, 20, 35, 0.6);
+  opacity: 0.94;
+}
+
+.fp-scope-line--h {
+  top: 50%;
+  left: 5%;
+  right: 5%;
+  height: 2px;
+  margin-top: -1px;
+}
+
+.fp-scope-line--v {
+  top: 5%;
+  bottom: 5%;
+  left: 50%;
+  width: 2px;
+  margin-left: -1px;
+}
+
+.fp-scope-tick {
+  position: absolute;
+  background: var(--cream);
+  box-shadow: 0 0 0 1px rgba(36, 20, 35, 0.6);
+}
+
+.fp-scope-tick--left,
+.fp-scope-tick--right {
+  top: 50%;
+  width: 16px;
+  height: 5px;
+  margin-top: -2.5px;
+}
+
+.fp-scope-tick--left {
+  left: 23%;
+}
+
+.fp-scope-tick--right {
+  right: 23%;
+}
+
+.fp-scope-tick--top,
+.fp-scope-tick--bottom {
+  left: 50%;
+  width: 5px;
+  height: 16px;
+  margin-left: -2.5px;
+}
+
+.fp-scope-tick--top {
+  top: 23%;
+}
+
+.fp-scope-tick--bottom {
+  bottom: 23%;
+}
+
+.fp-scope-dot {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 50%;
+  background: var(--gold);
+  box-shadow: 0 0 0 2px rgba(36, 20, 35, 0.72);
+}
+
+.fp-scope-tag {
+  position: absolute;
+  top: calc(50% + 20.5vmin);
+  left: 50%;
+  transform: translateX(-50%);
+  font: 700 11px/1 "Instrument Sans", system-ui, sans-serif;
+  letter-spacing: 0.22em;
+  white-space: nowrap;
+  color: rgba(246, 238, 224, 0.78);
+}
+
+/* Redacted Files in first-person: black censor bars at the top and bottom screen edges. */
+.fp-redact {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+}
+
+.fp-redact-bar {
+  position: absolute;
+  height: 6.2vh;
+  background: #08080b;
+  border-radius: 5px;
+  box-shadow: 0 4px 0 rgba(8, 8, 11, 0.35);
+  animation: fp-fade-in 200ms var(--ease-out) both;
+}
+
+.fp-redact-bar--top {
+  top: 4.4vh;
+  left: -3%;
+  right: 27%;
+  transform: rotate(-1.1deg);
+}
+
+.fp-redact-bar--bottom {
+  bottom: 4.4vh;
+  left: 25%;
+  right: -3%;
+  transform: rotate(1deg);
+}
+
+.fp-redact-tag {
+  position: absolute;
+  top: calc(4.4vh + 6.2vh + 10px);
+  left: 3.4%;
+  font: 700 11px/1 "Instrument Sans", system-ui, sans-serif;
+  letter-spacing: 0.24em;
+  color: rgba(246, 238, 224, 0.84);
+  text-shadow: 0 1px 0 rgba(8, 8, 11, 0.65);
+}
+
+/* Alter-Ego Laser Eyes in first-person: team-colour glow pulsing in from the screen edges. */
+.fp-laser {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+  box-shadow: inset 0 0 150px 22px var(--team);
+  opacity: 0.46;
+  animation: fp-laser-pulse 900ms ease-in-out infinite alternate;
+}
+
+@keyframes fp-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes fp-laser-pulse {
+  from {
+    opacity: 0.34;
+  }
+  to {
+    opacity: 0.58;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fp-scope,
+  .fp-redact-bar,
+  .fp-laser {
+    animation: none;
+  }
+}

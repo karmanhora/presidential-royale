@@ -89,7 +89,7 @@ export function Arena({ loadout, settings, paused, onPauseRequest }: ArenaProps)
         <div className="arena-lock">
           <button type="button" className="lock-card" onClick={requestLock}>
             <span className="lock-card-title">Click to capture mouse</span>
-            <span className="lock-card-sub">WASD moves. Mouse aims. Esc pauses.</span>
+            <span className="lock-card-sub">WASD moves. Mouse aims. B switches view. Esc pauses.</span>
           </button>
         </div>
       )}

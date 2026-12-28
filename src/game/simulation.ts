@@ -279,6 +279,7 @@ export function createSimulation(
     specialZ: 0,
     stepAccum: 0,
     stepFoot: 0,
+    aimFromEye: false,
   };
 
   sim.camera.fov = baseFov;
@@ -893,6 +894,13 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
   const vdy = cam.dirY / dirLen;
   const vdz = cam.dirZ / dirLen;
 
+  // First-person view: hitscan starts at the operative's eye so shots follow the first-person
+  // reticle. Third-person keeps the existing over-the-shoulder camera origin. The ray
+  // direction, spread, falloff, hitboxes and damage are the same in both views.
+  const aimX = sim.aimFromEye ? p.x : cam.x;
+  const aimY = sim.aimFromEye ? p.y + 1.66 - 0.5 * clamp(p.crouchBlend, 0, 1) : cam.y;
+  const aimZ = sim.aimFromEye ? p.z : cam.z;
+
   sim.events.push({
     type: "muzzle",
     x: muzzleX,
@@ -950,11 +958,11 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
 
     let bestT = weapon.range;
     for (const s of SOLIDS) {
-      const t = rayAABB(cam.x, cam.y, cam.z, dx, dy, dz, s, bestT);
+      const t = rayAABB(aimX, aimY, aimZ, dx, dy, dz, s, bestT);
       if (t < bestT) bestT = t;
     }
     if (dy < -1e-6) {
-      const groundT = -cam.y / dy;
+      const groundT = -aimY / dy;
       if (groundT > 0 && groundT < bestT) bestT = groundT;
     }
 
@@ -963,9 +971,9 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
     for (const d of sim.dummies) {
       if (!d.active) continue;
       const t = rayCylinder(
-        cam.x,
-        cam.y,
-        cam.z,
+        aimX,
+        aimY,
+        aimZ,
         dx,
         dy,
         dz,
@@ -988,9 +996,9 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
       fromX: muzzleX,
       fromY: muzzleY,
       fromZ: muzzleZ,
-      toX: cam.x + dx * endT,
-      toY: cam.y + dy * endT,
-      toZ: cam.z + dz * endT,
+      toX: aimX + dx * endT,
+      toY: aimY + dy * endT,
+      toZ: aimZ + dz * endT,
       color: tracerColor,
       width: weapon.tracerWidth,
     });

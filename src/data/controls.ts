@@ -14,6 +14,7 @@ export const CONTROL_LEGEND: readonly ControlLegendItem[] = [
   { keys: "R", action: "Reload", detail: "Swap in a fresh magazine from reserve." },
   { keys: "1 / 2", action: "Swap", detail: "Your primary (or power weapon) and the Wave Scattergun." },
   { keys: "V", action: "Melee", detail: "Quick lunge swing with your knife skin. Hits from behind blindside." },
+  { keys: "B", action: "View", detail: "Switch between third-person and first-person view." },
   { keys: "X", action: "Special", detail: "Spend a full Public Opinion meter on your president's special." },
   { keys: "F", action: "Use item", detail: "Use the meme item loaded from a glowing pickup pad." },
   { keys: "T", action: "Taunt", detail: "Cycle taunts: point and laugh, wave, rally dance, read the bill." },

@@ -37,6 +37,10 @@ export interface HudSnapshot {
   aiming: boolean;
   sliding: boolean;
   abilityActive: boolean;
+  /** First-person view state (presentation only): scope overlay and dynamic crosshair gap. */
+  firstPerson: boolean;
+  scoped: boolean;
+  crosshairGap: number;
   /** Meme layer. */
   heldItem: MemeItemId | null;
   heldItemName: string;
@@ -101,6 +105,9 @@ const INITIAL_HUD: HudSnapshot = {
   aiming: false,
   sliding: false,
   abilityActive: false,
+  firstPerson: false,
+  scoped: false,
+  crosshairGap: 7,
   heldItem: null,
   heldItemName: "",
   heldItemCue: "",
@@ -152,7 +159,27 @@ function tenths(value: number): number {
   return Math.max(0, Math.ceil(value * 10) / 10);
 }
 
-export function snapshotFromSimulation(sim: SimulationState): HudSnapshot {
+export interface ViewSnapshot {
+  firstPerson: boolean;
+  scoped: boolean;
+}
+
+/**
+ * Dynamic first-person crosshair gap in pixels: the weapon's hip or aim spread plus a movement
+ * and airborne term, mapped to the existing tick crosshair. Third-person keeps its CSS gap.
+ */
+function crosshairGapFor(sim: SimulationState, weapon = currentWeapon(sim)): number {
+  const p = sim.player;
+  const move = p.grounded ? weapon.spreadMoveMax * clamp01(p.speed / 5.1) : 0.03;
+  const spread = (p.aiming ? weapon.spreadAim : weapon.spreadHip) + move;
+  return Math.round(Math.max(4, Math.min(38, 4 + spread * 190)) * 10) / 10;
+}
+
+function clamp01(v: number): number {
+  return Math.min(1, Math.max(0, v));
+}
+
+export function snapshotFromSimulation(sim: SimulationState, view?: ViewSnapshot): HudSnapshot {
   const p = sim.player;
   const weapon = currentWeapon(sim);
   const name = weaponDisplayName(weapon, sim.team);
@@ -182,6 +209,9 @@ export function snapshotFromSimulation(sim: SimulationState): HudSnapshot {
     aiming: p.aiming,
     sliding: p.sliding,
     abilityActive: p.abilityTimer > 0,
+    firstPerson: view?.firstPerson ?? false,
+    scoped: view?.scoped ?? false,
+    crosshairGap: crosshairGapFor(sim, weapon),
     heldItem: item,
     heldItemName: item ? MEME_ITEMS[item].name : "",
     heldItemCue: item ? MEME_ITEMS[item].cue : "",
@@ -243,6 +273,9 @@ function hudEqual(a: HudSnapshot, b: HudSnapshot): boolean {
     a.aiming === b.aiming &&
     a.sliding === b.sliding &&
     a.abilityActive === b.abilityActive &&
+    a.firstPerson === b.firstPerson &&
+    a.scoped === b.scoped &&
+    Math.abs(a.crosshairGap - b.crosshairGap) < 0.05 &&
     a.heldItem === b.heldItem &&
     a.redactedTimer === b.redactedTimer &&
     a.shieldTimer === b.shieldTimer &&

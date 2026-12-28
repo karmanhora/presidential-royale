@@ -282,6 +282,12 @@ export interface SimulationState {
   dummies: DummyState[];
   camera: CameraPose;
   prevCamera: CameraPose;
+  /**
+   * Presentation toggle set by the engine: true while the first-person view is active. Only the
+   * hitscan ray origin changes (operative eye instead of the over-the-shoulder camera); movement,
+   * hitboxes, damage, spread and recoil are identical in both views.
+   */
+  aimFromEye: boolean;
   prevX: number;
   prevY: number;
   prevZ: number;

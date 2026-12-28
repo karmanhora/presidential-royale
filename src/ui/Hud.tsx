@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useSyncExternalStore, type CSSProperties } from "react";
 import { ZONES } from "../game/map";
 import {
   CARDS_GAG_SCORES,
@@ -41,10 +41,29 @@ function DistrictPills({ current }: { current: string }) {
   );
 }
 
-function Crosshair({ aiming, sliding }: { aiming: boolean; sliding: boolean }) {
+function Crosshair({
+  aiming,
+  sliding,
+  firstPerson,
+  gap,
+  hidden,
+}: {
+  aiming: boolean;
+  sliding: boolean;
+  firstPerson: boolean;
+  gap: number;
+  hidden: boolean;
+}) {
+  // The Exit Poll scope reticle replaces the crosshair in first-person ADS.
+  if (hidden) return null;
+  // First-person: the tick gap follows the live weapon spread. Third-person keeps the CSS gap.
+  const style = firstPerson ? ({ "--gap": `${gap}px` } as CSSProperties) : undefined;
   return (
     <div
-      className={`crosshair${aiming ? " is-aiming" : ""}${sliding ? " is-sliding" : ""}`}
+      className={`crosshair${aiming ? " is-aiming" : ""}${sliding ? " is-sliding" : ""}${
+        firstPerson ? " is-first-person" : ""
+      }`}
+      style={style}
       aria-hidden="true"
     >
       <span className="crosshair-dot" />
@@ -52,6 +71,35 @@ function Crosshair({ aiming, sliding }: { aiming: boolean; sliding: boolean }) {
       <span className="crosshair-tick crosshair-tick--right" />
       <span className="crosshair-tick crosshair-tick--bottom" />
       <span className="crosshair-tick crosshair-tick--left" />
+    </div>
+  );
+}
+
+/** Exit Poll Marksman scope: lens mask, cream reticle and range tag over the first-person view. */
+function ScopeOverlay() {
+  return (
+    <div className="fp-scope" aria-hidden="true">
+      <div className="fp-scope-lens">
+        <span className="fp-scope-line fp-scope-line--h" />
+        <span className="fp-scope-line fp-scope-line--v" />
+        <span className="fp-scope-tick fp-scope-tick--left" />
+        <span className="fp-scope-tick fp-scope-tick--right" />
+        <span className="fp-scope-tick fp-scope-tick--top" />
+        <span className="fp-scope-tick fp-scope-tick--bottom" />
+        <span className="fp-scope-dot" />
+      </div>
+      <span className="fp-scope-tag">EXIT POLL · 6×</span>
+    </div>
+  );
+}
+
+/** Redacted Files in first-person: black censor bars slide in at the top and bottom edges. */
+function FpRedactionBars() {
+  return (
+    <div className="fp-redact" aria-hidden="true">
+      <span className="fp-redact-bar fp-redact-bar--top" />
+      <span className="fp-redact-bar fp-redact-bar--bottom" />
+      <span className="fp-redact-tag">REDACTED</span>
     </div>
   );
 }
@@ -338,7 +386,18 @@ export function Hud() {
         </aside>
       </div>
 
-      <Crosshair aiming={hud.aiming} sliding={hud.sliding} />
+      <Crosshair
+        aiming={hud.aiming}
+        sliding={hud.sliding}
+        firstPerson={hud.firstPerson}
+        gap={hud.crosshairGap}
+        hidden={hud.scoped}
+      />
+      {hud.scoped && <ScopeOverlay />}
+      {hud.firstPerson && hud.redactedTimer > 0 && <FpRedactionBars />}
+      {hud.firstPerson && hud.laserTimer > 0 && (
+        <div className={`fp-laser fp-laser--${hud.team}`} aria-hidden="true" />
+      )}
       <HitMarker />
 
       <div className="hud-bottomleft">

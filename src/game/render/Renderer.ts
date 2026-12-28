@@ -26,6 +26,7 @@ import { MemeWorldFx } from "./memeFx";
 import { OperativeRig, type CharacterDebugStats } from "./operative";
 import { SUN_DIR, SUN_LIGHT_POS } from "./sun";
 import { preloadWeaponModels, setWeaponEnvironment } from "./weaponModels";
+import { FirstPersonViewModel } from "./viewmodel";
 
 const MAX_TRACERS = 96;
 const MAX_PARTICLES = 180;
@@ -377,6 +378,16 @@ export class Renderer {
 
   // Player operative.
   private readonly operative: OperativeRig;
+
+  // First-person mode: separate viewmodel scene/camera drawn over the world pass. Toggling
+  // dollies the camera between the third-person rig and the eye over 250 ms; nothing in the
+  // simulation changes, so speed, hitbox, damage and spread are identical in both views.
+  private readonly viewmodel: FirstPersonViewModel;
+  private readonly fpPass: RenderPass;
+  private firstPerson = false;
+  private fpBlend = 0;
+  private viewHold = false;
+  private bodyHidden = false;
 
   // Dummies.
   private readonly dummyBase: THREE.InstancedMesh;
@@ -754,6 +765,9 @@ export class Renderer {
     // Arsenal world effects (power pad, tape, projectiles, blasts, melee slashes, specials).
     this.arsenalFx = new ArsenalWorldFx(this.scene, this.team);
 
+    // First-person viewmodel (gun GLB or built-in rifle, suit-sleeve arms, melee props, mic).
+    this.viewmodel = new FirstPersonViewModel(politician, this.weaponEnv);
+
     // Tracer pool: one draw call for every live tracer.
     this.tracerPositions = new Float32Array(MAX_TRACERS * 6);
     this.tracerColors = new Float32Array(MAX_TRACERS * 6);
@@ -857,6 +871,15 @@ export class Renderer {
     const composerTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
     this.composer = new EffectComposer(this.renderer, composerTarget);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
+    // First-person viewmodel pass: draws on top of the world into the same HDR target, with the
+    // depth buffer cleared, so bloom picks up the muzzle puff and gold props but world geometry
+    // never clips into the gun. Disabled outside first-person mode.
+    const fpPass = new RenderPass(this.viewmodel.scene, this.viewmodel.camera);
+    fpPass.clear = false;
+    fpPass.clearDepth = true;
+    fpPass.enabled = false;
+    this.fpPass = fpPass;
+    this.composer.addPass(fpPass);
     this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(1280, 720), BLOOM_STRENGTH, BLOOM_RADIUS, BLOOM_THRESHOLD));
     this.composer.addPass(new OutputPass());
 
@@ -1034,6 +1057,7 @@ export class Renderer {
     this.composer.setSize(width, height);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    this.viewmodel.setAspect(width / height);
   };
 
   onSimEvent(event: SimEvent): void {
@@ -1043,6 +1067,7 @@ export class Renderer {
       this.addBurst(event);
     } else if (event.type === "muzzle") {
       this.operative.flashMuzzle(event.weapon);
+      this.viewmodel.flashMuzzle(event.weapon);
     } else if (event.type === "explosion") {
       // Pork Barrel blast: big confetti burst plus the expanding ring and flash.
       this.addBurst({
@@ -1175,9 +1200,15 @@ export class Renderer {
     slot.fx = event.fromX;
     slot.fy = event.fromY;
     slot.fz = event.fromZ;
-    // Every tracer leaves the player's weapon: start it at the real barrel tip of the GLB blaster
-    // (slot 1) or the attached Wave Scattergun (slot 2). The sim's own estimate covers the load.
-    if (this.operative.getMuzzleWorld(this.muzzleScratch)) {
+    // Every tracer leaves the player's weapon: in first-person from the visible viewmodel
+    // muzzle, otherwise from the operative's GLB barrel tip. The sim's own estimate covers the load.
+    if (this.fpBlend > 0.5) {
+      if (this.viewmodel.getMuzzleWorld(this.muzzleScratch, this.camera)) {
+        slot.fx = this.muzzleScratch.x;
+        slot.fy = this.muzzleScratch.y;
+        slot.fz = this.muzzleScratch.z;
+      }
+    } else if (this.operative.getMuzzleWorld(this.muzzleScratch)) {
       slot.fx = this.muzzleScratch.x;
       slot.fy = this.muzzleScratch.y;
       slot.fz = this.muzzleScratch.z;
@@ -1299,8 +1330,8 @@ export class Renderer {
     while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
     const renderYaw = sim.prevYaw + yawDiff * alpha;
 
-    // Cinematic push-in when the arena opens, skipped under reduced motion.
-    if (!this.reducedMotion && sim.time < 0.78) {
+    // Cinematic push-in when the arena opens, skipped under reduced motion or first-person.
+    if (!this.reducedMotion && this.fpBlend < 0.001 && sim.time < 0.78) {
       const k = clamp(sim.time / 0.78 + (alpha * 1) / 60 / 0.78, 0, 1);
       const ease = 1 - Math.pow(1 - k, 3);
       const fx = -Math.sin(p.yaw);
@@ -1330,6 +1361,26 @@ export class Renderer {
       fov = lerp(cam.fov + 5, fov, ease);
     }
 
+    // First-person: 250 ms dolly from the third-person camera to the operative's eye height.
+    // FOV and view direction are unchanged, so the toggle never snaps or pops the zoom.
+    const fpTarget = this.firstPerson ? 1 : 0;
+    if (this.viewHold) {
+      // QA still frame: the blend stays where debugSetView() put it.
+    } else if (this.reducedMotion) {
+      this.fpBlend = fpTarget;
+    } else if (this.fpBlend !== fpTarget) {
+      const step = frameDt / 0.25;
+      this.fpBlend = this.fpBlend < fpTarget ? Math.min(fpTarget, this.fpBlend + step) : Math.max(fpTarget, this.fpBlend - step);
+    }
+    const fpEase = this.fpBlend * this.fpBlend * (3 - 2 * this.fpBlend);
+    if (fpEase > 0) {
+      // Eye height of the 1.80 m operative: 1.66 m standing, 1.16 m crouched/sliding.
+      const eyeY = py + 1.66 - 0.5 * clamp(p.crouchBlend, 0, 1);
+      cx = lerp(cx, px, fpEase);
+      cy = lerp(cy, eyeY, fpEase);
+      cz = lerp(cz, pz, fpEase);
+    }
+
     this.camera.position.set(cx, cy, cz);
     this.camera.lookAt(cx + dirX * 20, cy + dirY * 20, cz + dirZ * 20);
     if (Math.abs(fov - this.lastFov) > 0.01) {
@@ -1338,7 +1389,24 @@ export class Renderer {
       this.lastFov = fov;
     }
 
-    this.operative.update(sim, px, py, pz, renderYaw, frameDt);
+    // Hide the own body once the camera passes into the operative (its shadow disc stays).
+    const hideBody = fpEase > 0.5;
+    if (hideBody !== this.bodyHidden) {
+      this.bodyHidden = hideBody;
+      this.operative.setHidden(hideBody);
+    }
+    if (!hideBody) this.operative.update(sim, px, py, pz, renderYaw, frameDt);
+
+    // Viewmodel rises into frame during the second half of the dolly.
+    const reveal = clamp((this.fpBlend - 0.5) / 0.5, 0, 1);
+    const fpVisible = reveal > 0.001;
+    if (fpVisible) {
+      this.viewmodel.update(sim, frameDt, reveal);
+      this.viewmodel.setVisible(true);
+    } else {
+      this.viewmodel.setVisible(false);
+    }
+
     this.updateDummies(sim);
 
     // Ability ring visual.
@@ -1358,7 +1426,16 @@ export class Renderer {
 
     // Paper sheets flutter off at the moment the Redacted Files effect starts.
     const redactedNow = p.redactedTimer > 0;
-    if (redactedNow && !this.wasRedacted) this.addPaperBurst(px, py + 1.3, pz);
+    if (redactedNow && !this.wasRedacted) {
+      if (this.fpBlend > 0.5) {
+        // First-person: the burst would spawn on the lens, so send it a few metres ahead.
+        const fx = -Math.sin(p.yaw);
+        const fz = -Math.cos(p.yaw);
+        this.addPaperBurst(px + fx * 3.6, py + 0.9, pz + fz * 3.6);
+      } else {
+        this.addPaperBurst(px, py + 1.3, pz);
+      }
+    }
     this.wasRedacted = redactedNow;
 
     this.memeFx.update(sim, px, py, pz, renderYaw, frameDt, this.camera);
@@ -1379,9 +1456,17 @@ export class Renderer {
 
     this.renderer.info.reset();
     if (this.bloomActive) {
+      this.fpPass.enabled = fpVisible;
       this.composer.render(frameDt);
     } else {
       this.renderer.render(this.scene, this.camera);
+      if (fpVisible) {
+        const prevAutoClear = this.renderer.autoClear;
+        this.renderer.autoClear = false;
+        this.renderer.clearDepth();
+        this.renderer.render(this.viewmodel.scene, this.viewmodel.camera);
+        this.renderer.autoClear = prevAutoClear;
+      }
     }
     this.lastStats = {
       calls: this.renderer.info.render.calls,
@@ -1535,6 +1620,59 @@ export class Renderer {
     return { ...this.lastStats };
   }
 
+  /** Camera mode (presentation only): "third" is the existing over-the-shoulder view. */
+  isFirstPerson(): boolean {
+    return this.firstPerson;
+  }
+
+  toggleView(): boolean {
+    this.firstPerson = !this.firstPerson;
+    this.viewHold = false;
+    return this.firstPerson;
+  }
+
+  setFirstPerson(firstPerson: boolean): void {
+    this.firstPerson = firstPerson;
+  }
+
+  /**
+   * QA hook (no gameplay effect): switch the camera mode and, when blend is given, hold the
+   * transition at that point (0 = third-person camera, 0.5 = halfway dolly, 1 = eye) for a still.
+   * A later toggleView() or setFirstPerson() clears the hold and resumes the 250 ms dolly.
+   */
+  debugSetView(firstPerson: boolean, blend?: number): void {
+    this.firstPerson = firstPerson;
+    if (blend !== undefined) {
+      this.fpBlend = clamp(blend, 0, 1);
+      this.viewHold = true;
+    } else {
+      this.viewHold = false;
+    }
+  }
+
+  /** True while the first-person Exit Poll scope reticle should cover the screen. */
+  isScoped(): boolean {
+    return this.fpBlend > 0.8 && this.viewmodel.isScoped();
+  }
+
+  getViewDebug(): {
+    mode: "first" | "third";
+    blend: number;
+    firstPerson: boolean;
+    scoped: boolean;
+    viewmodelVisible: boolean;
+    screenBounds: ReturnType<FirstPersonViewModel["getScreenBounds"]>;
+  } {
+    return {
+      mode: this.firstPerson ? "first" : "third",
+      blend: Number(this.fpBlend.toFixed(2)),
+      firstPerson: this.firstPerson,
+      scoped: this.isScoped(),
+      viewmodelVisible: this.viewmodel.isVisible(),
+      screenBounds: this.viewmodel.getScreenBounds(),
+    };
+  }
+
   getCharacterDebugStats(): CharacterDebugStats {
     return this.operative.getDebug(this.camera);
   }
@@ -1577,6 +1715,7 @@ export class Renderer {
       }
     });
     this.operative.dispose();
+    this.viewmodel.dispose();
     this.arsenalFx.dispose();
     setWeaponEnvironment(null);
     this.weaponEnv.dispose();

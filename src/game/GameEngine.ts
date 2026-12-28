@@ -120,6 +120,14 @@ export interface EngineDebugStats {
   audio: AudioDebug;
   /** GLB fetches this session (key, duration, bytes, ok). */
   glbLoads: OperativeLoadRecord[];
+  /** Camera mode state (presentation only): B toggles it. */
+  view: {
+    mode: "first" | "third";
+    blend: number;
+    scoped: boolean;
+    viewmodelVisible: boolean;
+    screenBounds: { left: number; right: number; top: number; bottom: number; width: number; height: number } | null;
+  };
 }
 
 export class GameEngine {
@@ -163,7 +171,7 @@ export class GameEngine {
 
     this.applySettings(settings);
     startAmbience();
-    publishHud(snapshotFromSimulation(this.sim));
+    publishHud(snapshotFromSimulation(this.sim, this.viewSnapshot()));
 
     document.addEventListener("pointerlockchange", this.onPointerLockChange);
     document.addEventListener("pointerlockerror", this.onPointerLockError);
@@ -193,8 +201,13 @@ export class GameEngine {
     this.lastTime = performance.now();
     this.needsRender = true;
     if (!paused) {
-      publishHud(snapshotFromSimulation(this.sim));
+      publishHud(snapshotFromSimulation(this.sim, this.viewSnapshot()));
     }
+  }
+
+  /** View state for the HUD (scope overlay, first-person overlays, crosshair gap). */
+  private viewSnapshot(): { firstPerson: boolean; scoped: boolean } {
+    return { firstPerson: this.renderer.isFirstPerson(), scoped: this.renderer.isScoped() };
   }
 
   isPaused(): boolean {
@@ -262,6 +275,10 @@ export class GameEngine {
       this.fpsElapsed = 0;
     }
 
+    // First-person view: the simulation keeps the same movement, hitboxes, damage and spread,
+    // and only starts hitscan rays at the operative's eye (see SimulationState.aimFromEye).
+    this.sim.aimFromEye = this.renderer.isFirstPerson();
+
     this.accumulator += realDt;
     let steps = 0;
     while (this.accumulator >= FIXED_DT && steps < 5) {
@@ -292,6 +309,14 @@ export class GameEngine {
       this.accumulator = 0;
     }
 
+    // B toggles first-person / third-person. Presentation only: the simulation never sees it.
+    if (this.input.consumeViewToggle()) {
+      this.renderer.toggleView();
+      this.sim.aimFromEye = this.renderer.isFirstPerson();
+      publishHud(snapshotFromSimulation(this.sim, this.viewSnapshot()));
+      this.needsRender = true;
+    }
+
     const alpha = clamp(this.accumulator / FIXED_DT, 0, 1);
     this.renderer.render(this.sim, alpha, realDt);
     this.renderStats = this.renderer.getStats();
@@ -299,7 +324,7 @@ export class GameEngine {
     this.hudAccumulator += realDt;
     if (this.hudAccumulator >= HUD_INTERVAL) {
       this.hudAccumulator %= HUD_INTERVAL;
-      publishHud(snapshotFromSimulation(this.sim));
+      publishHud(snapshotFromSimulation(this.sim, this.viewSnapshot()));
     }
 
     // The crowd bed follows the player near Town Hall without per-frame audio calls.
@@ -421,6 +446,7 @@ export class GameEngine {
       },
       audio: getAudioDebug(),
       glbLoads: [...operativeLoadLog],
+      view: this.renderer.getViewDebug(),
     };
   }
 
@@ -432,6 +458,13 @@ export class GameEngine {
   /** Clears the knockout preview by resetting the mixer so the held confetti never blends back. */
   debugResetKnockout(): boolean {
     return this.renderer.debugResetKnockout();
+  }
+
+  /** QA only: set the camera mode and optionally hold the dolly at a blend for a still frame. */
+  debugSetView(firstPerson: boolean, blend?: number): void {
+    this.renderer.debugSetView(firstPerson, blend);
+    this.sim.aimFromEye = this.renderer.isFirstPerson();
+    publishHud(snapshotFromSimulation(this.sim, this.viewSnapshot()));
   }
 
   dispose(): void {
