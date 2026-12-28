@@ -1,4 +1,4 @@
-import type { Team } from "../data/roster";
+import { scattergunNameFor, type Team } from "../data/roster";
 
 export type WeaponId = "rifle" | "smg" | "marksman" | "redtape" | "scattergun" | "porkbarrel";
 
@@ -292,8 +292,6 @@ export const PORKBARREL: WeaponDef = {
   stats: { impact: 7, cadence: 1, range: 5, stability: 3 },
 };
 
-export const WEAPONS: readonly WeaponDef[] = [RIFLE, SMG, MARKSMAN, REDTAPE, SCATTERGUN, PORKBARREL];
-
 const BY_ID: Record<WeaponId, WeaponDef> = {
   rifle: RIFLE,
   smg: SMG,
@@ -312,13 +310,9 @@ export const PRIMARY_WEAPON_IDS: readonly WeaponId[] = ["rifle", "scattergun", "
 
 export const DEFAULT_PRIMARY: WeaponId = "rifle";
 
-export function scattergunName(team: Team): string {
-  return team === "red" ? "Red Wave Scattergun" : "Blue Wave Scattergun";
-}
-
 /** HUD name for any weapon, including the team-tinted scattergun. */
 export function weaponDisplayName(weapon: WeaponDef, team: Team): string {
-  return weapon.id === "scattergun" ? scattergunName(team) : weapon.name;
+  return weapon.id === "scattergun" ? scattergunNameFor(team) : weapon.name;
 }
 
 // ---------------------------------------------------------------------------

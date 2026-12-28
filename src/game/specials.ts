@@ -3,8 +3,9 @@
  * the HUD and renderer read it for names, durations, banners and colours.
  *
  * Balance target: each special is a burst window on a full meter. With a 100-point meter
- * (hit +4, knockout +10, melee hit +6 / blindside +12, meme item use +25) a player earns
- * roughly one special per 6-10 clean hits or about 12 s of sustained rifle fire.
+ * (hit +4, knockout +10, melee hit +6 / blindside +12, meme item use +25) a full bar takes
+ * 25 hits, 3 rifle knockouts (6 hits + knockout = 34 each), 6 marksman knockouts
+ * (2 hits + knockout = 18 each), 5 blindside knockouts (12 + 10 = 22 each) or 4 meme items.
  */
 
 export type SpecialKind = "rally" | "banner" | "train" | "orator";
@@ -93,8 +94,9 @@ export const OPINION = {
 } as const;
 
 export const SPECIAL_TUNING = {
-  /** The Rally King: +18 % move speed, fire cooldown x0.8 inside 9 m of the aura centre. */
+  /** The Rally King: +18 % move speed and fire cooldown x0.8 inside the 9 m aura, which follows the caster. */
   rallySpeedMult: 1.18,
+  /** On the 60 Hz fixed step this shortens the rifle from 7 to 6 steps per shot; the SMG stays at 3 steps. */
   rallyFireRateMult: 0.8,
   rallyRadius: 9,
   /** Mission Accomplished: banner zone at the caster's feet. */

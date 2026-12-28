@@ -1815,9 +1815,12 @@ function updateSpecials(sim: SimulationState, input: SimulationInput, dt: number
   // Timer and looping cues for the running special.
   if (p.specialTimer > 0) {
     p.specialTimer = Math.max(0, p.specialTimer - dt);
-    if (def.kind === "train") {
+    if (def.kind === "train" || def.kind === "rally") {
+      // The train trail and the Rally King aura both follow the caster.
       sim.specialX = p.x;
       sim.specialZ = p.z;
+    }
+    if (def.kind === "train") {
       // Shoulder-check: dummies within reach are knocked aside and take a light hit.
       for (const d of sim.dummies) {
         if (!d.active || d.bumpTimer > 0) continue;

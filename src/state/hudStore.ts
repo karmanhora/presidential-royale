@@ -252,6 +252,7 @@ function hudEqual(a: HudSnapshot, b: HudSnapshot): boolean {
     a.bannerSerial === b.bannerSerial &&
     a.bannerKind === b.bannerKind &&
     a.bannerTimer === b.bannerTimer &&
+    a.bannerMax === b.bannerMax &&
     a.knockoutCount === b.knockoutCount &&
     a.meleeSkin === b.meleeSkin &&
     Math.abs(a.opinion - b.opinion) < 0.05 &&
@@ -259,7 +260,6 @@ function hudEqual(a: HudSnapshot, b: HudSnapshot): boolean {
     a.specialActive === b.specialActive &&
     a.specialTimer === b.specialTimer &&
     a.specialSerial === b.specialSerial &&
-    a.hp === b.hp &&
     feedEqual(a.feed, b.feed)
   );
 }
