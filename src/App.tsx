@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DEFAULT_POLITICIAN_ID,
   getPolitician,
@@ -6,13 +6,18 @@ import {
 } from "./data/roster";
 import type { PoliticianLoadout } from "./game/types";
 import { loadSettings, saveSettings, type GameSettings } from "./state/settings";
-import { Arena } from "./ui/Arena";
 import { LoadoutScreen } from "./ui/LoadoutScreen";
 import { PauseMenu } from "./ui/PauseMenu";
 
 type Screen = "loadout" | "arena";
 
 const WIPE_MS = 470;
+
+// The arena pulls in Three.js and the game engine, so it loads as its own chunk.
+// Start fetching as soon as Deploy is pressed (or during idle on the loadout screen)
+// so the wipe covers the download.
+const loadArena = () => import("./ui/Arena");
+const Arena = lazy(() => loadArena().then((module) => ({ default: module.Arena })));
 
 export default function App() {
   const [politicianId, setPoliticianId] = useState<string>(DEFAULT_POLITICIAN_ID);
@@ -29,6 +34,16 @@ export default function App() {
     saveSettings(settings);
   }, [settings]);
 
+  // Warm the arena chunk after the loadout screen settles, without blocking first paint.
+  useEffect(() => {
+    if (screen !== "loadout") return;
+    const warm = () => {
+      void loadArena();
+    };
+    const timer = window.setTimeout(warm, 900);
+    return () => window.clearTimeout(timer);
+  }, [screen]);
+
   useEffect(
     () => () => {
       if (wipeTimer.current !== null) window.clearTimeout(wipeTimer.current);
@@ -43,6 +58,7 @@ export default function App() {
 
   const handleDeploy = useCallback(() => {
     if (deploying) return;
+    void loadArena();
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (reduced) {
       setPaused(false);
@@ -82,7 +98,20 @@ export default function App() {
           deploying={deploying}
         />
       ) : (
-        <>
+        <Suspense
+          fallback={
+            <div
+              className={`deploy-wipe arena-loading team-${loadout.politician.team}`}
+              role="status"
+              aria-live="polite"
+            >
+              <div className="deploy-wipe-inner">
+                <p className="deploy-wipe-kicker">FIELD TEST / M0</p>
+                <p className="deploy-wipe-title">Maple Heights</p>
+              </div>
+            </div>
+          }
+        >
           <Arena
             loadout={loadout}
             settings={settings}
@@ -97,7 +126,7 @@ export default function App() {
             onQuit={handleQuit}
             onSettingsChange={setSettings}
           />
-        </>
+        </Suspense>
       )}
     </div>
   );

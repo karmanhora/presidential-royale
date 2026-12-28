@@ -164,11 +164,9 @@ function buildSolids(): Solid[] {
   return solids;
 }
 
-export const SOLIDS: readonly Solid[] = buildSolids();
-
 /**
- * Visual-only HQ canopy columns. They do not block movement or shots, so the
- * camera gets its own blockers to stay out of them and keep them out of view.
+ * HQ canopy columns. They are real solids (movement and shots are blocked), and the
+ * camera uses the same padded footprint so the near plane keeps a clear gap from the shaft.
  */
 export const CANOPY_COLUMNS = [
   { x: -40.1, z: -3.5 },
@@ -177,22 +175,27 @@ export const CANOPY_COLUMNS = [
   { x: 40.1, z: 3.5 },
 ] as const;
 export const CANOPY_HEIGHT = 4.25;
-// The visible column has a 0.2 m radius. The camera footprint adds 0.12 m of padding
-// so the near plane keeps a clear gap from the column surface.
+// The visible column has a 0.2 m radius. The collision/camera footprint adds 0.12 m of padding.
 const CANOPY_RADIUS = 0.32;
 
-/** Camera-only blockers for thin visual geometry that is not gameplay cover. */
-export const CAMERA_OCCLUDERS: readonly Solid[] = CANOPY_COLUMNS.map((column) =>
-  solid(
-    column.x - CANOPY_RADIUS,
-    column.x + CANOPY_RADIUS,
-    0,
-    CANOPY_HEIGHT,
-    column.z - CANOPY_RADIUS,
-    column.z + CANOPY_RADIUS,
-    "hq-canopy-column",
-  ),
-);
+function canopyColumnSolids(): Solid[] {
+  return CANOPY_COLUMNS.map((column) =>
+    solid(
+      column.x - CANOPY_RADIUS,
+      column.x + CANOPY_RADIUS,
+      0,
+      CANOPY_HEIGHT,
+      column.z - CANOPY_RADIUS,
+      column.z + CANOPY_RADIUS,
+      "hq-canopy-column",
+    ),
+  );
+}
+
+export const SOLIDS: readonly Solid[] = [...buildSolids(), ...canopyColumnSolids()];
+
+/** Canopy columns are part of SOLIDS now; no extra camera-only blockers remain. */
+export const CAMERA_OCCLUDERS: readonly Solid[] = [];
 
 export function insideDeck(x: number, z: number): boolean {
   return x >= DECK.minX && x <= DECK.maxX && z >= DECK.minZ && z <= DECK.maxZ;

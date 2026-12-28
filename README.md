@@ -2,18 +2,18 @@
 
 A satirical, fan-made third-person arcade shooter that runs in the browser. You pick a parody candidate, drop into a suburban arena called Maple Heights, and shoot it out with target dummies. It is a work of parody: any resemblance to actual presidents is purely coincidental and extremely funny.
 
-M0 is a **greybox feel test**. It checks movement, aiming, weapons, camera, character and HUD. It is not a finished game yet.
+M0 is a **field test** for the Run 1.5 art pass: stylised-realism characters, weapons, environment and lighting built from primitives and canvas textures. It checks movement, aiming, weapons, camera, character and HUD. It is not a finished game yet.
 
 ## Screenshots
 
 | | |
 |---|---|
-| <img src="screenshots/loadout-1366.png" alt="Loadout screen with candidate, class and weapon choices" width="440"> | <img src="screenshots/arena-1366.png" alt="Red operative in Maple Green looking toward Town Hall" width="440"> |
-| *Loadout: pick a candidate, a campaign class and a primary weapon.* | *Arena: Red operative in Maple Green.* |
-| <img src="screenshots/arena-aim-byden-1366.png" alt="Blue operative aiming the Talking Point Rifle" width="440"> | <img src="screenshots/arena-sprint-1366.png" alt="Red operative sprinting with the Red Wave Scattergun" width="440"> |
-| *Aiming: Blue operative with the Talking Point Rifle.* | *Sprinting with the Red Wave Scattergun.* |
+| <img src="screenshots/loadout-1366.png" alt="Loadout screen with a live 3D operative, candidate, class and weapon choices" width="440"> | <img src="screenshots/arena-1366.png" alt="Red operative at Red HQ in Maple Heights looking toward Town Hall at dusk" width="440"> |
+| *Loadout: pick a candidate, a campaign class and a primary weapon. The inspect stage shows the live 3D operative.* | *Arena: Red operative at Red HQ looking toward Town Hall at dusk.* |
+| <img src="screenshots/arena-aim-byden-1366.png" alt="Blue operative aiming the Talking Point Rifle" width="440"> | <img src="screenshots/arena-sprint-1366.png" alt="Red operative sprinting across Maple Green" width="440"> |
+| *Aiming: Blue operative with the Talking Point Rifle outside Blue HQ.* | *Sprinting across Maple Green toward Town Hall.* |
 
-More captures (all 29) are in [`screenshots/`](screenshots): four identities aiming and from the front, fire, hit, reload, swap, slide, crouch, HUD, pause, settings, how-to-play, and 1920×1080 versions.
+More captures (all 29) are in [`screenshots/`](screenshots): four identities aiming and from the front, fire, hit, reload, swap, sprint, slide, crouch, HUD, pause, settings, how-to-play, and 1920×1080 versions.
 
 ## Install and run
 
@@ -60,15 +60,21 @@ The pause card includes **How to play**, plus mouse sensitivity, field of view (
 
 ### In M0
 
-- **One arena:** Maple Heights, a three-lane suburb with ramps, a rooftop lane, Town Hall, the Library, the Diner, and the Red and Blue HQ plazas. The HUD shows five districts.
-- **Loadout screen:** four parody candidates — Ronald Grump and George Shrub (Red), Joel Byden and Barry O'Bama (Blue) — and three campaign classes (Hype Machine, Union Boss, Attack Dog). Each candidate has a distinct low-poly figure with a dark suit, cream shirt and team tie. Campaign mode is visible but locked ("Later").
-- **Third-person camera:** over-the-shoulder view. The operative sits left of the crosshair and covers about 18–19% of screen height when idle or aiming. The camera pulls in near walls and the HQ canopy columns.
-- **Procedural animation:** idle breathing, run and sprint cycles, crouch squash, slide pose, two-arm aim, fire recoil, reload dip, weapon swap swing, and foot contact on the ground.
-- **Two weapons:**
+- **One arena:** Maple Heights, a three-lane suburb with ramps, a rooftop lane, Town Hall, the Library, the Diner, and the Red and Blue HQ plazas. The HUD shows five districts. Layout, lanes, district positions and collision are unchanged from M0, except that the two HQ canopy columns are now solid.
+- **Loadout screen:** four parody candidates — Ronald Grump and George Shrub (Red), Joel Byden and Barry O'Bama (Blue) — and three campaign classes (Hype Machine, Union Boss, Attack Dog). Campaign mode is visible but locked ("Later").
+- **Operative (Run 1.5):** one shared 3D design for both teams, about six heads tall (≈1.85–1.88 m). Dark charcoal-navy suit with lapels, jacket opening, belt line, trouser creases and gloss dress shoes; cream shirt; team colour appears only on the tie, the left armband and a small lapel pin. Each candidate has a distinct skin tone and hair style — Grump (swept blond quiff, very long red tie), Shrub (neat gray hair), Byden (white hair, glasses, blue tie), O'Bama (short dark hair, blue tie). Faces use simple primitive features (eyes, brows, nose, mouth, ears), not portraits.
+- **Loadout inspect stage:** the same 3D operative renders live in the right-hand panel and turns as you drag it (or with the arrow keys). It holds the cream blaster in both hands. The old flat cartoon figure is removed.
+- **Hands and weapons:** two-hand hold in every pose — trigger hand on the grip, support hand under the barrel, built with a two-bone arm IK and a fixed hand reach. No floating weapon and no hand through the weapon.
+- **Third-person camera:** over-the-shoulder view. The operative sits left of the crosshair and covers 18.0% of screen height when idle and 18.3–18.5% when aiming. The camera pulls in near walls and collides with the HQ canopy columns. A small team nameplate floats above the operative.
+- **Procedural animation:** idle breathing; run and sprint cycles with hip sway, shoulder counter-rotation and a stabilised head; a landing dip after jumps; crouch; slide; an aim pose with cheek-side alignment; recoil that moves the shoulders; a reload with a visible magazine swap (old magazine drops away, the hand fetches a fresh one from the belt and seats it); a weapon swap swing; and planted feet through a two-bone leg IK so there is no foot skating at walk or sprint speed.
+- **Two weapons** (stats unchanged), rebuilt as cream foam blasters with body panels, barrel, grip, magazine, sight, team-colour stripe, and an orange safety tip:
   - **Talking Point Rifle** — automatic, 24-round magazine, 96 in reserve, long range.
   - **Wave Scattergun** (Red Wave / Blue Wave by team) — semi-auto, 6 shells, 9 pellets per shot, strong knockback at close range, 30 in reserve.
+  - Muzzle flash is a confetti puff. Tracers and confetti hit bursts are unchanged.
+- **Environment (Run 1.5):** procedural canvas textures for asphalt (with wear), sidewalk slabs, brick, roof shingles, stucco, grass and road markings; buildings with window frames, mixed warm and cool glass, doors, awnings, cornices, chimneys and porches; Town Hall with columns, steps, clock, flag poles and team-neutral bunting; yard signs with fictional slogans ("GRUMP 270", "SHRUB ON MAIN STREET", "BYDEN FOR MAPLE HEIGHTS", "O'BAMA THE ORATOR", "VOTE HERE", "POLLING PLACE"); ballot crates; TURN OUT campaign buses at each HQ; a Maple Heights News van; benches, planters, hydrants, bins, mailboxes and streetlights; layered trees; and four parked cars as set dressing. The rooftop ramp now reads as a roof-access structure with side walls, handrails and ROOF ACCESS signs. The stray floating black posts are gone.
+- **Lighting (Run 1.5):** dusk gradient sky with a sun disc and glow, stronger hemisphere fill, a warm key light with PCF soft shadows, a cool rim light, emissive warm windows and streetlights with ground glow pools, and contact shadows under props and characters.
 - **Target dummies:** 10 fixed dummies. They flash, wobble, burst confetti when hit and pop on a knockout, then respawn after a short delay. There is no blood.
-- **HUD:** approval meter, location card, score and match clock, district pills, knockout feed, weapon and ammo panel, and campaign event pips. The crosshair and hit markers react to aiming and hits.
+- **HUD:** approval meter, location card, score and match clock, district pills, knockout feed, weapon and ammo panel, and campaign event pips. The cream/serif system is kept, with tighter card padding so the arena breathes. The crosshair and hit markers are minimal.
 - **Pause and settings:** resume, how to play, quit to loadout, sensitivity, FOV, quality and a volume slider (inert in M0).
 - **Q ability visual:** the Stump Speech rally ring.
 - **Tested sizes:** 1366×768 and 1920×1080.
@@ -86,18 +92,38 @@ The pause card includes **How to play**, plus mouse sensitivity, field of view (
 
 ## Performance
 
-Measured at Medium quality, device pixel ratio 1, in Chrome with ANGLE Metal on an Apple M6:
+Measured at Medium quality, device pixel ratio 1, in Chrome with ANGLE Metal on an Apple M6, the same way as the M0 numbers:
 
 | Resolution | Frames per second | Draw calls | Triangles |
 |---|---|---|---|
-| 1366×768 | 60.2 | 44 | 23,057 |
-| 1920×1080 | 60.0 | 44 | 23,057 |
+| 1366×768 | 60.2 | 75 | 97,681 |
+| 1920×1080 | 60.2 | 75 | 97,681 |
 
-Quality presets:
+- Measured with Joel Byden (the heaviest operative because of the glasses). The other three candidates render 95.4k–96.0k triangles and 73–76 draw calls.
+- Frame time is 16.6–16.7 ms in both resolutions. Budget is 60 fps and under 150 draw calls.
+- Medium preset here: pixel ratio 1 (cap 1.5), 1024 shadow map, shadows on, fog off.
+- M0 before this pass, for reference: 60.2 fps / 44 draw calls / 23,057 triangles at 1366×768.
+
+Quality presets (unchanged):
 
 - **Low:** pixel ratio 1, shadows off, no fog.
 - **Medium:** pixel ratio up to 1.5, 1024 shadow map, no fog.
 - **High:** native pixel ratio, 2048 shadow map, distance fog.
+
+## Bundle
+
+The arena and the Three.js scene now load after **Deploy**, while the loadout stays instant. Sizes from `npm run build`:
+
+| Asset | Before | After |
+|---|---|---|
+| Initial JS (`index-*.js`) | 1,001.42 kB | 373.94 kB (gzip 118.21 kB) |
+| Three.js (`three-*.js`, async) | — | 548.94 kB (gzip 141.92 kB) |
+| Arena scene (`Arena-*.js`, async) | — | 100.84 kB (gzip 34.28 kB) |
+| Operative (`operative-*.js`, async) | — | 32.37 kB (gzip 10.90 kB) |
+| Inspect preview (`inspectScene-*.js`, lazy) | — | 3.21 kB (gzip 1.59 kB) |
+| CSS (`index-*.css`) | 44.54 kB | 42.35 kB (gzip 8.23 kB) |
+
+The initial JS chunk is under 500 kB. Vite still prints a size warning for the async `three` chunk (548.94 kB); it does not block loadout paint.
 
 ## Project layout
 
@@ -105,9 +131,10 @@ Quality presets:
 src/
   data/       candidate roster, campaign classes, control list
   game/       fixed-step simulation, input, map and collision, weapons
-    render/   Three.js renderer, arena geometry, operative rig
+    render/   Three.js renderer, arena geometry and canvas textures,
+              operative rig and inspect preview
   state/      HUD store and saved settings
-  ui/         loadout, HUD, pause menu and arena React components
+  ui/         loadout, inspect stage, HUD, pause menu and arena components
   styles/     design tokens and screen styles
 screenshots/  verification captures at 1366×768 and 1920×1080
 index.html    page shell
@@ -119,18 +146,20 @@ Built with TypeScript, React 19, Three.js and Vite.
 
 ## Assets and credits
 
-- **Game art:** all models and textures are generated in code from Three.js primitives and canvas textures. No external models or texture files are used. The operative is built in `src/game/render/operative.ts`.
+- **Game art:** primitives and canvas textures only. All models and textures are generated in code — no external models, textures, animation files or asset packs. The operative and weapons are built in `src/game/render/operative.ts`; the inspect preview in `src/game/render/inspectScene.ts`; the arena in `src/game/render/buildArena.ts`; the canvas textures and sign atlas in `src/game/render/arenaTextures.ts`.
 - **Fonts:** Caveat, Playfair Display and Instrument Sans, bundled through `@fontsource` (SIL Open Font License).
 - **Libraries:** Three.js, React, Vite and motion (MIT licenses).
 - **License:** MIT. See [LICENSE](LICENSE).
 
 ## Known limits in M0
 
-- The HQ canopy columns are visual only. They do not block walking or shots, and the camera moves around them, but you can still walk through them.
-- At spawn, the HQ wall limits how far back the camera can sit, so the operative looks larger (about 23% of screen height) until you step forward. In the open, idle is 17.9–18.5% and aim is 18.0–18.6%.
-- Backpedaling while facing the camera measures about 21% of screen height.
-- The operative has no facial or finger animation, and the reload has no detaching magazine.
-- Tested on desktop Chrome on macOS only.
+- **Set dressing does not collide.** Parked cars, campaign buses, the news van, yard signs, benches, planters, hydrants, bins and mailboxes are visual only. The HQ canopy columns do block walking, shots and the camera.
+- **Spawn camera.** At spawn, the HQ wall limits how far back the camera can sit, so the operative looks larger (about 22–23% of screen height) until you step forward. In the open, idle is 18.0%, aim is 18.3–18.5%, sprint is 15.2–15.8%, slide is 16.9–17.8% and crouch is 15.4–15.7%.
+- **Backpedaling** toward the camera measures 20.4–21.1% of screen height.
+- **Character detail.** Hands are simple grouped forms with no finger animation. Faces use fixed primitive features and do not change expression. Hair and glasses are fixed primitive shapes. The reload magazine swap is a hand-animated sequence (lowered magazine, fresh magazine from the belt), not physics.
+- **No vignette pass.** The optional vignette and colour grade were not added.
+- **No distance fog on Low or Medium** (High only, as before).
+- **Tested on desktop Chrome on macOS only.**
 
 ## License
 

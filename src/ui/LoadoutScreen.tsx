@@ -16,9 +16,14 @@ import {
 } from "../data/roster";
 import { CONTROL_LEGEND } from "../data/controls";
 import { clamp } from "../game/math";
-import { CandidateFigure } from "./CandidateFigure";
 import { DeployButton } from "./DeployButton";
 import { CheckIcon, DragIcon, LockIcon } from "./Icons";
+import {
+  INSPECT_LIMITS,
+  INSPECT_START,
+  InspectStage,
+  type InspectController,
+} from "./InspectStage";
 import { StatBars, type Stat } from "./StatBars";
 
 interface LoadoutScreenProps {
@@ -74,7 +79,7 @@ export function LoadoutScreen({
   const initials = `${politician.firstName.charAt(0)}${politician.lastName.charAt(0)}`;
 
   const stageRef = useRef<HTMLDivElement>(null);
-  const figureRef = useRef<HTMLDivElement>(null);
+  const inspectRef = useRef<InspectController | null>(null);
   const radioRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const classRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [dragging, setDragging] = useState(false);
@@ -83,25 +88,22 @@ export function LoadoutScreen({
     pointerId: -1,
     lastX: 0,
     lastY: 0,
-    rotX: 0,
-    rotY: 0,
+    rotX: INSPECT_START.pitch as number,
+    rotY: INSPECT_START.yaw as number,
   });
 
-  const applyTilt = useCallback(() => {
-    const el = figureRef.current;
-    if (!el) return;
-    el.style.setProperty("--fig-rx", `${drag.current.rotX.toFixed(2)}deg`);
-    el.style.setProperty("--fig-ry", `${drag.current.rotY.toFixed(2)}deg`);
+  const applyRotation = useCallback(() => {
+    inspectRef.current?.setRotation(drag.current.rotY, drag.current.rotX);
   }, []);
 
   // Reset the inspect pose when a different candidate steps onto the stage.
   useEffect(() => {
-    drag.current.rotX = 0;
-    drag.current.rotY = 0;
+    drag.current.rotX = INSPECT_START.pitch;
+    drag.current.rotY = INSPECT_START.yaw;
     drag.current.active = false;
     setDragging(false);
-    applyTilt();
-  }, [politicianId, applyTilt]);
+    applyRotation();
+  }, [politicianId, applyRotation]);
 
   // Deploy on Enter, except when a focused control needs Enter for its own action.
   useEffect(() => {
@@ -177,9 +179,17 @@ export function LoadoutScreen({
     const dy = event.clientY - drag.current.lastY;
     drag.current.lastX = event.clientX;
     drag.current.lastY = event.clientY;
-    drag.current.rotY = clamp(drag.current.rotY + dx * 0.28, -28, 28);
-    drag.current.rotX = clamp(drag.current.rotX - dy * 0.18, -10, 10);
-    applyTilt();
+    drag.current.rotY = clamp(
+      drag.current.rotY + dx * 0.34,
+      -INSPECT_LIMITS.yaw,
+      INSPECT_LIMITS.yaw,
+    );
+    drag.current.rotX = clamp(
+      drag.current.rotX - dy * 0.2,
+      -INSPECT_LIMITS.pitch,
+      INSPECT_LIMITS.pitch,
+    );
+    applyRotation();
   };
 
   const endStageDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -195,27 +205,31 @@ export function LoadoutScreen({
     if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
       event.preventDefault();
       drag.current.rotY = clamp(
-        drag.current.rotY + (event.key === "ArrowRight" ? 8 : -8),
-        -28,
-        28,
+        drag.current.rotY + (event.key === "ArrowRight" ? 10 : -10),
+        -INSPECT_LIMITS.yaw,
+        INSPECT_LIMITS.yaw,
       );
-      applyTilt();
+      applyRotation();
     } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       event.preventDefault();
-      drag.current.rotX = clamp(drag.current.rotX + (event.key === "ArrowUp" ? 4 : -4), -10, 10);
-      applyTilt();
+      drag.current.rotX = clamp(
+        drag.current.rotX + (event.key === "ArrowUp" ? 5 : -5),
+        -INSPECT_LIMITS.pitch,
+        INSPECT_LIMITS.pitch,
+      );
+      applyRotation();
     } else if (event.key === "Home" || event.key === "0") {
       event.preventDefault();
-      drag.current.rotX = 0;
-      drag.current.rotY = 0;
-      applyTilt();
+      drag.current.rotX = INSPECT_START.pitch;
+      drag.current.rotY = INSPECT_START.yaw;
+      applyRotation();
     }
   };
 
   const resetInspect = () => {
-    drag.current.rotX = 0;
-    drag.current.rotY = 0;
-    applyTilt();
+    drag.current.rotX = INSPECT_START.pitch;
+    drag.current.rotY = INSPECT_START.yaw;
+    applyRotation();
   };
 
   const shellClass = `loadout-shell team-${politician.team}${deploying ? " is-deploying" : ""}`;
@@ -391,7 +405,7 @@ export function LoadoutScreen({
           ref={stageRef}
           id="inspect-stage"
           className={`inspect-stage${dragging ? " is-dragging" : ""}`}
-          aria-label={`Inspect stage for ${politician.name}. Drag or use the left and right arrow keys to rotate the figure.`}
+          aria-label={`Inspect stage for ${politician.name}. Drag or use the arrow keys to rotate the 3D figure.`}
           tabIndex={0}
           onPointerDown={onStagePointerDown}
           onPointerMove={onStagePointerMove}
@@ -416,11 +430,7 @@ export function LoadoutScreen({
             </p>
           </div>
 
-          <div className="stage-figure-wrap">
-            <div className="stage-figure" ref={figureRef}>
-              <CandidateFigure politician={politician} />
-            </div>
-          </div>
+          <InspectStage politician={politician} controllerRef={inspectRef} />
 
           <div className="stage-nameplate">
             <h2 className="stage-name">{politician.name}</h2>
@@ -471,7 +481,7 @@ export function LoadoutScreen({
       {deploying && (
         <div className="deploy-wipe" aria-hidden="true">
           <div className="deploy-wipe-inner">
-            <p className="deploy-wipe-kicker">GREYBOX / M0</p>
+            <p className="deploy-wipe-kicker">FIELD TEST / M0</p>
             <p className="deploy-wipe-title">Maple Heights</p>
           </div>
         </div>

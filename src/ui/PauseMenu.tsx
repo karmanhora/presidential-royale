@@ -143,7 +143,7 @@ export function PauseMenu({
                   Quit to loadout
                 </button>
                 <p className="pause-note">
-                  M0 greybox: target dummies only. No bots, no scoring, no audio.
+                  M0 field test: target dummies only. No bots, no scoring, no audio.
                 </p>
               </div>
 
@@ -285,8 +285,8 @@ export function PauseMenu({
                   </div>
                 ))}
               </dl>
-              <aside className="howto-notes" aria-label="Greybox notes">
-                <h3 className="pause-subtitle">Greybox notes</h3>
+              <aside className="howto-notes" aria-label="Field test notes">
+                <h3 className="pause-subtitle">Field test notes</h3>
                 <p>
                   Dummies flash and burst confetti, then respawn after a short count. There is no
                   blood in this game.

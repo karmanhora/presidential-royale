@@ -7,7 +7,7 @@ export interface ControlLegendItem {
 export const CONTROL_LEGEND: readonly ControlLegendItem[] = [
   { keys: "WASD", action: "Move", detail: "Walk and strafe relative to your aim." },
   { keys: "Shift", action: "Sprint", detail: "Push forward for a wider view and a speed boost." },
-  { keys: "Space", action: "Jump", detail: "Coyote time and short hops are tuned for the greybox." },
+  { keys: "Space", action: "Jump", detail: "Coyote time and short hops are tuned for the field test." },
   { keys: "C", action: "Crouch / Slide", detail: "Hold to crouch. Press while sprinting to slide." },
   { keys: "RMB", action: "Aim", detail: "Tighter spread, tighter view, slower steps." },
   { keys: "LMB", action: "Fire", detail: "Hitscan shots with tracers and confetti hits." },

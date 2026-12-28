@@ -7,8 +7,8 @@ import {
   subscribeHud,
 } from "../state/hudStore";
 
-const PLACEHOLDER_RED = 187;
-const PLACEHOLDER_BLUE = 164;
+const DISPLAY_RED = 187;
+const DISPLAY_BLUE = 164;
 
 function DistrictPills({ current }: { current: string }) {
   const activeLabel = current === "Rooftop Lane" ? "Town Hall" : current;
@@ -87,14 +87,14 @@ export function Hud() {
       <div className="hud-topcenter">
         <section
           className="hud-scoreboard"
-          aria-label={`Red ${PLACEHOLDER_RED}. Clock ${hud.timer}. Blue ${PLACEHOLDER_BLUE}. First to 270.`}
+          aria-label={`Red ${DISPLAY_RED}. Clock ${hud.timer}. Blue ${DISPLAY_BLUE}. First to 270.`}
         >
           <div className="score-panel" aria-hidden="true">
-            <span className="score-num score-num--red">{PLACEHOLDER_RED}</span>
+            <span className="score-num score-num--red">{DISPLAY_RED}</span>
             <span className="score-sep">·</span>
             <span className="score-clock">{hud.timer}</span>
             <span className="score-sep">·</span>
-            <span className="score-num score-num--blue">{PLACEHOLDER_BLUE}</span>
+            <span className="score-num score-num--blue">{DISPLAY_BLUE}</span>
           </div>
           <p className="score-rule" aria-hidden="true">
             FIRST TO 270

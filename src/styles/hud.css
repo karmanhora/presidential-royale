@@ -38,12 +38,12 @@
 }
 
 .hud-topleft {
-  top: 18px;
-  left: 20px;
+  top: 14px;
+  left: 16px;
 }
 
 .hud-topcenter {
-  top: 14px;
+  top: 12px;
   left: 50%;
   justify-content: center;
   max-width: 58vw;
@@ -51,25 +51,25 @@
 }
 
 .hud-topright {
-  top: 18px;
-  right: 20px;
+  top: 14px;
+  right: 16px;
 }
 
 .hud-bottomleft {
-  bottom: 18px;
-  left: 20px;
+  bottom: 14px;
+  left: 16px;
 }
 
 .hud-bottomcenter {
-  bottom: 18px;
+  bottom: 14px;
   left: 50%;
   justify-content: center;
   transform: translateX(-50%);
 }
 
 .hud-bottomright {
-  right: 20px;
-  bottom: 18px;
+  right: 16px;
+  bottom: 14px;
 }
 
 .hud-panel {
@@ -93,7 +93,7 @@
 
 .hud-location {
   min-width: 0;
-  padding: 4px 12px 8px;
+  padding: 4px 8px 8px;
 }
 
 .hud-loc-head {
@@ -115,7 +115,7 @@
   font-family: var(--font-display);
   font-style: italic;
   font-weight: 700;
-  font-size: clamp(17px, 1.35vw, 19px);
+  font-size: clamp(16px, 1.25vw, 18px);
   line-height: 1.05;
   letter-spacing: -0.01em;
   color: var(--ink);
@@ -133,8 +133,8 @@
 .score-panel {
   display: inline-flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px 16px;
+  gap: 8px;
+  padding: 8px 12px;
   border: 1px solid var(--ink);
   border-radius: 8px;
   background: var(--card);
@@ -145,7 +145,7 @@
   font-family: var(--font-display);
   font-style: italic;
   font-weight: 700;
-  font-size: 27px;
+  font-size: 24px;
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
@@ -166,11 +166,11 @@
 }
 
 .score-clock {
-  min-width: 58px;
+  min-width: 52px;
   font-family: var(--font-display);
   font-style: italic;
   font-weight: 700;
-  font-size: 23px;
+  font-size: 21px;
   line-height: 1;
   text-align: center;
   font-variant-numeric: tabular-nums;
@@ -180,7 +180,7 @@
 .score-rule {
   display: inline-flex;
   align-items: center;
-  height: 20px;
+  height: 18px;
   margin-top: 4px;
   padding: 0 8px;
   border-radius: 4px;
@@ -198,14 +198,14 @@
   flex-wrap: wrap;
   justify-content: center;
   gap: 4px;
-  margin-top: 8px;
+  margin-top: 4px;
 }
 
 .district-pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 24px;
+  height: 22px;
   padding: 0 8px;
   border: 1px solid var(--hud-chip-border);
   border-radius: 999px;
@@ -249,8 +249,8 @@
 /* Knockout feed, top right */
 
 .hud-feed {
-  width: 208px;
-  padding: 8px 12px 12px;
+  width: 200px;
+  padding: 8px 12px 8px;
   border-top: 3px solid var(--ink);
 }
 
@@ -417,8 +417,8 @@
 /* Approval, bottom left */
 
 .hud-approval {
-  width: 260px;
-  padding: 12px 16px;
+  width: 232px;
+  padding: 8px 12px;
 }
 
 .hud-panel-head {
@@ -457,7 +457,7 @@
   font-family: var(--font-display);
   font-style: italic;
   font-weight: 700;
-  font-size: 44px;
+  font-size: 38px;
   line-height: 0.95;
   letter-spacing: -0.02em;
   color: var(--ink);
@@ -472,8 +472,8 @@
 }
 
 .approval-bar {
-  height: 8px;
-  margin-top: 8px;
+  height: 7px;
+  margin-top: 4px;
   overflow: hidden;
   border: 1px solid var(--hairline-strong);
   border-radius: 3px;
@@ -492,8 +492,8 @@
 /* Ammo, bottom right */
 
 .hud-ammo {
-  width: 296px;
-  padding: 12px 16px;
+  width: 264px;
+  padding: 8px 12px;
 }
 
 .ammo-head {
@@ -511,7 +511,7 @@
   font-family: var(--font-display);
   font-style: italic;
   font-weight: 700;
-  font-size: 21px;
+  font-size: 19px;
   line-height: 1.05;
   letter-spacing: -0.01em;
   color: var(--ink);
@@ -550,7 +550,7 @@
   font-family: var(--font-display);
   font-style: italic;
   font-weight: 700;
-  font-size: 44px;
+  font-size: 38px;
   line-height: 0.95;
   letter-spacing: -0.02em;
   color: var(--ink);
@@ -623,8 +623,8 @@
 .event-pip {
   display: inline-flex;
   align-items: center;
-  height: 28px;
-  padding: 0 12px;
+  height: 26px;
+  padding: 0 8px;
   border: 1px solid var(--hud-chip-border-strong);
   border-radius: 999px;
   background: var(--ink);

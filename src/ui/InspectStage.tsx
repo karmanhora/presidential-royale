@@ -1,0 +1,108 @@
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import type { Politician } from "../data/roster";
+import type { InspectSceneHandle } from "../game/render/inspectScene";
+
+/** Starting rotation (degrees) and limits for the inspect turntable. */
+export const INSPECT_START = { yaw: -14, pitch: 0 } as const;
+export const INSPECT_LIMITS = { yaw: 64, pitch: 12 } as const;
+
+export interface InspectController {
+  setRotation(yawDeg: number, pitchDeg: number): void;
+  getRotation(): { yaw: number; pitch: number };
+}
+
+interface InspectStageProps {
+  politician: Politician;
+  controllerRef: MutableRefObject<InspectController | null>;
+}
+
+/**
+ * 3D inspect canvas for the loadout stage. The scene module (Three.js) is loaded
+ * with a dynamic import so the first paint never waits for it.
+ */
+export function InspectStage({ politician, controllerRef }: InspectStageProps) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const handleRef = useRef<InspectSceneHandle | null>(null);
+  const politicianRef = useRef(politician);
+  politicianRef.current = politician;
+  const reducedRef = useRef(
+    typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  const [failed, setFailed] = useState(false);
+
+  // Create the scene once on mount; it survives candidate changes.
+  useEffect(() => {
+    let cancelled = false;
+    const motionQuery =
+      typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-reduced-motion: reduce)")
+        : null;
+
+    const onMotionChange = (event: MediaQueryListEvent): void => {
+      reducedRef.current = event.matches;
+      handleRef.current?.setReducedMotion(event.matches);
+    };
+    motionQuery?.addEventListener("change", onMotionChange);
+
+    const boot = async (): Promise<void> => {
+      try {
+        const { createInspectScene } = await import("../game/render/inspectScene");
+        if (cancelled) return;
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        const handle = createInspectScene(canvas, politicianRef.current);
+        handleRef.current = handle;
+        handle.setReducedMotion(reducedRef.current);
+        handle.setRotation(INSPECT_START.yaw, INSPECT_START.pitch);
+        controllerRef.current = {
+          setRotation(yawDeg: number, pitchDeg: number) {
+            handle.setRotation(yawDeg, pitchDeg);
+          },
+          getRotation() {
+            return { yaw: INSPECT_START.yaw, pitch: INSPECT_START.pitch };
+          },
+        };
+      } catch {
+        if (!cancelled) setFailed(true);
+      }
+    };
+    void boot();
+
+    return () => {
+      cancelled = true;
+      motionQuery?.removeEventListener("change", onMotionChange);
+      handleRef.current?.dispose();
+      handleRef.current = null;
+      controllerRef.current = null;
+    };
+  }, [controllerRef]);
+
+  // Swap the figure when the candidate changes (the parent resets rotation too).
+  useEffect(() => {
+    const handle = handleRef.current;
+    if (!handle) return;
+    try {
+      handle.setPolitician(politician);
+    } catch {
+      setFailed(true);
+    }
+  }, [politician]);
+
+  if (failed) {
+    return (
+      <div className="stage-canvas-wrap stage-canvas-wrap--fallback">
+        <p className="stage-fallback" role="status">
+          3D preview unavailable on this device.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="stage-canvas-wrap" aria-hidden="true">
+      <canvas ref={canvasRef} className="stage-canvas" />
+    </div>
+  );
+}

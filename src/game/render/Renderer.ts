@@ -13,11 +13,13 @@ import type {
   TracerEvent,
 } from "../types";
 import { buildArenaGeometries } from "./buildArena";
+import { createArenaTextures, type ArenaTextureKey, type ArenaTextures } from "./arenaTextures";
 import { OperativeRig, type CharacterDebugStats } from "./operative";
 
 const MAX_TRACERS = 96;
 const MAX_PARTICLES = 180;
-const FOG_COLOR = 0xd19a7e;
+const FOG_COLOR = 0xd6a084;
+const SUN_DIR = new THREE.Vector3(-0.74, 0.075, 0.66).normalize();
 const TEAM_HEX: Record<Team, string> = { red: "#b3232a", blue: "#1d4e9e" };
 
 interface TracerSlot {
@@ -162,17 +164,21 @@ function makeSignTexture(text: string, style: SignStyle): THREE.CanvasTexture {
   });
 }
 
-function buildSky(): THREE.Mesh {
-  const geometry = new THREE.SphereGeometry(260, 28, 14);
+function buildSky(): THREE.Group {
+  const group = new THREE.Group();
+  const geometry = new THREE.SphereGeometry(260, 32, 16);
   const position = geometry.getAttribute("position");
   const colors = new Float32Array(position.count * 3);
-  const horizon = new THREE.Color("#f0b27c");
-  const rose = new THREE.Color("#c27a7d");
-  const top = new THREE.Color("#343153");
+  const horizon = new THREE.Color("#f4b47c");
+  const rose = new THREE.Color("#c47c84");
+  const top = new THREE.Color("#36345a");
   const below = new THREE.Color("#8f6b6f");
+  const sunTint = new THREE.Color("#ffc98a");
   const tmp = new THREE.Color();
   for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i) / 260;
     const y = position.getY(i) / 260;
+    const z = position.getZ(i) / 260;
     if (y < 0) {
       tmp.copy(horizon).lerp(below, clamp(-y * 2.4, 0, 1));
     } else if (y < 0.26) {
@@ -181,6 +187,11 @@ function buildSky(): THREE.Mesh {
       const t = clamp((y - 0.26) / 0.62, 0, 1);
       tmp.copy(rose).lerp(top, Math.pow(t, 0.8));
     }
+    // Warm glow around the low sun and a brighter band along the horizon beneath it.
+    const towardSun = Math.max(0, x * SUN_DIR.x + y * SUN_DIR.y + z * SUN_DIR.z);
+    const horizonBand = Math.exp(-Math.abs(y - 0.04) * 9) * Math.max(0, x * SUN_DIR.x + z * SUN_DIR.z) * 0.2;
+    const glowAmt = clamp(Math.pow(towardSun, 8) * 0.34 + Math.pow(towardSun, 40) * 0.44 + horizonBand, 0, 0.72);
+    tmp.lerp(sunTint, glowAmt);
     colors[i * 3] = tmp.r;
     colors[i * 3 + 1] = tmp.g;
     colors[i * 3 + 2] = tmp.b;
@@ -196,7 +207,29 @@ function buildSky(): THREE.Mesh {
   const mesh = new THREE.Mesh(geometry, material);
   mesh.renderOrder = -10;
   mesh.frustumCulled = false;
-  return mesh;
+  group.add(mesh);
+
+  // Sun disc and soft halo, far outside the playable space.
+  const discPos = SUN_DIR.clone().multiplyScalar(246);
+  const disc = new THREE.Mesh(
+    new THREE.CircleGeometry(7, 28),
+    new THREE.MeshBasicMaterial({ color: "#ffe3ad", transparent: true, opacity: 0.95, depthWrite: false, fog: false, toneMapped: false, side: THREE.DoubleSide }),
+  );
+  disc.position.copy(discPos);
+  disc.lookAt(0, 0, 0);
+  disc.renderOrder = -9;
+  disc.frustumCulled = false;
+  group.add(disc);
+  const halo = new THREE.Mesh(
+    new THREE.CircleGeometry(23, 28),
+    new THREE.MeshBasicMaterial({ color: "#ff9d5c", transparent: true, opacity: 0.16, depthWrite: false, fog: false, toneMapped: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
+  );
+  halo.position.copy(SUN_DIR.clone().multiplyScalar(244));
+  halo.lookAt(0, 0, 0);
+  halo.renderOrder = -9;
+  halo.frustumCulled = false;
+  group.add(halo);
+  return group;
 }
 
 function buildDummyBaseGeometry(): THREE.BufferGeometry {
@@ -247,8 +280,10 @@ export class Renderer {
   private readonly scene = new THREE.Scene();
   private readonly camera: THREE.PerspectiveCamera;
   private readonly dirLight: THREE.DirectionalLight;
+  private readonly rimLight: THREE.DirectionalLight;
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly fog: THREE.Fog;
+  private readonly arenaTextures: ArenaTextures;
   private readonly team: Team;
 
   private quality: Quality = "medium";
@@ -323,11 +358,12 @@ export class Renderer {
     this.camera = new THREE.PerspectiveCamera(78, 16 / 9, 0.08, 520);
     this.scene.add(this.camera);
 
-    this.hemiLight = new THREE.HemisphereLight(0xbfb2e0, 0x6f5447, 1.35);
+    this.hemiLight = new THREE.HemisphereLight(0xc4b8e4, 0x6f5447, 1.08);
     this.scene.add(this.hemiLight);
 
-    this.dirLight = new THREE.DirectionalLight(0xffc999, 2.45);
-    this.dirLight.position.set(-42, 52, 28);
+    // Warm sunset key light (PCF soft shadows).
+    this.dirLight = new THREE.DirectionalLight(0xffc48c, 2.3);
+    this.dirLight.position.set(-42, 46, 30);
     this.dirLight.target.position.set(0, 0, 0);
     this.dirLight.castShadow = true;
     this.dirLight.shadow.mapSize.set(2048, 2048);
@@ -337,13 +373,21 @@ export class Renderer {
     this.dirLight.shadow.camera.bottom = -44;
     this.dirLight.shadow.camera.near = 1;
     this.dirLight.shadow.camera.far = 150;
-    this.dirLight.shadow.bias = -0.0005;
-    this.dirLight.shadow.normalBias = 0.04;
+    this.dirLight.shadow.bias = -0.0004;
+    this.dirLight.shadow.normalBias = 0.05;
     this.scene.add(this.dirLight);
     this.scene.add(this.dirLight.target);
 
+    // Cool rim light from behind Town Hall: edge-lights roofs and the operative silhouette.
+    this.rimLight = new THREE.DirectionalLight(0xa9c2ff, 0.9);
+    this.rimLight.position.set(34, 26, -42);
+    this.rimLight.target.position.set(0, 1, 0);
+    this.scene.add(this.rimLight);
+    this.scene.add(this.rimLight.target);
+
     // Sky and static arena.
     this.scene.add(buildSky());
+    this.arenaTextures = createArenaTextures();
     const arena = buildArenaGeometries();
     const arenaMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
     const arenaMesh = new THREE.Mesh(arena.opaque, arenaMaterial);
@@ -351,6 +395,92 @@ export class Renderer {
     arenaMesh.receiveShadow = true;
     arenaMesh.matrixAutoUpdate = false;
     this.scene.add(arenaMesh);
+
+    // Textured, vertex-tinted buckets: one merged mesh per surface material.
+    for (const key of Object.keys(arena.textured) as ArenaTextureKey[]) {
+      const geometry = arena.textured[key];
+      if (!geometry) continue;
+      const mesh = new THREE.Mesh(
+        geometry,
+        new THREE.MeshLambertMaterial({ map: this.arenaTextures.tiles[key], vertexColors: true }),
+      );
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.matrixAutoUpdate = false;
+      this.scene.add(mesh);
+    }
+
+    // Printed signs (yard signs, ballot boxes, bus and van liveries, roof access).
+    if (arena.signs) {
+      const signMesh = new THREE.Mesh(
+        arena.signs,
+        new THREE.MeshBasicMaterial({ map: this.arenaTextures.signAtlas, toneMapped: false }),
+      );
+      signMesh.matrixAutoUpdate = false;
+      this.scene.add(signMesh);
+    }
+
+    // Soft contact shadows under vehicles and large props.
+    if (arena.decals) {
+      const decalMesh = new THREE.Mesh(
+        arena.decals,
+        new THREE.MeshBasicMaterial({
+          map: this.arenaTextures.contactShadow,
+          color: 0x160f1c,
+          transparent: true,
+          opacity: 0.62,
+          depthWrite: false,
+          toneMapped: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        }),
+      );
+      decalMesh.matrixAutoUpdate = false;
+      decalMesh.renderOrder = 1;
+      this.scene.add(decalMesh);
+    }
+
+    // Warm light pools on the ground beneath street lamps.
+    if (arena.pools) {
+      const poolMesh = new THREE.Mesh(
+        arena.pools,
+        new THREE.MeshBasicMaterial({
+          map: this.arenaTextures.lightPool,
+          color: 0xffb46a,
+          transparent: true,
+          opacity: 0.34,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          toneMapped: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        }),
+      );
+      poolMesh.matrixAutoUpdate = false;
+      poolMesh.renderOrder = 1;
+      this.scene.add(poolMesh);
+    }
+
+    // Translucent light cones under street lamps (one additive draw call).
+    if (arena.cones) {
+      const coneMesh = new THREE.Mesh(
+        arena.cones,
+        new THREE.MeshBasicMaterial({
+          vertexColors: true,
+          transparent: true,
+          opacity: 0.085,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          toneMapped: false,
+        }),
+      );
+      coneMesh.matrixAutoUpdate = false;
+      coneMesh.renderOrder = 2;
+      this.scene.add(coneMesh);
+    }
 
     const glowMesh = new THREE.Mesh(
       arena.glow,
@@ -373,7 +503,7 @@ export class Renderer {
       }),
     );
     ringsMesh.matrixAutoUpdate = false;
-    ringsMesh.renderOrder = 1;
+    ringsMesh.renderOrder = 3;
     this.scene.add(ringsMesh);
 
     this.addSigns();
@@ -428,6 +558,8 @@ export class Renderer {
     const teamColor = new THREE.Color(TEAM_HEX[this.team]);
     this.operative = new OperativeRig(politician);
     this.scene.add(this.operative.root);
+    const nameplate = (this.operative as unknown as { nameplate?: THREE.Sprite }).nameplate;
+    if (nameplate) this.scene.add(nameplate);
 
     // Q ability rally ring.
     this.abilityMaterial = new THREE.MeshBasicMaterial({
@@ -567,7 +699,7 @@ export class Renderer {
 
   private addSigns(): void {
     const library = new THREE.Mesh(
-      new THREE.PlaneGeometry(4.1, 0.72),
+      new THREE.PlaneGeometry(3.8, 0.855),
       new THREE.MeshBasicMaterial({
         map: makeSignTexture("LIBRARY", {
           background: "#241423",
@@ -577,11 +709,12 @@ export class Renderer {
         toneMapped: false,
       }),
     );
-    library.position.set(-20, 4.58, 8.27);
+    library.rotation.y = Math.PI;
+    library.position.set(-20, 4.95, 6.755);
     this.scene.add(library);
 
     const diner = new THREE.Mesh(
-      new THREE.PlaneGeometry(5.7, 1.06),
+      new THREE.PlaneGeometry(4.7, 1.06),
       new THREE.MeshBasicMaterial({
         map: makeSignTexture("DINER", {
           background: "#241423",
@@ -592,11 +725,12 @@ export class Renderer {
         toneMapped: false,
       }),
     );
-    diner.position.set(20, 5.93, 8.5);
+    diner.rotation.y = Math.PI;
+    diner.position.set(20, 5.93, 8.19);
     this.scene.add(diner);
 
     const townHall = new THREE.Mesh(
-      new THREE.PlaneGeometry(4.0, 0.58),
+      new THREE.PlaneGeometry(3.7, 0.83),
       new THREE.MeshBasicMaterial({
         map: makeSignTexture("TOWN HALL", {
           background: "#241423",
@@ -606,14 +740,14 @@ export class Renderer {
         toneMapped: false,
       }),
     );
-    townHall.position.set(0, 5.4, 7.23);
+    townHall.position.set(0, 5.38, 7.215);
     this.scene.add(townHall);
 
     for (const team of ["blue", "red"] as const) {
       const side = team === "blue" ? -1 : 1;
       const faceDir = -side;
       const sign = new THREE.Mesh(
-        new THREE.PlaneGeometry(7.7, 1.16),
+        new THREE.PlaneGeometry(5.8, 1.3),
         new THREE.MeshBasicMaterial({
           map: makeSignTexture(team === "blue" ? "BLUE HQ" : "RED HQ", {
             background: "#241423",
@@ -977,6 +1111,7 @@ export class Renderer {
 
   dispose(): void {
     this.resizeObserver?.disconnect();
+    this.arenaTextures.dispose();
     window.removeEventListener("resize", this.resize);
     this.scene.traverse((obj) => {
       const mesh = obj as THREE.Mesh;

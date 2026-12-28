@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Politician, Team } from "../../data/roster";
 import { clamp, lerp } from "../math";
@@ -6,8 +7,12 @@ import type { SimulationState } from "../types";
 import { WEAPONS, type WeaponId } from "../weapons";
 
 /**
- * M0 campaign operative: a stylized low-poly figure built entirely from primitives.
- * No external models or textures. Render-side only; all state is read from SimulationState.
+ * M0 campaign operative: a stylized low-poly figure built entirely from primitives
+ * with canvas textures only for the nameplate. No external models or textures.
+ * Render-side only; all state is read from SimulationState.
+ *
+ * Proportions: about 1.85 m tall (hair top), head about 0.31 m -> ~6 heads tall.
+ * Facing is -Z in the arena; character right is +X. Root origin sits at the feet.
  */
 
 export type HairStyle = "sweep" | "crop" | "white" | "neat";
@@ -23,32 +28,32 @@ export interface OperativeIdentity {
 
 const IDENTITIES: Record<string, OperativeIdentity> = {
   "ronald-grump": {
-    skin: 0xe9b58c,
-    hair: 0xe7c35a,
+    skin: 0xecb489,
+    hair: 0xe8c258,
     hairStyle: "sweep",
     tie: 0xb3232a,
     tieLength: "long",
     shades: false,
   },
   "george-shrub": {
-    skin: 0xe3b596,
-    hair: 0xb9b6b0,
+    skin: 0xe1b093,
+    hair: 0xbdb9b1,
     hairStyle: "crop",
     tie: 0xb3232a,
     tieLength: "short",
     shades: false,
   },
   "joel-byden": {
-    skin: 0xeac0a4,
-    hair: 0xf2efe6,
+    skin: 0xe8bea1,
+    hair: 0xf2efe7,
     hairStyle: "white",
     tie: 0x1d4e9e,
     tieLength: "short",
     shades: true,
   },
   "barry-obama": {
-    skin: 0x8b5a3c,
-    hair: 0x1b1724,
+    skin: 0x8a5a3d,
+    hair: 0x1c1826,
     hairStyle: "neat",
     tie: 0x1d4e9e,
     tieLength: "short",
@@ -57,48 +62,47 @@ const IDENTITIES: Record<string, OperativeIdentity> = {
 };
 
 const TEAM_HEX: Record<Team, number> = { red: 0xb3232a, blue: 0x1d4e9e };
-const SUIT_HEX = 0x23202e;
+const SUIT_HEX = 0x262b3b;
+const LAPEL_HEX = 0x333a50;
 
 const WALK_SPEED = 5.1;
-const HIP_Y = 0.92;
-const THIGH = 0.44;
-const SHIN = 0.36;
-const SHOE_H = 0.12;
-const LEG_X = 0.145;
-const SHOULDER_X = 0.3;
-const SHOULDER_Y = 0.47;
-const UPPER_ARM = 0.32;
-const FOREARM = 0.35;
-const HEAD_Y = 0.69;
-const TIE_BASE_PITCH = -0.095;
+// Skeleton (metres).
+const HIP_Y = 0.95;
+const THIGH = 0.45;
+const SHIN = 0.41;
+const SHOE_H = 0.095;
+const LEG_X = 0.105;
+const SHOULDER_X = 0.215;
+const SHOULDER_Y = 0.505;
+const UPPER_ARM = 0.29;
+const FOREARM = 0.27;
+const HAND_REACH = 0.075; // wrist to palm centre
+const HEAD_PIVOT_Y = 0.585;
+const HEAD_CENTER_Y = 0.105;
+const TIE_BASE_PITCH = -0.045;
 const UP = new THREE.Vector3(0, 1, 0);
 
 function identityFor(politician: Politician): OperativeIdentity {
   const found = IDENTITIES[politician.id];
   if (found) return found;
   const tie = TEAM_HEX[politician.team];
-  return {
-    skin: 0xe4b696,
-    hair: 0x3a2a24,
-    hairStyle: "crop",
-    tie,
-    tieLength: "short",
-    shades: false,
-  };
+  return { skin: 0xe4b696, hair: 0x3a2a24, hairStyle: "crop", tie, tieLength: "short", shades: false };
 }
 
-function box(
+function rb(
   w: number,
   h: number,
   d: number,
-  x: number,
-  y: number,
-  z: number,
+  r: number,
+  x = 0,
+  y = 0,
+  z = 0,
   rx = 0,
   ry = 0,
   rz = 0,
-): THREE.BoxGeometry {
-  const g = new THREE.BoxGeometry(w, h, d);
+): THREE.BufferGeometry {
+  const rad = Math.max(0.001, Math.min(r, Math.min(w, h, d) / 2 - 0.0005));
+  const g = new RoundedBoxGeometry(w, h, d, 2, rad);
   if (rx) g.rotateX(rx);
   if (ry) g.rotateY(ry);
   if (rz) g.rotateZ(rz);
@@ -106,45 +110,71 @@ function box(
   return g;
 }
 
-function cylY(
-  rTop: number,
-  rBottom: number,
-  height: number,
-  segments: number,
+function ellipsoid(
+  r: number,
   x: number,
   y: number,
   z: number,
-  scaleZ = 1,
-  rotY = 0,
-): THREE.CylinderGeometry {
-  const g = new THREE.CylinderGeometry(rTop, rBottom, height, segments);
-  if (scaleZ !== 1) g.scale(1, 1, scaleZ);
-  if (rotY) g.rotateY(rotY);
+  sx = 1,
+  sy = 1,
+  sz = 1,
+  rx = 0,
+  ry = 0,
+  rz = 0,
+  ws = 14,
+  hs = 10,
+): THREE.BufferGeometry {
+  const g = new THREE.SphereGeometry(r, ws, hs);
+  g.scale(sx, sy, sz);
+  if (rx) g.rotateX(rx);
+  if (ry) g.rotateY(ry);
+  if (rz) g.rotateZ(rz);
   g.translate(x, y, z);
   return g;
 }
 
-function cylZ(
-  rTop: number,
-  rBottom: number,
-  length: number,
-  segments: number,
-  x: number,
-  y: number,
-  z: number,
-): THREE.CylinderGeometry {
-  const g = new THREE.CylinderGeometry(rTop, rBottom, length, segments);
+function lathe(pts: Array<[number, number]>, seg: number, sx = 1, sy = 1, sz = 1): THREE.BufferGeometry {
+  const profile = pts.map(([r, y]) => new THREE.Vector2(Math.max(0, r), y));
+  const g = new THREE.LatheGeometry(profile, seg);
+  g.scale(sx, sy, sz);
+  return g;
+}
+
+function cylZ(rTop: number, rBottom: number, len: number, seg: number, x: number, y: number, z: number): THREE.BufferGeometry {
+  const g = new THREE.CylinderGeometry(rTop, rBottom, len, seg);
   g.rotateX(Math.PI / 2);
-  g.rotateY(Math.PI / segments);
   g.translate(x, y, z);
   return g;
 }
 
-function merged(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
-  const g = mergeGeometries(parts, false);
-  for (const part of parts) part.dispose();
-  if (!g) throw new Error("Could not merge operative geometry.");
+function cylY(rTop: number, rBottom: number, len: number, seg: number, x: number, y: number, z: number): THREE.BufferGeometry {
+  const g = new THREE.CylinderGeometry(rTop, rBottom, len, seg);
+  g.translate(x, y, z);
   return g;
+}
+
+function cylX(r: number, len: number, seg: number, x: number, y: number, z: number): THREE.BufferGeometry {
+  const g = new THREE.CylinderGeometry(r, r, len, seg);
+  g.rotateZ(Math.PI / 2);
+  g.translate(x, y, z);
+  return g;
+}
+
+/** Merge primitive parts into one non-indexed geometry with positions + normals only. */
+function mergeParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const list: THREE.BufferGeometry[] = [];
+  for (const part of parts) {
+    const g = part.index ? part.toNonIndexed() : part;
+    if (g !== part) part.dispose();
+    if (g.getAttribute("uv")) g.deleteAttribute("uv");
+    if (g.getAttribute("uv1")) g.deleteAttribute("uv1");
+    if (!g.getAttribute("normal")) g.computeVertexNormals();
+    list.push(g);
+  }
+  const merged = mergeGeometries(list, false);
+  for (const g of list) g.dispose();
+  if (!merged) throw new Error("Could not merge operative geometry.");
+  return merged;
 }
 
 function approach(current: number, target: number, rate: number, dt: number): number {
@@ -163,6 +193,15 @@ function smoothstep(a: number, b: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
+function easeInQuad(t: number): number {
+  return t * t;
+}
+
+function easeOutCubic(t: number): number {
+  const u = 1 - t;
+  return 1 - u * u * u;
+}
+
 function hex(n: number): string {
   return `#${n.toString(16).padStart(6, "0")}`;
 }
@@ -172,6 +211,21 @@ function round(n: number, digits = 3): number {
   return Math.round(n * f) / f;
 }
 
+function roundedRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
 interface WeaponModel {
   id: WeaponId;
   group: THREE.Group;
@@ -179,6 +233,9 @@ interface WeaponModel {
   gripR: THREE.Vector3;
   gripL: THREE.Vector3;
   magPos: THREE.Vector3;
+  magRotX: number;
+  mag: THREE.Group;
+  spareMag: THREE.Group;
 }
 
 export interface CharacterDebugStats {
@@ -212,20 +269,29 @@ export interface CharacterDebugStats {
 
 export class OperativeRig {
   readonly root = new THREE.Group();
+  readonly nameplate: THREE.Sprite;
 
+  private readonly politician: Politician;
   private readonly identity: OperativeIdentity;
   private readonly teamHex: number;
 
-  private readonly suitMat: THREE.MeshLambertMaterial;
-  private readonly lapelMat: THREE.MeshLambertMaterial;
-  private readonly creamMat: THREE.MeshLambertMaterial;
-  private readonly shirtMat: THREE.MeshLambertMaterial;
-  private readonly inkMat: THREE.MeshLambertMaterial;
-  private readonly soleMat: THREE.MeshLambertMaterial;
-  private readonly skinMat: THREE.MeshLambertMaterial;
-  private readonly hairMat: THREE.MeshLambertMaterial;
-  private readonly teamMat: THREE.MeshLambertMaterial;
+  // Materials: one shared set per rig so draw calls stay low and roughness reads at dusk.
+  private readonly suitMat: THREE.MeshStandardMaterial;
+  private readonly lapelMat: THREE.MeshStandardMaterial;
+  private readonly shirtMat: THREE.MeshStandardMaterial;
+  private readonly teamMat: THREE.MeshStandardMaterial;
+  private readonly skinMat: THREE.MeshStandardMaterial;
+  private readonly hairMat: THREE.MeshStandardMaterial;
+  private readonly shoeMat: THREE.MeshStandardMaterial;
+  private readonly inkMat: THREE.MeshStandardMaterial;
+  private readonly leatherMat: THREE.MeshStandardMaterial;
+  private readonly eyeMat: THREE.MeshStandardMaterial;
+  private readonly lensMat: THREE.MeshStandardMaterial;
+  private readonly creamMat: THREE.MeshStandardMaterial;
+  private readonly darkMat: THREE.MeshStandardMaterial;
+  private readonly orangeMat: THREE.MeshStandardMaterial;
 
+  private readonly hips = new THREE.Group();
   private readonly upper = new THREE.Group();
   private readonly head = new THREE.Group();
   private readonly tie = new THREE.Group();
@@ -246,17 +312,20 @@ export class OperativeRig {
   private readonly soleMarkers: THREE.Object3D[] = [];
   private readonly weaponModels: [WeaponModel, WeaponModel];
   private readonly flashMesh: THREE.Mesh;
+  private readonly nameplateCanvas: HTMLCanvasElement;
+  private readonly nameplateTex: THREE.CanvasTexture;
 
-  private readonly shoulderL = new THREE.Vector3(-SHOULDER_X, SHOULDER_Y, 0);
-  private readonly shoulderR = new THREE.Vector3(SHOULDER_X, SHOULDER_Y, 0);
-  private readonly poleL = new THREE.Vector3(-0.85, -0.65, 0.42).normalize();
-  private readonly poleR = new THREE.Vector3(0.85, -0.65, 0.42).normalize();
+  private readonly shoulderL = new THREE.Vector3(-SHOULDER_X, SHOULDER_Y, -0.03);
+  private readonly shoulderR = new THREE.Vector3(SHOULDER_X, SHOULDER_Y, 0.0);
+  private readonly poleL = new THREE.Vector3(-0.9, -0.55, 0.42).normalize();
+  private readonly poleR = new THREE.Vector3(0.9, -0.55, 0.42).normalize();
 
-  // Scratch vectors for IK, grip targets and debug only.
+  // Scratch vectors for IK and debug only.
   private readonly ikDir = new THREE.Vector3();
   private readonly ikPerp = new THREE.Vector3();
   private readonly ikElbow = new THREE.Vector3();
-  private readonly ikHand = new THREE.Vector3();
+  private readonly ikWrist = new THREE.Vector3();
+  private readonly ikGripDir = new THREE.Vector3();
   private readonly ikBone = new THREE.Vector3();
   private readonly gripRTarget = new THREE.Vector3();
   private readonly gripLTarget = new THREE.Vector3();
@@ -282,64 +351,112 @@ export class OperativeRig {
   private lastPlayerY = 0;
   private lastSimTime = -1;
 
+  private wasAir = false;
+  private landTimer = 0;
+
   private flashTimer = 0;
   private flashBase = 1;
   private flashRot = 0;
   private reachError = 0;
 
   constructor(politician: Politician) {
+    this.politician = politician;
     this.identity = identityFor(politician);
     this.teamHex = TEAM_HEX[politician.team];
+    const teamTint = this.identity.tie;
 
-    this.suitMat = new THREE.MeshLambertMaterial({
+    this.suitMat = new THREE.MeshStandardMaterial({
       color: SUIT_HEX,
-      emissive: 0x0e0c16,
-      emissiveIntensity: 0.55,
-      flatShading: true,
+      roughness: 0.88,
+      metalness: 0.0,
+      emissive: 0x0d101c,
+      emissiveIntensity: 0.35,
     });
-    this.lapelMat = new THREE.MeshLambertMaterial({
-      color: 0x322c43,
-      emissive: 0x0e0c16,
-      emissiveIntensity: 0.45,
-      flatShading: true,
+    this.lapelMat = new THREE.MeshStandardMaterial({
+      color: LAPEL_HEX,
+      roughness: 0.58,
+      metalness: 0.0,
+      emissive: 0x0f1220,
+      emissiveIntensity: 0.3,
     });
-    this.creamMat = new THREE.MeshLambertMaterial({ color: 0xf6eee0, flatShading: true });
-    this.shirtMat = new THREE.MeshLambertMaterial({
-      color: 0xfbf5e8,
-      emissive: 0x2a2418,
-      emissiveIntensity: 0.25,
-      flatShading: true,
+    this.shirtMat = new THREE.MeshStandardMaterial({
+      color: 0xf4edde,
+      roughness: 0.78,
+      metalness: 0.0,
       side: THREE.DoubleSide,
+      emissive: 0x2a2418,
+      emissiveIntensity: 0.3,
     });
-    this.inkMat = new THREE.MeshLambertMaterial({
-      color: 0x1b1420,
-      emissive: 0x090610,
-      emissiveIntensity: 0.4,
-      flatShading: true,
+    this.teamMat = new THREE.MeshStandardMaterial({
+      color: teamTint,
+      roughness: 0.42,
+      metalness: 0.0,
+      emissive: teamTint,
+      emissiveIntensity: 0.16,
     });
-    this.soleMat = new THREE.MeshLambertMaterial({ color: 0xe8dfcd, flatShading: true });
-    this.skinMat = new THREE.MeshLambertMaterial({
+    this.skinMat = new THREE.MeshStandardMaterial({
       color: this.identity.skin,
+      roughness: 0.64,
+      metalness: 0.0,
       emissive: this.identity.skin,
-      emissiveIntensity: 0.08,
-      flatShading: true,
+      emissiveIntensity: 0.05,
     });
-    this.hairMat = new THREE.MeshLambertMaterial({
+    this.hairMat = new THREE.MeshStandardMaterial({
       color: this.identity.hair,
-      flatShading: true,
+      roughness: 0.56,
+      metalness: 0.0,
     });
-    this.teamMat = new THREE.MeshLambertMaterial({
-      color: this.teamHex,
-      emissive: this.teamHex,
-      emissiveIntensity: 0.2,
-      flatShading: true,
+    this.shoeMat = new THREE.MeshStandardMaterial({
+      color: 0x1a1720,
+      roughness: 0.22,
+      metalness: 0.08,
+    });
+    this.inkMat = new THREE.MeshStandardMaterial({
+      color: 0x1a1624,
+      roughness: 0.48,
+      metalness: 0.1,
+    });
+    this.leatherMat = new THREE.MeshStandardMaterial({
+      color: 0x3a2a22,
+      roughness: 0.7,
+      metalness: 0.0,
+    });
+    this.eyeMat = new THREE.MeshStandardMaterial({
+      color: 0xf5f2ea,
+      roughness: 0.3,
+      metalness: 0.0,
+    });
+    this.lensMat = new THREE.MeshStandardMaterial({
+      color: 0x1d2c44,
+      roughness: 0.08,
+      metalness: 0.35,
+    });
+    this.creamMat = new THREE.MeshStandardMaterial({
+      color: 0xf3ead7,
+      roughness: 0.46,
+      metalness: 0.0,
+      emissive: 0x2a2418,
+      emissiveIntensity: 0.22,
+    });
+    this.darkMat = new THREE.MeshStandardMaterial({
+      color: 0x2b2a34,
+      roughness: 0.42,
+      metalness: 0.18,
+    });
+    this.orangeMat = new THREE.MeshStandardMaterial({
+      color: 0xff7a2e,
+      roughness: 0.46,
+      metalness: 0.0,
+      emissive: 0xff5a12,
+      emissiveIntensity: 0.22,
     });
 
     this.weaponRig.rotation.order = "YXZ";
-    this.upper.add(this.head, this.tie, this.weaponRig);
+    this.upper.add(this.hips, this.head, this.tie, this.weaponRig);
     this.root.add(this.upper);
 
     this.buildLegs();
+    this.buildPelvis();
     this.buildTorso();
     this.buildHead();
     this.buildArms();
@@ -351,56 +468,148 @@ export class OperativeRig {
     this.weaponModels[1].group.visible = false;
     this.flashMesh.position.copy(this.weaponModels[0].flashPos);
     this.flashMesh.visible = false;
+
+    // Nameplate billboard (kept outside root so the debug bounding box stays on the body).
+    this.nameplateCanvas = document.createElement("canvas");
+    this.nameplateCanvas.width = 512;
+    this.nameplateCanvas.height = 128;
+    this.nameplateTex = new THREE.CanvasTexture(this.nameplateCanvas);
+    this.nameplateTex.colorSpace = THREE.SRGBColorSpace;
+    this.nameplateTex.anisotropy = 4;
+    this.drawNameplate();
+    this.nameplate = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: this.nameplateTex,
+        transparent: true,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    );
+    this.nameplate.scale.set(1.34, 0.335, 1);
+    this.nameplate.position.set(0, 2.2, 0);
+    this.nameplate.renderOrder = 5;
+
+    // Neutral stance until the first update so the inspect stage never sees a T-pose frame.
+    this.applyNeutralPose();
   }
 
-  private makeMesh(geometry: THREE.BufferGeometry, material: THREE.Material): THREE.Mesh {
+  private drawNameplate(): void {
+    const ctx = this.nameplateCanvas.getContext("2d");
+    if (!ctx) return;
+    const teamColor = hex(this.teamHex);
+    ctx.clearRect(0, 0, 512, 128);
+    roundedRectPath(ctx, 8, 14, 496, 100, 50);
+    ctx.fillStyle = "rgba(246, 238, 224, 0.94)";
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = "rgba(36, 20, 35, 0.22)";
+    ctx.stroke();
+    ctx.fillStyle = teamColor;
+    ctx.beginPath();
+    ctx.arc(64, 64, 34, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#f6eee0";
+    ctx.font = '700 42px "Instrument Sans", Arial, sans-serif';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(this.politician.party, 64, 67);
+    ctx.fillStyle = "#241423";
+    ctx.font = 'italic 700 52px "Playfair Display", Georgia, serif';
+    ctx.textAlign = "left";
+    ctx.fillText(this.politician.lastName.toUpperCase(), 116, 69);
+  }
+
+  private makeMesh(geometry: THREE.BufferGeometry, material: THREE.Material, castShadow = true): THREE.Mesh {
     const mesh = new THREE.Mesh(geometry, material);
-    mesh.castShadow = true;
+    mesh.castShadow = castShadow;
     mesh.receiveShadow = true;
     return mesh;
   }
 
+  private addMerged(
+    parent: THREE.Object3D,
+    parts: THREE.BufferGeometry[],
+    material: THREE.Material,
+    castShadow = true,
+  ): THREE.Mesh {
+    const mesh = this.makeMesh(mergeParts(parts), material, castShadow);
+    parent.add(mesh);
+    return mesh;
+  }
+
   private buildLegs(): void {
-    const thighGeo = merged([
-      (() => {
-        const g = new THREE.CylinderGeometry(0.098, 0.08, THIGH + 0.03, 6);
-        g.scale(1, 1, 0.95);
-        g.translate(0, -(THIGH + 0.03) / 2 + 0.02, 0);
-        return g;
-      })(),
-    ]);
-    const shinGeo = merged([
-      (() => {
-        const g = new THREE.CylinderGeometry(0.08, 0.062, SHIN + 0.02, 6);
-        g.scale(1, 1, 0.95);
-        g.translate(0, -(SHIN + 0.02) / 2, 0);
-        return g;
-      })(),
-    ]);
-    const shoeGeo = merged([
-      box(0.175, 0.115, 0.32, 0, -0.0575, -0.06),
-      box(0.15, 0.085, 0.11, 0, -0.0, 0.055),
-    ]);
-    const soleGeo = merged([box(0.182, 0.03, 0.33, 0, -0.105, -0.06)]);
+    const thighParts: THREE.BufferGeometry[] = [
+      lathe(
+        [
+          [0.0, 0.03],
+          [0.082, 0.02],
+          [0.094, -0.02],
+          [0.09, -0.12],
+          [0.079, -0.28],
+          [0.068, -0.4],
+          [0.065, -0.45],
+          [0.04, -0.468],
+          [0.0, -0.468],
+        ],
+        12,
+        1,
+        1,
+        0.95,
+      ),
+      // Pressed trouser crease: a thin raised ridge that catches the key light.
+      rb(0.013, THIGH - 0.1, 0.012, 0.005, 0, -0.22, -0.083),
+    ];
+    const shinParts: THREE.BufferGeometry[] = [
+      lathe(
+        [
+          [0.0, 0.025],
+          [0.06, 0.02],
+          [0.067, -0.015],
+          [0.064, -0.12],
+          [0.055, -0.28],
+          [0.052, -0.375],
+          [0.058, -SHIN + 0.004],
+          [0.028, -SHIN - 0.008],
+          [0.0, -SHIN - 0.008],
+        ],
+        12,
+        1,
+        1,
+        0.95,
+      ),
+      // Knee filler sits mostly inside the trouser silhouette so the joint bends without a ball.
+      ellipsoid(0.058, 0, 0.008, 0.014, 0.95, 0.95, 0.78, 0, 0, 0, 12, 8),
+      rb(0.012, SHIN - 0.12, 0.011, 0.004, 0, -SHIN * 0.48, -0.056),
+    ];
+    const shoeParts: THREE.BufferGeometry[] = [
+      rb(0.1, 0.075, 0.255, 0.03, 0, -0.048, -0.066),
+      ellipsoid(0.046, 0, -0.05, -0.155, 1.04, 0.8, 1.3, 0, 0, 0, 12, 8),
+      rb(0.09, 0.105, 0.075, 0.022, 0, -0.036, 0.052),
+      cylY(0.043, 0.047, 0.085, 10, 0, -0.01, 0.018),
+    ];
+    const soleParts: THREE.BufferGeometry[] = [
+      rb(0.104, 0.022, 0.272, 0.008, 0, -0.084, -0.062),
+      rb(0.092, 0.022, 0.08, 0.006, 0, -0.084, 0.05),
+    ];
 
     for (const side of [-1, 1] as const) {
       const leg = side < 0 ? this.legL : this.legR;
       const knee = side < 0 ? this.kneeL : this.kneeR;
       const foot = side < 0 ? this.footL : this.footR;
 
-      leg.add(this.makeMesh(thighGeo.clone(), this.suitMat));
+      leg.add(this.makeMesh(mergeParts(thighParts.map((g) => g.clone())), this.suitMat));
       knee.position.y = -THIGH;
-      knee.add(this.makeMesh(shinGeo.clone(), this.suitMat));
+      knee.add(this.makeMesh(mergeParts(shinParts.map((g) => g.clone())), this.suitMat));
       foot.position.y = -SHIN;
-      foot.add(this.makeMesh(shoeGeo.clone(), this.inkMat));
-      foot.add(this.makeMesh(soleGeo.clone(), this.soleMat));
+      foot.add(this.makeMesh(mergeParts(shoeParts.map((g) => g.clone())), this.shoeMat));
+      foot.add(this.makeMesh(mergeParts(soleParts.map((g) => g.clone())), this.leatherMat));
       knee.add(foot);
       leg.add(knee);
       leg.position.set(side * LEG_X, HIP_Y, 0);
       this.root.add(leg);
 
-      for (const x of [-0.088, 0.088]) {
-        for (const z of [-0.222, 0.102]) {
+      for (const x of [-0.042, 0.042]) {
+        for (const z of [-0.185, 0.06]) {
           const marker = new THREE.Object3D();
           marker.position.set(x, -SHOE_H, z);
           foot.add(marker);
@@ -408,323 +617,606 @@ export class OperativeRig {
         }
       }
     }
-    thighGeo.dispose();
-    shinGeo.dispose();
-    shoeGeo.dispose();
-    soleGeo.dispose();
+    for (const g of [...thighParts, ...shinParts, ...shoeParts, ...soleParts]) g.dispose();
+  }
+
+  private buildPelvis(): void {
+    const pelvis = lathe(
+      [
+        [0.0, -0.09],
+        [0.146, -0.08],
+        [0.168, -0.04],
+        [0.17, 0.02],
+        [0.166, 0.07],
+        [0.12, 0.095],
+        [0.0, 0.1],
+      ],
+      14,
+      1,
+      1,
+      0.66,
+    );
+    this.hips.add(this.addMerged(this.hips, [pelvis], this.suitMat));
+    const belt = lathe(
+      [
+        [0.171, 0.028],
+        [0.177, 0.03],
+        [0.177, 0.062],
+        [0.171, 0.064],
+      ],
+      16,
+      1,
+      1,
+      0.67,
+    );
+    this.hips.add(this.addMerged(this.hips, [belt], this.leatherMat));
+    this.hips.add(
+      this.addMerged(this.hips, [rb(0.04, 0.034, 0.016, 0.006, 0, 0.046, -0.118)], this.inkMat),
+    );
+    this.hips.position.set(0, HIP_Y, 0);
+    this.root.add(this.hips);
   }
 
   private buildTorso(): void {
-    const jacket = new THREE.CylinderGeometry(0.31, 0.235, 0.5, 8);
-    jacket.rotateY(Math.PI / 8);
-    jacket.scale(1, 1, 0.68);
-    jacket.translate(0, 0.25, 0);
-    const hips = box(0.4, 0.15, 0.235, 0, 0, 0);
-    const torsoGeo = merged([jacket, hips]);
-    this.upper.add(this.makeMesh(torsoGeo, this.suitMat));
+    const jacket = lathe(
+      [
+        [0.0, -0.1],
+        [0.168, -0.09],
+        [0.2, -0.075],
+        [0.196, -0.04],
+        [0.179, 0.02],
+        [0.183, 0.12],
+        [0.205, 0.26],
+        [0.222, 0.38],
+        [0.226, 0.44],
+        [0.205, 0.5],
+        [0.15, 0.548],
+        [0.09, 0.578],
+        [0.0, 0.586],
+      ],
+      16,
+      1,
+      1,
+      0.64,
+    );
+    // Open-jacket wedge below the top button: trousers showing with a belt line.
+    const opening = new THREE.Shape();
+    opening.moveTo(-0.015, 0.272);
+    opening.lineTo(0.015, 0.272);
+    opening.lineTo(0.066, -0.086);
+    opening.lineTo(-0.066, -0.086);
+    opening.closePath();
+    const openingGeo = new THREE.ShapeGeometry(opening);
+    openingGeo.rotateY(Math.PI);
+    openingGeo.translate(0, 0, -0.139);
+    this.upper.add(
+      this.addMerged(
+        this.upper,
+        [
+          jacket,
+          openingGeo,
+          ellipsoid(0.083, -0.2, 0.5, 0.0, 1.08, 0.86, 0.96, 0, 0, 0, 14, 8),
+          ellipsoid(0.083, 0.2, 0.5, 0.0, 1.08, 0.86, 0.96, 0, 0, 0, 14, 8),
+        ],
+        this.suitMat,
+      ),
+    );
 
-    const lapelGeo = merged([
-      box(0.052, 0.25, 0.03, -0.078, 0.398, -0.2, TIE_BASE_PITCH, 0, 0.21),
-      box(0.052, 0.25, 0.03, 0.078, 0.398, -0.2, TIE_BASE_PITCH, 0, -0.21),
-    ]);
-    this.upper.add(this.makeMesh(lapelGeo, this.lapelMat));
+    // Lapels (notched), jacket front edges, breast pocket welt and hip pocket flaps.
+    const lapelShape = new THREE.Shape();
+    lapelShape.moveTo(0.012, 0.565);
+    lapelShape.lineTo(0.094, 0.535);
+    lapelShape.lineTo(0.132, 0.452);
+    lapelShape.lineTo(0.08, 0.46);
+    lapelShape.lineTo(0.102, 0.36);
+    lapelShape.lineTo(0.02, 0.268);
+    lapelShape.closePath();
+    const lapelR = new THREE.ExtrudeGeometry(lapelShape, {
+      depth: 0.012,
+      bevelEnabled: true,
+      bevelThickness: 0.004,
+      bevelSize: 0.004,
+      bevelSegments: 1,
+      steps: 1,
+      curveSegments: 4,
+    });
+    lapelR.translate(0, 0, -0.012);
+    const lapelL = lapelR.clone();
+    lapelL.scale(-1, 1, 1);
+    for (const g of [lapelR, lapelL]) {
+      g.rotateX(0.05);
+      g.translate(0, 0, -0.146);
+    }
+    void LAPEL_HEX;
+    this.upper.add(
+      this.addMerged(
+        this.upper,
+        [
+          lapelR,
+          lapelL,
+          rb(0.014, 0.34, 0.012, 0.004, 0.036, 0.088, -0.143, 0, 0, -0.115),
+          rb(0.014, 0.34, 0.012, 0.004, -0.036, 0.088, -0.143, 0, 0, 0.115),
+          rb(0.068, 0.013, 0.012, 0.004, 0.112, 0.365, -0.128, 0, -0.42, 0),
+          rb(0.104, 0.032, 0.014, 0.006, 0.122, 0.004, -0.1, 0, 0.44, 0),
+          rb(0.104, 0.032, 0.014, 0.006, -0.122, 0.004, -0.1, 0, -0.44, 0),
+        ],
+        this.lapelMat,
+      ),
+    );
 
+    // Shirt: chest V, collar band and spread collar points.
     const shirtShape = new THREE.Shape();
-    shirtShape.moveTo(-0.105, 0);
-    shirtShape.lineTo(0.105, 0);
-    shirtShape.lineTo(0.062, -0.15);
-    shirtShape.lineTo(0, -0.255);
-    shirtShape.lineTo(-0.062, -0.15);
+    shirtShape.moveTo(-0.064, 0.57);
+    shirtShape.lineTo(0.064, 0.57);
+    shirtShape.lineTo(0.016, 0.3);
+    shirtShape.lineTo(0.0, 0.262);
+    shirtShape.lineTo(-0.016, 0.3);
     shirtShape.closePath();
-    const shirtGeo = new THREE.ShapeGeometry(shirtShape);
-    shirtGeo.rotateY(Math.PI);
-    shirtGeo.rotateX(TIE_BASE_PITCH);
-    shirtGeo.translate(0, 0.5, -0.198);
-    this.upper.add(this.makeMesh(shirtGeo, this.shirtMat));
+    const shirtV = new THREE.ShapeGeometry(shirtShape);
+    shirtV.rotateY(Math.PI);
+    shirtV.translate(0, 0, -0.137);
+    const collarBand = lathe(
+      [
+        [0.075, 0.548],
+        [0.086, 0.552],
+        [0.086, 0.606],
+        [0.078, 0.614],
+      ],
+      14,
+      1,
+      1,
+      0.86,
+    );
+    collarBand.translate(0, 0, 0.012);
+    this.upper.add(
+      this.addMerged(
+        this.upper,
+        [
+          shirtV,
+          collarBand,
+          rb(0.05, 0.078, 0.014, 0.006, 0.043, 0.552, -0.105, 0.3, 0, -0.52),
+          rb(0.05, 0.078, 0.014, 0.006, -0.043, 0.552, -0.105, 0.3, 0, 0.52),
+        ],
+        this.shirtMat,
+      ),
+    );
 
-    const collarGeo = merged([cylY(0.132, 0.148, 0.065, 8, 0, 0.512, 0, 0.84, Math.PI / 8)]);
-    this.upper.add(this.makeMesh(collarGeo, this.creamMat));
+    // Belt strip + buckle + jacket buttons on the upper body (visible through the opening).
+    this.upper.add(
+      this.addMerged(
+        this.upper,
+        [rb(0.108, 0.032, 0.014, 0.005, 0, 0.04, -0.136), rb(0.108, 0.032, 0.014, 0.005, 0, -0.01, -0.13)],
+        this.leatherMat,
+      ),
+    );
+    this.upper.add(
+      this.addMerged(
+        this.upper,
+        [
+          rb(0.036, 0.03, 0.014, 0.006, 0, 0.04, -0.145),
+          cylX(0.013, 0.012, 10, 0.018, 0.253, -0.145),
+          cylX(0.013, 0.012, 10, 0.0, 0.152, -0.142),
+        ],
+        this.inkMat,
+        false,
+      ),
+    );
 
-    // Tie: knot, blade, pointed tip. Pivot sits at the collar.
-    this.tie.position.set(0, 0.486, -0.212);
-    const tieLen = this.identity.tieLength === "long" ? 0.34 : 0.24;
-    const tip = new THREE.ConeGeometry(0.06, 0.11, 4);
-    tip.scale(1, 1, 0.34);
-    tip.rotateX(Math.PI);
-    tip.translate(0, -0.07 - tieLen - 0.01, 0);
-    const tieGeo = merged([
-      box(0.088, 0.07, 0.042, 0, -0.035, 0),
-      box(0.078, tieLen, 0.032, 0, -0.07 - tieLen / 2, 0),
-      tip,
-    ]);
-    this.tie.add(this.makeMesh(tieGeo, this.teamMat));
+    // Lapel pin (team colour) on the wearer's left lapel.
+    this.upper.add(
+      this.addMerged(
+        this.upper,
+        [
+          cylZ(0.017, 0.017, 0.01, 12, -0.078, 0.455, -0.158),
+          cylZ(0.007, 0.007, 0.014, 8, -0.078, 0.455, -0.162),
+        ],
+        this.teamMat,
+        false,
+      ),
+    );
+
+    // Tie: knot, tapered blade with extrude bevel, pointed tip. Pivot at the collar.
+    this.tie.position.set(0, 0.548, -0.152);
+    const tieLen = this.identity.tieLength === "long" ? 0.37 : 0.265;
+    const bladeShape = new THREE.Shape();
+    bladeShape.moveTo(-0.03, -0.025);
+    bladeShape.lineTo(0.03, -0.025);
+    bladeShape.lineTo(0.046, -tieLen);
+    bladeShape.lineTo(0.0, -tieLen - 0.062);
+    bladeShape.lineTo(-0.046, -tieLen);
+    bladeShape.closePath();
+    const blade = new THREE.ExtrudeGeometry(bladeShape, {
+      depth: 0.012,
+      bevelEnabled: true,
+      bevelThickness: 0.004,
+      bevelSize: 0.004,
+      bevelSegments: 1,
+      steps: 1,
+    });
+    blade.translate(0, 0, -0.01);
+    const knot = rb(0.064, 0.06, 0.034, 0.012, 0, -0.006, 0.0);
+    this.tie.add(this.addMerged(this.tie, [knot, blade], this.teamMat));
     this.upper.add(this.tie);
   }
 
   private buildHead(): void {
-    this.head.position.y = HEAD_Y;
+    this.head.position.y = HEAD_PIVOT_Y;
+    const cy = HEAD_CENTER_Y;
 
-    const headSphere = new THREE.SphereGeometry(0.17, 8, 6);
-    headSphere.scale(0.94, 1, 0.94);
-    const nose = new THREE.ConeGeometry(0.042, 0.085, 4);
-    nose.rotateX(-Math.PI / 2);
-    nose.translate(0, -0.02, -0.185);
-    const neck = new THREE.CylinderGeometry(0.068, 0.082, 0.13, 8);
-    neck.translate(0, -0.15, 0.005);
-    const skinGeo = merged([
-      headSphere,
-      box(0.045, 0.075, 0.06, -0.162, -0.005, 0.015),
-      box(0.045, 0.075, 0.06, 0.162, -0.005, 0.015),
-      nose,
-      neck,
-    ]);
-    this.head.add(this.makeMesh(skinGeo, this.skinMat));
+    const neck = lathe(
+      [
+        [0.0, -0.135],
+        [0.06, -0.125],
+        [0.053, -0.06],
+        [0.052, 0.0],
+        [0.066, 0.036],
+        [0.0, 0.045],
+      ],
+      12,
+      1,
+      1,
+      0.95,
+    );
+    neck.translate(0, 0, 0.014);
+    this.head.add(
+      this.addMerged(
+        this.head,
+        [
+          neck,
+          ellipsoid(0.152, 0, cy, 0.004, 0.9, 1.02, 0.98, 0, 0, 0, 18, 14),
+          ellipsoid(0.115, 0, 0.05, -0.02, 0.86, 0.82, 0.92, 0, 0, 0, 16, 12),
+          ellipsoid(0.03, -0.137, 0.105, 0.02, 0.45, 1.05, 0.78, 0, 0, 0, 10, 8),
+          ellipsoid(0.03, 0.137, 0.105, 0.02, 0.45, 1.05, 0.78, 0, 0, 0, 10, 8),
+          ellipsoid(0.028, 0, 0.086, -0.15, 0.92, 1.25, 1.2, 0, 0, 0, 12, 8),
+          ellipsoid(0.016, 0, 0.108, -0.146, 1.0, 1.5, 0.9, 0, 0, 0, 10, 6),
+          ellipsoid(0.037, 0, -0.004, -0.104, 1.25, 0.8, 0.85, 0, 0, 0, 12, 8),
+        ],
+        this.skinMat,
+      ),
+    );
 
-    const faceParts: THREE.BufferGeometry[] = [
-      box(0.058, 0.017, 0.02, -0.062, 0.084, -0.142, 0, 0, 0.1),
-      box(0.058, 0.017, 0.02, 0.062, 0.084, -0.142, 0, 0, -0.1),
-      box(0.064, 0.02, 0.02, 0, -0.083, -0.146),
-      box(0.036, 0.017, 0.018, -0.048, -0.074, -0.144, 0, 0, -0.55),
-      box(0.036, 0.017, 0.018, 0.048, -0.074, -0.144, 0, 0, 0.55),
+    // Eyes: whites + dark irises. Brows, mouth and glasses frames go in their own meshes below.
+    this.head.add(
+      this.addMerged(
+        this.head,
+        [
+          ellipsoid(0.022, -0.054, 0.132, -0.125, 1, 0.74, 0.55, 0, 0, 0, 12, 8),
+          ellipsoid(0.022, 0.054, 0.132, -0.125, 1, 0.74, 0.55, 0, 0, 0, 12, 8),
+        ],
+        this.eyeMat,
+        false,
+      ),
+    );
+
+    const inkParts: THREE.BufferGeometry[] = [
+      ellipsoid(0.0115, -0.054, 0.131, -0.134, 1, 1, 0.6, 0, 0, 0, 10, 6),
+      ellipsoid(0.0115, 0.054, 0.131, -0.134, 1, 1, 0.6, 0, 0, 0, 10, 6),
+      // Mouth: a short line with slightly raised corners so it reads as a small smirk.
+      rb(0.036, 0.008, 0.012, 0.004, 0, 0.014, -0.126),
+      rb(0.016, 0.007, 0.012, 0.0035, -0.026, 0.018, -0.124, 0, 0, 0.35),
+      rb(0.016, 0.007, 0.012, 0.0035, 0.026, 0.018, -0.124, 0, 0, -0.35),
     ];
+    const lensParts: THREE.BufferGeometry[] = [];
     if (this.identity.shades) {
-      faceParts.push(
-        box(0.086, 0.05, 0.03, -0.066, 0.028, -0.153),
-        box(0.086, 0.05, 0.03, 0.066, 0.028, -0.153),
-        box(0.05, 0.016, 0.026, 0, 0.036, -0.158),
-        box(0.016, 0.022, 0.14, -0.152, 0.03, -0.075),
-        box(0.016, 0.022, 0.14, 0.152, 0.03, -0.075),
+      inkParts.push(
+        rb(0.15, 0.009, 0.012, 0.004, 0, 0.156, -0.136),
+        rb(0.026, 0.008, 0.012, 0.003, 0, 0.136, -0.142),
+        rb(0.06, 0.008, 0.012, 0.003, -0.056, 0.111, -0.138),
+        rb(0.06, 0.008, 0.012, 0.003, 0.056, 0.111, -0.138),
+        rb(0.009, 0.01, 0.135, 0.004, -0.095, 0.136, -0.07),
+        rb(0.009, 0.01, 0.135, 0.004, 0.095, 0.136, -0.07),
       );
-    } else {
-      faceParts.push(
-        box(0.032, 0.05, 0.022, -0.06, 0.025, -0.151),
-        box(0.032, 0.05, 0.022, 0.06, 0.025, -0.151),
+      lensParts.push(
+        rb(0.059, 0.042, 0.01, 0.014, -0.056, 0.132, -0.14),
+        rb(0.059, 0.042, 0.01, 0.014, 0.056, 0.132, -0.14),
       );
     }
-    this.head.add(this.makeMesh(merged(faceParts), this.inkMat));
+    this.head.add(this.addMerged(this.head, inkParts, this.inkMat, false));
+    if (lensParts.length) this.head.add(this.addMerged(this.head, lensParts, this.lensMat, false));
 
-    // Hair: a closed low-poly cap plus style blocks, so every style reads from behind.
-    const hairParts: THREE.BufferGeometry[] = [];
-    const cap = new THREE.SphereGeometry(0.18, 8, 5);
-    cap.scale(0.96, 0.66, 0.94);
-    cap.translate(0, 0.082, 0.02);
-    hairParts.push(cap);
+    // Hair: a closed cap per style plus brows, so every style reads from behind too.
     const style = this.identity.hairStyle;
+    const hairParts: THREE.BufferGeometry[] = [];
+    const browTilt = style === "sweep" ? 0.16 : 0.1;
+    hairParts.push(
+      rb(0.064, 0.016, 0.018, 0.008, -0.057, 0.168, -0.129, 0, 0, browTilt),
+      rb(0.064, 0.016, 0.018, 0.008, 0.057, 0.168, -0.129, 0, 0, -browTilt),
+    );
     if (style === "sweep") {
       hairParts.push(
-        box(0.29, 0.085, 0.16, 0.03, 0.178, -0.075, 0.12, 0, -0.24),
-        box(0.17, 0.06, 0.13, -0.055, 0.198, -0.05, 0.06, 0.15, -0.42),
-        box(0.028, 0.085, 0.055, -0.148, 0.015, -0.02),
-        box(0.028, 0.085, 0.055, 0.148, 0.015, -0.02),
+        ellipsoid(0.16, 0, 0.192, 0.02, 0.975, 0.71, 1.03, 0, 0, 0, 16, 10),
+        // Big swept-back quiff: deeply overlapped volumes swept up and toward the wearer's left.
+        ellipsoid(0.09, -0.012, 0.252, -0.058, 1.2, 0.64, 1.0, -0.2, 0, 0.16, 16, 10),
+        ellipsoid(0.066, -0.076, 0.258, -0.02, 1.0, 0.52, 0.92, -0.1, 0, 0.32, 14, 8),
+        ellipsoid(0.075, 0.034, 0.232, 0.082, 1.12, 0.68, 0.92, 0, 0, 0, 14, 8),
+        rb(0.022, 0.085, 0.05, 0.01, -0.132, 0.128, -0.012),
+        rb(0.022, 0.085, 0.05, 0.01, 0.132, 0.128, -0.012),
       );
     } else if (style === "crop") {
       hairParts.push(
-        box(0.275, 0.075, 0.25, 0, 0.178, 0.012),
-        box(0.235, 0.05, 0.05, 0, 0.152, -0.112),
-        box(0.028, 0.075, 0.05, -0.15, 0.02, -0.02),
-        box(0.028, 0.075, 0.05, 0.15, 0.02, -0.02),
+        ellipsoid(0.159, 0, 0.192, 0.024, 0.94, 0.66, 0.99, 0, 0, 0, 16, 10),
+        ellipsoid(0.115, 0, 0.232, 0.004, 1.12, 0.42, 1.06, 0, 0, 0, 14, 8),
+        ellipsoid(0.062, 0, 0.208, -0.094, 1.65, 0.4, 0.55, 0.25, 0, 0, 14, 8),
+        rb(0.02, 0.065, 0.045, 0.008, -0.134, 0.13, -0.005),
+        rb(0.02, 0.065, 0.045, 0.008, 0.134, 0.13, -0.005),
       );
     } else if (style === "white") {
       hairParts.push(
-        box(0.29, 0.135, 0.115, 0, 0.106, 0.105, 0.1, 0, 0),
-        box(0.255, 0.065, 0.17, 0.015, 0.196, -0.02, 0.08, 0, 0.08),
-        box(0.055, 0.115, 0.16, -0.14, 0.076, 0.035),
-        box(0.055, 0.115, 0.16, 0.14, 0.076, 0.035),
-        box(0.026, 0.08, 0.05, -0.15, 0.0, -0.02),
-        box(0.026, 0.08, 0.05, 0.15, 0.0, -0.02),
+        ellipsoid(0.162, 0, 0.192, 0.026, 0.98, 0.75, 1.02, 0, 0, 0, 16, 10),
+        ellipsoid(0.088, 0.012, 0.248, -0.03, 1.18, 0.56, 0.95, -0.12, 0, -0.06, 14, 8),
+        ellipsoid(0.055, -0.134, 0.17, 0.03, 0.6, 0.95, 1.0, 0, 0, 0, 10, 8),
+        ellipsoid(0.055, 0.134, 0.17, 0.03, 0.6, 0.95, 1.0, 0, 0, 0, 10, 8),
+        ellipsoid(0.07, 0, 0.15, 0.115, 1.2, 0.8, 0.8, 0, 0, 0, 12, 8),
       );
     } else {
       hairParts.push(
-        box(0.25, 0.065, 0.235, 0, 0.178, 0.0, -0.04, 0, 0),
-        box(0.215, 0.05, 0.05, 0, 0.162, -0.105, -0.04, 0, 0),
-        box(0.026, 0.075, 0.05, -0.15, 0.018, -0.02),
-        box(0.026, 0.075, 0.05, 0.15, 0.018, -0.02),
+        ellipsoid(0.16, 0, 0.194, 0.022, 0.95, 0.68, 1.01, 0, 0, 0, 16, 10),
+        ellipsoid(0.06, 0, 0.226, -0.09, 1.75, 0.42, 0.55, 0.25, 0, 0, 14, 8),
+        rb(0.02, 0.07, 0.045, 0.008, -0.134, 0.13, -0.005),
+        rb(0.02, 0.07, 0.045, 0.008, 0.134, 0.13, -0.005),
       );
     }
-    this.head.add(this.makeMesh(merged(hairParts), this.hairMat));
+    this.head.add(this.addMerged(this.head, hairParts, this.hairMat));
     this.upper.add(this.head);
   }
 
   private buildArms(): void {
-    const sleeveGeo = merged([
-      (() => {
-        const g = new THREE.CylinderGeometry(0.056, 0.074, UPPER_ARM, 6);
-        g.scale(1, 1, 0.95);
-        g.translate(0, UPPER_ARM / 2, 0);
-        return g;
-      })(),
-      (() => {
-        const g = new THREE.SphereGeometry(0.078, 6, 4);
-        g.translate(0, 0.01, 0);
-        return g;
-      })(),
-    ]);
-    const foreSleeveGeo = merged([
-      (() => {
-        const g = new THREE.CylinderGeometry(0.05, 0.058, FOREARM, 6);
-        g.translate(0, FOREARM / 2, 0);
-        return g;
-      })(),
-    ]);
-    const cuffGeo = merged([cylY(0.064, 0.064, 0.05, 6, 0, FOREARM - 0.022, 0)]);
-    const handGeo = merged([
-      (() => {
-        const g = new THREE.SphereGeometry(0.058, 6, 4);
-        g.scale(0.92, 1.0, 1.12);
-        g.translate(0, FOREARM + 0.018, 0);
-        return g;
-      })(),
-    ]);
-    const armbandGeo = merged([cylY(0.073, 0.073, 0.085, 6, 0, 0.15, 0)]);
+    const upperParts: THREE.BufferGeometry[] = [
+      lathe(
+        [
+          [0.0, -0.025],
+          [0.06, -0.016],
+          [0.079, 0.02],
+          [0.078, 0.06],
+          [0.068, 0.14],
+          [0.06, 0.23],
+          [0.057, UPPER_ARM],
+          [0.0, UPPER_ARM],
+        ],
+        12,
+      ),
+      ellipsoid(0.076, 0, 0.004, 0, 1.02, 0.84, 0.92, 0, 0, 0, 14, 8),
+    ];
+    const foreParts: THREE.BufferGeometry[] = [
+      lathe(
+        [
+          [0.0, 0.0],
+          [0.06, -0.006],
+          [0.061, 0.03],
+          [0.054, 0.12],
+          [0.047, 0.21],
+          [0.045, 0.245],
+          [0.0, 0.245],
+        ],
+        12,
+      ),
+    ];
+    const cuffParts: THREE.BufferGeometry[] = [cylY(0.043, 0.041, 0.036, 12, 0, 0.262, 0)];
 
     for (const side of [-1, 1] as const) {
       const upperArm = side < 0 ? this.upperArmL : this.upperArmR;
       const foreArm = side < 0 ? this.foreArmL : this.foreArmR;
-      upperArm.add(this.makeMesh(sleeveGeo.clone(), this.suitMat));
-      if (side > 0) upperArm.add(this.makeMesh(armbandGeo.clone(), this.teamMat));
-      foreArm.add(this.makeMesh(foreSleeveGeo.clone(), this.suitMat));
-      foreArm.add(this.makeMesh(cuffGeo.clone(), this.creamMat));
-      foreArm.add(this.makeMesh(handGeo.clone(), this.skinMat));
+      upperArm.add(this.makeMesh(mergeParts(upperParts.map((g) => g.clone())), this.suitMat));
+      if (side < 0) {
+        // Team armband on the wearer's left sleeve.
+        upperArm.add(
+          this.makeMesh(mergeParts([cylY(0.0735, 0.076, 0.072, 12, 0, 0.14, 0)]), this.teamMat, false),
+        );
+      }
+      foreArm.add(this.makeMesh(mergeParts(foreParts.map((g) => g.clone())), this.suitMat));
+      foreArm.add(this.makeMesh(mergeParts(cuffParts.map((g) => g.clone())), this.shirtMat, false));
+
+      // Hand: wrist, palm, four curled finger forms and a thumb wrapping the grip.
+      const handParts: THREE.BufferGeometry[] = [
+        cylY(0.029, 0.032, 0.055, 10, 0, 0.293, 0),
+        rb(0.08, 0.094, 0.068, 0.026, 0, 0.345, -0.004),
+        rb(0.026, 0.056, 0.03, 0.012, -side * 0.04, 0.352, -0.032, 0.4, 0, side * 0.55),
+      ];
+      for (let i = 0; i < 4; i++) {
+        const fx = -0.0285 + i * 0.019;
+        handParts.push(
+          rb(0.0165, 0.044, 0.036, 0.007, fx, 0.374, -0.034, -0.35),
+          rb(0.0165, 0.03, 0.03, 0.006, fx, 0.347, -0.05, 0.25),
+        );
+      }
+      foreArm.add(this.makeMesh(mergeParts(handParts), this.skinMat));
       this.upper.add(upperArm, foreArm);
     }
-    sleeveGeo.dispose();
-    foreSleeveGeo.dispose();
-    cuffGeo.dispose();
-    handGeo.dispose();
-    armbandGeo.dispose();
+    for (const g of [...upperParts, ...foreParts, ...cuffParts]) g.dispose();
   }
 
   private buildWeapon(slot: 0 | 1): WeaponModel {
     const cream: THREE.BufferGeometry[] = [];
-    const ink: THREE.BufferGeometry[] = [];
+    const dark: THREE.BufferGeometry[] = [];
     const team: THREE.BufferGeometry[] = [];
+    const orange: THREE.BufferGeometry[] = [];
+    const magCream: THREE.BufferGeometry[] = [];
+    const magTeam: THREE.BufferGeometry[] = [];
+    const magDark: THREE.BufferGeometry[] = [];
+
+    let id: WeaponId;
+    let flashPos: THREE.Vector3;
+    let gripR: THREE.Vector3;
+    let gripL: THREE.Vector3;
+    let magPos: THREE.Vector3;
+    let magRotX: number;
 
     if (slot === 0) {
-      // Talking Point Rifle: cream carbine with a team-color magazine and accents.
+      // Talking Point Rifle: cream foam carbine, all panels beveled.
+      id = "rifle";
       cream.push(
-        box(0.086, 0.13, 0.3, 0, 0.035, -0.055),
-        box(0.076, 0.086, 0.25, 0, 0.036, -0.33),
-        box(0.068, 0.105, 0.17, 0, 0.015, 0.175),
-        box(0.062, 0.064, 0.115, 0, 0.155, -0.035),
-        box(0.066, 0.028, 0.105, 0, -0.168, -0.092, 0.2, 0, 0),
-        cylZ(0.044, 0.038, 0.1, 8, 0, 0.04, -0.655),
+        rb(0.072, 0.112, 0.32, 0.02, 0, 0.035, -0.06),
+        rb(0.058, 0.1, 0.22, 0.022, 0, 0.004, 0.235, -0.06),
+        rb(0.05, 0.036, 0.16, 0.014, 0, 0.068, 0.22),
+        rb(0.062, 0.082, 0.27, 0.02, 0, 0.04, -0.37),
+        cylZ(0.028, 0.028, 0.045, 12, 0, 0.04, -0.532),
+        rb(0.04, 0.08, 0.046, 0.014, 0, -0.032, -0.4, 0.14),
+        rb(0.042, 0.036, 0.11, 0.012, 0, 0.116, -0.1),
       );
-      ink.push(
-        box(0.05, 0.03, 0.24, 0, 0.093, -0.33),
-        box(0.046, 0.026, 0.27, 0, 0.112, -0.04),
-        box(0.048, 0.042, 0.02, 0, 0.158, -0.094),
-        box(0.05, 0.04, 0.018, 0, 0.158, 0.024),
-        box(0.076, 0.145, 0.032, 0, 0.005, 0.268),
-        box(0.074, 0.048, 0.145, 0, 0.083, 0.175),
-        box(0.052, 0.115, 0.065, 0, -0.075, 0.055, -0.22, 0, 0),
-        box(0.05, 0.085, 0.055, 0, -0.02, -0.34, -0.1, 0, 0),
-        box(0.018, 0.022, 0.07, 0, -0.038, 0.0),
-        cylZ(0.024, 0.026, 0.21, 8, 0, 0.04, -0.55),
-        cylZ(0.024, 0.024, 0.03, 8, 0, 0.04, -0.706),
+      dark.push(
+        rb(0.048, 0.028, 0.47, 0.008, 0, 0.108, -0.12),
+        rb(0.064, 0.122, 0.032, 0.012, 0, -0.002, 0.352),
+        rb(0.05, 0.13, 0.062, 0.02, 0, -0.078, 0.078, 0.32),
+        rb(0.018, 0.012, 0.095, 0.005, 0, -0.052, 0.004),
+        rb(0.018, 0.052, 0.012, 0.005, 0, -0.028, -0.04),
+        rb(0.013, 0.036, 0.013, 0.005, 0, -0.036, 0.006, -0.2),
+        cylZ(0.018, 0.018, 0.27, 12, 0, 0.04, -0.63),
+        cylZ(0.011, 0.011, 0.2, 8, 0, 0.012, -0.55),
+        cylZ(0.027, 0.027, 0.024, 12, 0, 0.04, -0.749),
+        rb(0.068, 0.014, 0.048, 0.005, 0, 0.04, -0.31),
+        rb(0.068, 0.014, 0.048, 0.005, 0, 0.04, -0.37),
+        rb(0.068, 0.014, 0.048, 0.005, 0, 0.04, -0.43),
+        rb(0.014, 0.04, 0.09, 0.005, 0.037, 0.052, -0.075),
+        rb(0.022, 0.02, 0.06, 0.007, 0.046, 0.078, -0.185),
+        cylX(0.011, 0.012, 8, -0.037, 0.048, -0.02),
+        cylX(0.011, 0.012, 8, -0.037, 0.048, 0.115),
+        rb(0.03, 0.032, 0.02, 0.007, 0, 0.142, -0.05),
+        rb(0.012, 0.03, 0.012, 0.005, 0, 0.14, -0.146),
+        rb(0.032, 0.026, 0.006, 0.004, 0, 0.142, -0.1),
       );
       team.push(
-        cylZ(0.046, 0.046, 0.032, 8, 0, 0.04, -0.588),
-        box(0.073, 0.032, 0.06, 0, 0.015, 0.215),
-        box(0.092, 0.034, 0.075, 0, 0.04, -0.17),
-        box(0.082, 0.03, 0.16, 0, 0.065, -0.34),
-        box(0.058, 0.165, 0.095, 0, -0.085, -0.075, 0.2, 0, 0),
+        rb(0.068, 0.026, 0.16, 0.009, 0, 0.058, -0.37),
+        rb(0.063, 0.024, 0.05, 0.009, 0, 0.032, 0.285),
+        rb(0.077, 0.032, 0.05, 0.009, 0, 0.066, -0.15),
+        ellipsoid(0.007, 0, 0.144, -0.156, 1, 1, 0.5, 0, 0, 0, 8, 6),
       );
+      orange.push(
+        cylZ(0.025, 0.025, 0.07, 12, 0, 0.04, -0.792),
+        cylZ(0.029, 0.029, 0.016, 12, 0, 0.04, -0.826),
+        ellipsoid(0.008, 0, 0.126, -0.5, 1, 1, 1, 0, 0, 0, 8, 6),
+      );
+      magCream.push(rb(0.044, 0.165, 0.085, 0.014, 0, 0, 0));
+      magTeam.push(rb(0.047, 0.03, 0.088, 0.01, 0, 0.012, 0));
+      magDark.push(rb(0.049, 0.024, 0.09, 0.008, 0, -0.088, 0));
+      flashPos = new THREE.Vector3(0, 0.04, -0.88);
+      gripR = new THREE.Vector3(0, -0.062, 0.086);
+      gripL = new THREE.Vector3(0, -0.036, -0.37);
+      magPos = new THREE.Vector3(0, -0.11, -0.086);
+      magRotX = 0.22;
     } else {
-      // Wave Scattergun: short, chunky pump blaster with a wide choke.
+      // Wave Scattergun: chunky cream pump blaster with a wide orange-tipped choke.
+      id = "scattergun";
       cream.push(
-        box(0.105, 0.135, 0.22, 0, 0.03, 0.0),
-        box(0.11, 0.115, 0.36, 0, 0.045, -0.29),
-        box(0.085, 0.12, 0.18, 0, 0.005, 0.19),
-        box(0.13, 0.128, 0.035, 0, 0.045, -0.478),
-        box(0.1, 0.1, 0.014, 0, 0.045, -0.5),
-        box(0.088, 0.045, 0.13, 0, 0.075, 0.19),
-        box(0.026, 0.03, 0.03, 0, 0.118, -0.43),
+        rb(0.082, 0.122, 0.26, 0.024, 0, 0.024, -0.04),
+        rb(0.07, 0.076, 0.28, 0.022, 0, 0.06, -0.34),
+        rb(0.082, 0.078, 0.16, 0.022, 0, 0.004, -0.3),
+        rb(0.062, 0.116, 0.24, 0.024, 0, 0.0, 0.22, -0.1),
+        rb(0.05, 0.034, 0.15, 0.014, 0, 0.07, 0.2),
       );
-      ink.push(
-        box(0.14, 0.14, 0.075, 0, 0.045, -0.488),
-        box(0.07, 0.07, 0.02, 0, 0.045, -0.532),
-        box(0.09, 0.15, 0.035, 0, 0.0, 0.288),
-        box(0.055, 0.12, 0.07, 0, -0.075, 0.06, -0.22, 0, 0),
-        box(0.04, 0.03, 0.07, 0, 0.115, -0.09),
-        box(0.02, 0.04, 0.08, 0.053, 0.04, 0.0),
+      dark.push(
+        cylZ(0.026, 0.026, 0.43, 14, 0, 0.06, -0.4),
+        cylZ(0.019, 0.019, 0.3, 10, 0, 0.012, -0.34),
+        cylZ(0.022, 0.022, 0.02, 10, 0, 0.012, -0.492),
+        rb(0.066, 0.13, 0.032, 0.012, 0, -0.012, 0.346),
+        rb(0.05, 0.13, 0.062, 0.02, 0, -0.08, 0.078, 0.32),
+        rb(0.02, 0.013, 0.095, 0.005, 0, -0.054, 0.0),
+        rb(0.02, 0.055, 0.013, 0.005, 0, -0.028, -0.044),
+        rb(0.013, 0.036, 0.013, 0.005, 0, -0.038, 0.004, -0.2),
+        rb(0.032, 0.02, 0.4, 0.006, 0, 0.108, -0.2),
+        rb(0.012, 0.03, 0.014, 0.005, -0.02, 0.13, -0.055),
+        rb(0.012, 0.03, 0.014, 0.005, 0.02, 0.13, -0.055),
+        rb(0.052, 0.012, 0.014, 0.005, 0, 0.152, -0.055),
+        rb(0.074, 0.012, 0.036, 0.005, 0, 0.06, -0.26),
+        rb(0.074, 0.012, 0.036, 0.005, 0, 0.06, -0.32),
+        rb(0.074, 0.012, 0.036, 0.005, 0, 0.06, -0.38),
+        rb(0.086, 0.012, 0.03, 0.005, 0, 0.004, -0.28),
+        rb(0.086, 0.012, 0.03, 0.005, 0, 0.004, -0.34),
+        rb(0.014, 0.045, 0.085, 0.005, 0.042, 0.045, -0.07),
+        cylZ(0.031, 0.031, 0.02, 12, 0, 0.06, -0.59),
       );
       team.push(
-        box(0.118, 0.125, 0.075, 0, 0.045, -0.34),
-        box(0.098, 0.07, 0.15, 0, -0.035, -0.3),
-        box(0.104, 0.076, 0.02, 0, -0.035, -0.245),
-        box(0.104, 0.076, 0.02, 0, -0.035, -0.3),
-        box(0.104, 0.076, 0.02, 0, -0.035, -0.355),
-        box(0.112, 0.055, 0.13, 0, 0.045, 0.0),
-        box(0.03, 0.03, 0.03, 0, 0.14, -0.09),
+        rb(0.088, 0.042, 0.12, 0.01, 0, 0.04, -0.04),
+        rb(0.088, 0.03, 0.05, 0.01, 0, 0.004, -0.24),
+        rb(0.067, 0.026, 0.05, 0.009, 0, 0.03, 0.27),
+        cylY(0.013, 0.013, 0.052, 10, -0.052, 0.036, 0.0),
+        cylY(0.013, 0.013, 0.052, 10, -0.052, 0.036, 0.034),
+        cylY(0.013, 0.013, 0.052, 10, -0.052, 0.036, 0.068),
       );
+      orange.push(
+        cylZ(0.031, 0.031, 0.075, 14, 0, 0.06, -0.642),
+        cylZ(0.036, 0.036, 0.018, 14, 0, 0.06, -0.684),
+        ellipsoid(0.009, 0, 0.124, -0.5, 1, 1, 1, 0, 0, 0, 8, 6),
+        cylY(0.014, 0.014, 0.012, 10, -0.052, 0.013, 0.0),
+        cylY(0.014, 0.014, 0.012, 10, -0.052, 0.013, 0.034),
+        cylY(0.014, 0.014, 0.012, 10, -0.052, 0.013, 0.068),
+      );
+      magCream.push(rb(0.052, 0.15, 0.095, 0.014, 0, 0, 0));
+      magTeam.push(rb(0.055, 0.028, 0.098, 0.01, 0, 0.012, 0));
+      magDark.push(rb(0.057, 0.024, 0.1, 0.008, 0, -0.08, 0));
+      flashPos = new THREE.Vector3(0, 0.06, -0.74);
+      gripR = new THREE.Vector3(0, -0.064, 0.086);
+      gripL = new THREE.Vector3(0, -0.002, -0.3);
+      magPos = new THREE.Vector3(0, -0.1, -0.065);
+      magRotX = 0.16;
     }
 
-    // Slightly oversized so both blasters read at over-the-shoulder distance.
-    const scale = 1.1;
-    const visual = new THREE.Group();
-    visual.scale.setScalar(scale);
-    visual.add(this.makeMesh(merged(cream), this.creamMat));
-    visual.add(this.makeMesh(merged(ink), this.inkMat));
-    visual.add(this.makeMesh(merged(team), this.teamMat));
     const group = new THREE.Group();
-    group.add(visual);
+    group.add(this.makeMesh(mergeParts(cream), this.creamMat));
+    group.add(this.makeMesh(mergeParts(dark), this.darkMat));
+    group.add(this.makeMesh(mergeParts(team), this.teamMat));
+    group.add(this.makeMesh(mergeParts(orange), this.orangeMat));
 
-    if (slot === 0) {
-      return {
-        id: "rifle",
-        group,
-        flashPos: new THREE.Vector3(0, 0.044, -0.836),
-        gripR: new THREE.Vector3(0, -0.022, 0.0605),
-        gripL: new THREE.Vector3(0, -0.055, -0.374),
-        magPos: new THREE.Vector3(0, -0.143, -0.077),
-      };
-    }
-    return {
-      id: "scattergun",
-      group,
-      flashPos: new THREE.Vector3(0, 0.0495, -0.627),
-      gripR: new THREE.Vector3(0, -0.022, 0.0605),
-      gripL: new THREE.Vector3(0, -0.055, -0.33),
-      magPos: new THREE.Vector3(0, -0.044, 0.0),
+    // Detachable magazine (separate group so the reload can slide it out and a fresh one in).
+    const buildMag = (): THREE.Group => {
+      const mag = new THREE.Group();
+      mag.add(this.makeMesh(mergeParts(magCream.map((g) => g.clone())), this.creamMat, false));
+      mag.add(this.makeMesh(mergeParts(magTeam.map((g) => g.clone())), this.teamMat, false));
+      mag.add(this.makeMesh(mergeParts(magDark.map((g) => g.clone())), this.darkMat, false));
+      return mag;
     };
+    const mag = buildMag();
+    const spareMag = buildMag();
+    spareMag.visible = false;
+    group.add(mag, spareMag);
+    for (const g of [...cream, ...dark, ...team, ...orange, ...magCream, ...magTeam, ...magDark]) g.dispose();
+
+    return { id, group, flashPos, gripR, gripL, magPos, magRotX, mag, spareMag };
   }
 
   private makeFlash(): THREE.Mesh {
-    const long = new THREE.ConeGeometry(0.17, 0.64, 5);
-    long.rotateX(-Math.PI / 2);
-    long.translate(0, 0, -0.16);
-    const sideA = new THREE.ConeGeometry(0.06, 0.24, 4);
-    sideA.rotateZ(-Math.PI / 2);
-    sideA.translate(0.08, 0, -0.08);
-    const sideB = new THREE.ConeGeometry(0.06, 0.24, 4);
-    sideB.rotateZ(Math.PI / 2);
-    sideB.translate(-0.08, 0, -0.08);
-    const geo = merged([long, sideA, sideB]);
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0xffe3ad,
-      transparent: true,
-      opacity: 0.95,
-      depthWrite: false,
-      toneMapped: false,
-    });
-    const mesh = new THREE.Mesh(geo, mat);
+    // Confetti puff instead of fire: a cluster of small coloured paper cones at the muzzle.
+    const palette = [0xf6eee0, this.teamHex, 0xff8a3a, 0xf6eee0, 0xffd9a6, this.teamHex];
+    const parts: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < 12; i++) {
+      const g = new THREE.ConeGeometry(0.03 + (i % 3) * 0.008, 0.1 + (i % 2) * 0.05, 4);
+      g.rotateX(-Math.PI / 2 + ((i % 5) - 2) * 0.16);
+      g.rotateY(((i * 2.4) % 5 - 2) * 0.22);
+      g.translate(((i % 4) - 1.5) * 0.035, ((i % 3) - 1) * 0.03, -0.02 - (i % 3) * 0.075);
+      const ng = g.index ? g.toNonIndexed() : g;
+      if (ng !== g) g.dispose();
+      if (ng.getAttribute("uv")) ng.deleteAttribute("uv");
+      const c = new THREE.Color(palette[i % palette.length]);
+      const count = ng.getAttribute("position").count;
+      const colors = new Float32Array(count * 3);
+      for (let k = 0; k < count; k++) {
+        colors[k * 3] = c.r;
+        colors[k * 3 + 1] = c.g;
+        colors[k * 3 + 2] = c.b;
+      }
+      ng.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+      parts.push(ng);
+    }
+    const geo = mergeGeometries(parts, false);
+    for (const p of parts) p.dispose();
+    if (!geo) throw new Error("Could not build confetti puff.");
+    const mesh = new THREE.Mesh(
+      geo,
+      new THREE.MeshBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      }),
+    );
     mesh.castShadow = false;
     mesh.receiveShadow = false;
     mesh.renderOrder = 4;
     return mesh;
   }
 
-  flashMuzzle(weapon: WeaponId): void {
-    const model = this.weaponModels[weapon === "rifle" ? 0 : 1];
-    this.flashMesh.position.copy(model.flashPos);
-    this.flashTimer = 0.06;
-    this.flashBase = 0.86 + Math.random() * 0.34;
-    this.flashRot = Math.random() * Math.PI * 2;
-    this.flashMesh.visible = true;
-    this.flashMesh.rotation.z = this.flashRot;
-    this.flashMesh.scale.setScalar(this.flashBase * 1.1);
-  }
-
+  /** Two-bone arm IK. The grip target is the palm centre; the wrist sits HAND_REACH back along the arm. */
   private solveArm(
     upperArm: THREE.Group,
     foreArm: THREE.Group,
@@ -732,7 +1224,17 @@ export class OperativeRig {
     target: THREE.Vector3,
     pole: THREE.Vector3,
   ): void {
-    const dir = this.ikDir.subVectors(target, shoulder);
+    const toGrip = this.ikGripDir.subVectors(target, shoulder);
+    let gripDist = toGrip.length();
+    if (gripDist < 1e-4) {
+      toGrip.set(0, -1, 0);
+      gripDist = 1e-4;
+    } else {
+      toGrip.multiplyScalar(1 / gripDist);
+    }
+    this.ikWrist.copy(target).addScaledVector(toGrip, -HAND_REACH);
+
+    const dir = this.ikDir.subVectors(this.ikWrist, shoulder);
     let dist = dir.length();
     if (dist < 1e-4) {
       dir.set(0, -1, 0);
@@ -740,7 +1242,7 @@ export class OperativeRig {
     } else {
       dir.multiplyScalar(1 / dist);
     }
-    const maxReach = UPPER_ARM + FOREARM - 0.006;
+    const maxReach = UPPER_ARM + FOREARM - 0.004;
     if (dist > maxReach) {
       this.reachError = Math.max(this.reachError, dist - maxReach);
       dist = maxReach;
@@ -752,23 +1254,47 @@ export class OperativeRig {
     );
     const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
     const perp = this.ikPerp.copy(pole).addScaledVector(dir, -pole.dot(dir));
-    if (perp.lengthSq() < 1e-6) {
-      perp.set(0, -1, 0).addScaledVector(dir, dir.y);
-    }
+    if (perp.lengthSq() < 1e-6) perp.set(0, -1, 0).addScaledVector(dir, dir.y);
     perp.normalize();
     const elbow = this.ikElbow
       .copy(shoulder)
       .addScaledVector(dir, UPPER_ARM * cosA)
       .addScaledVector(perp, UPPER_ARM * sinA);
-    const hand = this.ikHand.copy(shoulder).addScaledVector(dir, dist);
+    const wrist = this.ikWrist.copy(shoulder).addScaledVector(dir, dist);
 
     upperArm.position.copy(shoulder);
     this.ikBone.subVectors(elbow, shoulder).normalize();
     upperArm.quaternion.setFromUnitVectors(UP, this.ikBone);
 
     foreArm.position.copy(elbow);
-    this.ikBone.subVectors(hand, elbow).normalize();
+    this.ikBone.subVectors(wrist, elbow).normalize();
     foreArm.quaternion.setFromUnitVectors(UP, this.ikBone);
+  }
+
+  private applyNeutralPose(): void {
+    this.hips.position.set(0, HIP_Y, 0);
+    this.legL.position.set(-LEG_X, HIP_Y, 0);
+    this.legR.position.set(LEG_X, HIP_Y, 0);
+    this.legL.rotation.set(0.02, 0, -0.03);
+    this.legR.rotation.set(-0.02, 0, 0.03);
+    this.kneeL.rotation.x = -0.06;
+    this.kneeR.rotation.x = -0.06;
+    this.footL.rotation.x = 0.04;
+    this.footR.rotation.x = 0.04;
+    this.upper.position.set(0, HIP_Y, 0);
+    this.upper.rotation.set(-0.02, -0.1, 0);
+    this.head.position.set(0, HEAD_PIVOT_Y, 0);
+    this.head.rotation.set(0.02, 0.08, 0);
+    this.tie.rotation.set(TIE_BASE_PITCH, 0, 0);
+    this.weaponRig.position.set(0.125, 0.405, -0.12);
+    this.weaponRig.rotation.set(0.24, 0.0, -0.12);
+    const model = this.weaponModels[0];
+    const wq = this.weaponRig.quaternion;
+    this.gripRTarget.copy(model.gripR).applyQuaternion(wq).add(this.weaponRig.position);
+    this.gripLTarget.copy(model.gripL).applyQuaternion(wq).add(this.weaponRig.position);
+    this.reachError = 0;
+    this.solveArm(this.upperArmR, this.foreArmR, this.shoulderR, this.gripRTarget, this.poleR);
+    this.solveArm(this.upperArmL, this.foreArmL, this.shoulderL, this.gripLTarget, this.poleL);
   }
 
   update(
@@ -786,6 +1312,7 @@ export class OperativeRig {
     this.lastPlayerY = py;
     const speed = Math.hypot(p.vx, p.vz);
     const aiming = p.aiming;
+    this.nameplate.visible = true;
 
     // Face movement by default. Square up to the aim direction while aiming, and
     // face the slide direction while sliding.
@@ -805,10 +1332,20 @@ export class OperativeRig {
       this.slideW = approach(this.slideW, p.sliding ? 1 : 0, p.sliding ? 18 : 9, frameDt);
       this.airW = approach(this.airW, p.grounded ? 0 : 1, 13, frameDt);
       if (speed > 0.25) {
-        this.phase += (4.4 + speed * 2.5) * frameDt;
+        // One cycle covers two steps; the cadence follows ground speed so planted feet read as gripping.
+        this.phase += (4.0 + speed * 2.5) * frameDt;
         if (this.phase > Math.PI * 2) this.phase -= Math.PI * 2;
       }
+      // Landing dip: knees and hips absorb the drop when the feet touch down.
+      if (!p.grounded) this.wasAir = true;
+      else if (this.wasAir) {
+        this.wasAir = false;
+        this.landTimer = 0.27;
+      }
+      if (this.landTimer > 0) this.landTimer = Math.max(0, this.landTimer - frameDt);
     }
+    const landT = this.landTimer > 0 ? 1 - this.landTimer / 0.27 : 0;
+    const landW = this.landTimer > 0 ? Math.sin(Math.PI * landT) : 0;
 
     const aimW = this.aimW;
     const sprintW = this.sprintW;
@@ -822,91 +1359,107 @@ export class OperativeRig {
     const localFwd = p.vx * -sy + p.vz * -cy;
     const localRight = p.vx * cy + p.vz * -sy;
     const speedNorm = clamp(speed / WALK_SPEED, 0, 1.5);
-    const mobility = (1 - slideW) * (1 - cW) * (1 - airW);
+    const mobility = (1 - slideW) * (1 - cW) * (1 - airW) * (1 - landW * 0.4);
     const runMag = speedNorm * mobility;
     const strafeAim = aimW > 0.5;
     const strideDir = strafeAim && localFwd < -0.2 ? -1 : 1;
-    const strideAmp = (sprintW > 0.5 ? 0.86 : 0.62) * runMag;
-    const kneeAmp = (sprintW > 0.5 ? 1.18 : 0.92) * runMag;
+    const strideAmp = (sprintW > 0.5 ? 0.84 : 0.6) * runMag;
+    const kneeAmp = (sprintW > 0.5 ? 1.15 : 0.9) * runMag;
     const phL = this.phase;
     const phR = this.phase + Math.PI;
     let hxL = strideDir * strideAmp * Math.sin(phL);
     let hxR = strideDir * strideAmp * Math.sin(phR);
     const swingL = Math.max(0, Math.cos(phL) * strideDir);
     const swingR = Math.max(0, Math.cos(phR) * strideDir);
-    let kL = -(0.14 * runMag + kneeAmp * (0.35 + 0.65 * swingL));
-    let kR = -(0.14 * runMag + kneeAmp * (0.35 + 0.65 * swingR));
+    let kL = -(0.12 * runMag + kneeAmp * (0.35 + 0.65 * swingL));
+    let kR = -(0.12 * runMag + kneeAmp * (0.35 + 0.65 * swingR));
     const strafeAmt = clamp(localRight / WALK_SPEED, -1.3, 1.3) * (strafeAim ? 1 : 0.2) * mobility;
-    let hzL = 0.2 * strafeAmt * Math.sin(phL) - 0.04 * strafeAmt;
-    let hzR = 0.2 * strafeAmt * Math.sin(phR) + 0.04 * strafeAmt;
+    let hzL = 0.19 * strafeAmt * Math.sin(phL) - 0.04 * strafeAmt;
+    let hzR = 0.19 * strafeAmt * Math.sin(phR) + 0.04 * strafeAmt;
+    const idleSplay = 0.035 * (1 - runMag) * (1 - cW) * (1 - slideW);
+    hzL -= idleSplay;
+    hzR += idleSplay;
 
-    // Crouch squash.
-    hxL = lerp(hxL, 1.05, cW);
-    hxR = lerp(hxR, 1.05, cW);
-    kL = lerp(kL, -2.12, cW);
-    kR = lerp(kR, -2.12, cW);
-    hzL = lerp(hzL, -0.1, cW);
-    hzR = lerp(hzR, 0.1, cW);
+    // Crouch.
+    hxL = lerp(hxL, 1.02, cW);
+    hxR = lerp(hxR, 1.02, cW);
+    kL = lerp(kL, -2.05, cW);
+    kR = lerp(kR, -2.05, cW);
+    hzL = lerp(hzL, -0.09, cW);
+    hzR = lerp(hzR, 0.09, cW);
 
     // Slide: front leg long, back leg tucked.
-    hxL = lerp(hxL, 1.36, slideW);
-    hxR = lerp(hxR, -0.58, slideW);
-    kL = lerp(kL, -0.24, slideW);
-    kR = lerp(kR, -1.55, slideW);
+    hxL = lerp(hxL, 1.3, slideW);
+    hxR = lerp(hxR, -0.55, slideW);
+    kL = lerp(kL, -0.25, slideW);
+    kR = lerp(kR, -1.5, slideW);
     hzL = lerp(hzL, -0.04, slideW);
-    hzR = lerp(hzR, 0.17, slideW);
+    hzR = lerp(hzR, 0.16, slideW);
 
     // Airborne tuck.
     const tuck = airW * 0.85;
-    hxL = lerp(hxL, 0.42, tuck);
-    hxR = lerp(hxR, 0.08, tuck);
-    kL = lerp(kL, -0.92, tuck);
-    kR = lerp(kR, -0.52, tuck);
+    hxL = lerp(hxL, 0.4, tuck);
+    hxR = lerp(hxR, 0.06, tuck);
+    kL = lerp(kL, -0.88, tuck);
+    kR = lerp(kR, -0.5, tuck);
 
-    const hipDrop = (0.42 * cW + 0.52 * slideW) * (1 - airW * 0.55);
+    // Landing dip: both knees bend and the hips drop, then spring back.
+    hxL += 0.3 * landW;
+    hxR += 0.3 * landW;
+    kL -= 0.62 * landW;
+    kR -= 0.62 * landW;
+
+    const hipDrop = (0.39 * cW + 0.47 * slideW) * (1 - airW * 0.5) + 0.075 * landW;
     const hipY = HIP_Y - hipDrop;
+    const hipSway = Math.sin(this.phase) * 0.022 * runMag;
+    this.hips.position.set(hipSway * 0.5, hipY, 0);
+    this.hips.rotation.set(0, -Math.sin(this.phase) * 0.05 * runMag, Math.sin(this.phase) * 0.025 * runMag);
     this.legL.position.set(-LEG_X, hipY, 0);
     this.legR.position.set(LEG_X, hipY, 0);
     this.legL.rotation.set(hxL, 0, hzL);
     this.legR.rotation.set(hxR, 0, hzR);
     this.kneeL.rotation.x = kL;
     this.kneeR.rotation.x = kR;
-    this.footL.rotation.set(-(hxL + kL), 0, -hzL);
-    this.footR.rotation.set(-(hxR + kR), 0, -hzR);
+    this.footL.rotation.set(-(hxL + kL) * 0.92, 0, -hzL * 0.8);
+    this.footR.rotation.set(-(hxR + kR) * 0.92, 0, -hzR * 0.8);
 
-    // Torso, breathing, head and tie.
+    // Torso: breathing, lean, hip sway and shoulder counter-rotation.
     const kick = clamp(p.muzzleKick, 0, 1);
     const idleW = clamp(1 - speed / 1.4, 0, 1) * (1 - slideW) * (1 - airW) * (1 - cW * 0.5);
-    const locoLean = -(0.055 + 0.15 * sprintW) * clamp(speed / WALK_SPEED, 0, 1.3) - 0.03 * aimW;
+    const locoLean = -(0.05 + 0.14 * sprintW) * clamp(speed / WALK_SPEED, 0, 1.3) - 0.028 * aimW;
     let lean = locoLean;
-    lean = lerp(lean, -0.24, cW);
-    lean = lerp(lean, 0.26, slideW);
+    lean = lerp(lean, -0.22, cW);
+    lean = lerp(lean, 0.24, slideW);
     lean = lerp(lean, -0.05, airW * 0.8);
-    lean += kick * 0.028;
+    lean = lerp(lean, -0.14, landW * 0.7);
+    lean += kick * 0.03;
     const bodyRoll =
-      -0.075 * clamp(localRight / WALK_SPEED, -1, 1) * aimW + 0.05 * slideW;
+      -0.07 * clamp(localRight / WALK_SPEED, -1, 1) * aimW +
+      0.04 * slideW +
+      Math.sin(this.phase) * 0.022 * runMag;
     const breath =
-      (Math.sin(sim.time * 2.0) * 0.008 + Math.sin(sim.time * 1.07) * 0.003) * idleW +
+      (Math.sin(sim.time * 2.0) * 0.007 + Math.sin(sim.time * 1.07) * 0.003) * idleW +
       Math.sin(sim.time * 1.4) * 0.002;
-    // Right-handed stance: the chest is bladed slightly right so the blaster sits on the
-    // right side (hip carry) and comes up over the right shoulder (aim), where the
-    // over-the-shoulder camera can read it.
-    const twist = -(0.24 + 0.08 * aimW);
-    this.shoulderL.set(-0.285, SHOULDER_Y, -0.14 + 0.02 * aimW);
-    this.shoulderR.set(0.285, SHOULDER_Y, 0.06);
-    this.upper.position.set(0, hipY + breath, 0);
+    const runTwist = Math.sin(this.phase) * 0.085 * runMag;
+    const twist = -(0.2 + 0.1 * aimW) + runTwist;
+    this.shoulderL.set(-0.212, 0.494, -0.05 + 0.05 * aimW - 0.02 * sprintW);
+    this.shoulderR.set(0.212, 0.494, 0.04);
+    this.shoulderR.z += kick * 0.025;
+    this.upper.position.set(hipSway, hipY + breath, kick * 0.014);
     this.upper.rotation.set(lean, twist, bodyRoll);
-    this.head.position.y = HEAD_Y;
+
+    // Head stabilizes against torso lean, twist and sway; tilts toward the stock when aiming.
+    this.head.position.set(hipSway * 0.4, HEAD_PIVOT_Y + breath * 0.5, 0);
     this.head.rotation.set(
-      -lean * 0.55 + 0.05 * cW + Math.sin(sim.time * 1.9 + 0.4) * 0.012 * idleW,
-      -twist * 0.75,
-      -bodyRoll * 0.6,
+      -lean * 0.62 + 0.05 * cW + 0.04 * landW - 0.03 * aimW + Math.sin(sim.time * 1.9 + 0.4) * 0.01 * idleW,
+      -twist * 0.82 + 0.1 * aimW + Math.sin(sim.time * 0.7) * 0.02 * idleW,
+      -bodyRoll * 0.7 - 0.1 * aimW - runTwist * 0.3,
     );
 
     const tieSway =
       Math.sin(this.phase * 2) * 0.06 * clamp(runMag, 0, 1) + Math.sin(sim.time * 2.4) * 0.025 * idleW;
     this.tie.rotation.set(
-      TIE_BASE_PITCH - lean * 0.8 + tieSway - kick * 0.05,
+      TIE_BASE_PITCH - lean * 0.7 + tieSway - kick * 0.05 + 0.08 * sprintW + 0.06 * landW,
       0,
       Math.sin(this.phase) * 0.05 * runMag - bodyRoll * 0.6,
     );
@@ -930,66 +1483,105 @@ export class OperativeRig {
     }
     const model = this.weaponModels[shownSlot];
 
+    // Reload: the old magazine slides out, the support hand dips to the belt, a fresh magazine rises in.
     let reloadDip = 0;
     let magBlend = 0;
+    let magHandY = 0;
+    let magHandX = 0;
+    model.mag.position.copy(model.magPos);
+    model.mag.rotation.set(model.magRotX, 0, 0);
+    model.mag.visible = true;
+    model.spareMag.position.copy(model.magPos);
+    model.spareMag.rotation.set(model.magRotX, 0, 0);
+    model.spareMag.visible = false;
     if (p.reloading) {
       const total = WEAPONS[p.weaponSlot].reloadTime;
       const progress = clamp(1 - p.reloadTimer / total, 0, 1);
-      reloadDip = Math.pow(Math.sin(Math.PI * progress), 0.85);
-      magBlend = smoothstep(0.08, 0.22, progress) * (1 - smoothstep(0.72, 0.88, progress));
+      reloadDip = Math.pow(Math.sin(Math.PI * progress), 0.8);
+      magBlend = smoothstep(0.03, 0.14, progress) * (1 - smoothstep(0.86, 0.97, progress));
+      if (progress >= 0.06 && progress < 0.3) {
+        const e = easeInQuad((progress - 0.06) / 0.24);
+        model.mag.position.y -= 0.3 * e;
+        model.mag.position.x -= 0.02 * e;
+        model.mag.position.z += 0.03 * e;
+        model.mag.rotation.x += 0.4 * e;
+        model.mag.rotation.z += 0.25 * e;
+        magHandY = -0.3 * e;
+        magHandX = -0.02 * e;
+      } else if (progress >= 0.3 && progress < 0.56) {
+        model.mag.visible = false;
+        magHandY = -0.34;
+        magHandX = -0.04;
+      } else if (progress >= 0.56 && progress < 0.9) {
+        const e = easeOutCubic((progress - 0.56) / 0.34);
+        model.mag.visible = false;
+        model.spareMag.visible = true;
+        model.spareMag.position.y -= 0.3 * (1 - e);
+        model.spareMag.position.x -= 0.03 * (1 - e);
+        model.spareMag.position.z += 0.03 * (1 - e);
+        model.spareMag.rotation.x += 0.35 * (1 - e);
+        model.spareMag.rotation.z += 0.2 * (1 - e);
+        magHandY = -0.3 * (1 - e);
+        magHandX = -0.03 * (1 - e);
+      } else if (progress >= 0.9) {
+        model.spareMag.visible = false;
+      }
     }
 
     // Blaster anchor in upper-body space. The weapon counter-rotates the chest twist so
     // the muzzle stays near the aim line: low-ready at the right side, shouldered when aiming.
-    let wx = lerp(0.24, 0.18, aimW);
-    let wy = lerp(0.37, 0.56, aimW);
-    let wz = lerp(-0.1, -0.11, aimW);
-    let wPitch = lerp(0.18, 0.03, aimW);
-    // Aimed shots angle the blaster a little outward so its profile reads from behind.
-    let worldYaw = lerp(-0.3, -0.42, aimW);
-    let wRoll = lerp(-0.15, 0.0, aimW);
+    const aimW0 = aimW;
+    let wx = lerp(0.125, 0.1, aimW0);
+    let wy = lerp(0.405, 0.53, aimW0);
+    let wz = lerp(-0.12, -0.15, aimW0);
+    let wPitch = lerp(0.24, 0.02, aimW0);
+    let worldYaw = lerp(-0.1, -0.18, aimW0);
+    let wRoll = lerp(-0.12, 0.0, aimW0);
 
-    wy -= 0.005 * sprintW;
-    wz += 0.01 * sprintW;
-    wPitch += 0.03 * sprintW;
-    worldYaw += 0.02 * sprintW;
+    wy -= 0.02 * sprintW;
+    wz += 0.015 * sprintW;
+    wPitch += 0.24 * sprintW;
+    worldYaw -= 0.05 * sprintW;
 
-    wy += 0.015 * cW;
-    wy += 0.05 * slideW;
+    wy += 0.01 * cW;
+    wPitch += 0.02 * cW;
+    wy += 0.06 * slideW;
     wz += 0.02 * slideW;
-    worldYaw = lerp(worldYaw, -0.2, slideW);
-    wPitch += 0.03 * slideW;
+    worldYaw = lerp(worldYaw, -0.08, slideW);
+    wPitch += 0.05 * slideW;
     wy += 0.012 * airW;
+    wy -= 0.014 * landW;
+    wPitch += 0.03 * landW;
 
     const swayW = speedNorm * (1 - slideW) * (1 - cW) * (1 - airW);
-    wy += (Math.abs(Math.sin(this.phase)) * 0.02 - 0.006) * swayW * (1 - aimW * 0.55);
-    wx += Math.sin(this.phase) * 0.014 * swayW * (1 - aimW * 0.7);
+    wy += (Math.abs(Math.sin(this.phase)) * 0.018 - 0.005) * swayW * (1 - aimW0 * 0.55);
+    wx += Math.sin(this.phase) * 0.012 * swayW * (1 - aimW0 * 0.7);
     wRoll += Math.sin(this.phase) * 0.05 * swayW;
-    wPitch += Math.sin(this.phase * 2) * 0.02 * swayW;
+    wPitch += Math.sin(this.phase * 2) * 0.018 * swayW;
 
-    wPitch += clamp(p.pitch * 0.55, -0.5, 0.32) * (0.35 + 0.65 * aimW);
+    wPitch += clamp(p.pitch * 0.55, -0.5, 0.32) * (0.35 + 0.65 * aimW0);
 
-    wz += kick * 0.05;
+    // Recoil: the blaster kicks back and up, the chest and shoulder absorb it.
+    wz += kick * 0.055;
     wy += kick * 0.008;
-    wPitch += kick * 0.09;
-    wRoll += kick * 0.02;
+    wPitch += kick * 0.095;
+    wRoll += kick * 0.022;
 
-    // Reload: swing the stock out to the right and the muzzle up-left so the motion
-    // reads from behind while the support hand drops to the magazine well.
+    // Reload: roll the weapon to expose the magazine well while the support hand works the swap.
     wy -= reloadDip * 0.06;
-    wz += reloadDip * 0.07;
-    wx += reloadDip * 0.02;
-    wPitch += reloadDip * 0.28;
-    wRoll -= reloadDip * 0.35;
-    worldYaw += reloadDip * 0.6;
+    wz += reloadDip * 0.06;
+    wx -= reloadDip * 0.07;
+    wPitch += reloadDip * 0.2;
+    wRoll -= reloadDip * 0.5;
+    worldYaw += reloadDip * 0.4;
 
     // Swap: the same cross-body swing with a deeper dip; the model flips at mid-swing.
     wy -= swapDip * 0.08;
     wz += swapDip * 0.06;
-    wx += swapDip * 0.02;
-    worldYaw += swapDip * 0.62;
+    wx -= swapDip * 0.04;
+    worldYaw += swapDip * 0.5;
     wPitch += swapDip * 0.2;
-    wRoll -= swapDip * 0.32;
+    wRoll -= swapDip * 0.3;
 
     const wYaw = worldYaw - twist;
     this.weaponRig.position.set(wx, wy, wz);
@@ -997,12 +1589,15 @@ export class OperativeRig {
 
     this.head.rotation.x -= reloadDip * 0.16 + swapDip * 0.1;
 
-    // Both hands stay on the blaster. During reload the support hand drops to the mag well.
+    // Both hands stay on the blaster. During reload the support hand follows the magazine.
     const wq = this.weaponRig.quaternion;
     this.gripRTarget.copy(model.gripR).applyQuaternion(wq).add(this.weaponRig.position);
     this.gripLTarget.copy(model.gripL).applyQuaternion(wq).add(this.weaponRig.position);
     if (magBlend > 0.001) {
-      this.magTarget.copy(model.magPos).applyQuaternion(wq).add(this.weaponRig.position);
+      this.magTarget.copy(model.magPos);
+      this.magTarget.x += magHandX;
+      this.magTarget.y += magHandY;
+      this.magTarget.applyQuaternion(wq).add(this.weaponRig.position);
       this.gripLTarget.lerp(this.magTarget, magBlend);
     }
 
@@ -1025,6 +1620,7 @@ export class OperativeRig {
     if (Number.isFinite(lowest)) {
       this.root.position.y = py + (py - lowest);
     }
+    this.nameplate.position.set(this.root.position.x, this.root.position.y + 2.14, this.root.position.z);
 
     if (this.flashTimer > 0) {
       this.flashTimer -= frameDt;
@@ -1044,6 +1640,91 @@ export class OperativeRig {
     else if (speed > 0.5) this.lastPose = "run";
     else if (cW > 0.55) this.lastPose = "crouch";
     else this.lastPose = "idle";
+  }
+
+  /**
+   * Presentation pose for the loadout inspect stage: stands at the origin, rotated by yaw
+   * (radians), facing +Z (toward a camera placed at +Z). pitch tilts the upper body subtly.
+   * Feet stay grounded on y = 0.
+   */
+  updateInspect(yaw: number, pitch: number, time: number): void {
+    this.nameplate.visible = false;
+    const t = time;
+    const breath = Math.sin(t * 1.5) * 0.004 + Math.sin(t * 0.7 + 1.2) * 0.002;
+    const lean = -0.03 - pitch * 0.35 + Math.sin(t * 0.6) * 0.006;
+    const twist = -0.2;
+    const roll = 0.015 * Math.sin(t * 0.7 + 0.4);
+    const hipY = HIP_Y;
+    this.lastCrouchW = 0;
+    this.lastPose = "inspect";
+    this.hips.position.set(0.004 * Math.sin(t * 0.6), hipY, 0);
+    this.hips.rotation.set(0, 0, 0);
+    this.legL.position.set(-LEG_X, hipY, 0);
+    this.legR.position.set(LEG_X, hipY, 0);
+    this.legL.rotation.set(0.05, 0, -0.055);
+    this.legR.rotation.set(-0.07, 0, 0.05);
+    this.kneeL.rotation.x = -0.1;
+    this.kneeR.rotation.x = -0.06;
+    this.footL.rotation.set(0.05, 0, 0.047);
+    this.footR.rotation.set(0.13, 0, -0.045);
+    this.upper.position.set(0, hipY + breath, 0);
+    this.upper.rotation.set(lean, twist, roll);
+    this.shoulderL.set(-0.212, 0.494, -0.045);
+    this.shoulderR.set(0.212, 0.494, 0.04);
+    this.head.position.set(0, HEAD_PIVOT_Y, 0);
+    this.head.rotation.set(0.02 - lean * 0.4, 0.16 + Math.sin(t * 0.45) * 0.03, -roll * 0.6);
+    this.tie.rotation.set(
+      TIE_BASE_PITCH - lean * 0.5 + Math.sin(t * 1.3) * 0.02,
+      0,
+      -roll * 0.5 + Math.sin(t * 0.8) * 0.02,
+    );
+
+    const model = this.weaponModels[0];
+    this.weaponModels[0].group.visible = true;
+    this.weaponModels[1].group.visible = false;
+    this.lastShownSlot = 0;
+    model.mag.position.copy(model.magPos);
+    model.mag.rotation.set(model.magRotX, 0, 0);
+    model.mag.visible = true;
+    model.spareMag.visible = false;
+    this.flashMesh.visible = false;
+    const aimW = 0.28;
+    const wx = lerp(0.125, 0.1, aimW) + Math.sin(t * 0.5) * 0.003;
+    const wy = lerp(0.405, 0.53, aimW) + breath + Math.sin(t * 0.7) * 0.004;
+    const wz = lerp(-0.12, -0.15, aimW);
+    const wPitch = lerp(0.24, 0.02, aimW) - 0.04 + Math.sin(t * 0.9) * 0.008;
+    const worldYaw = lerp(-0.1, -0.18, aimW) - 0.08;
+    const wRoll = lerp(-0.12, 0, aimW);
+    this.weaponRig.position.set(wx, wy, wz);
+    this.weaponRig.rotation.set(wPitch, worldYaw - twist, wRoll);
+    const wq = this.weaponRig.quaternion;
+    this.gripRTarget.copy(model.gripR).applyQuaternion(wq).add(this.weaponRig.position);
+    this.gripLTarget.copy(model.gripL).applyQuaternion(wq).add(this.weaponRig.position);
+    this.reachError = 0;
+    this.solveArm(this.upperArmR, this.foreArmR, this.shoulderR, this.gripRTarget, this.poleR);
+    this.solveArm(this.upperArmL, this.foreArmL, this.shoulderL, this.gripLTarget, this.poleL);
+    this.lastReachError = this.reachError;
+
+    this.root.position.set(0, 0, 0);
+    this.root.rotation.set(0, Math.PI + yaw, 0);
+    this.root.updateMatrixWorld(true);
+    let lowest = Infinity;
+    for (const marker of this.soleMarkers) {
+      marker.getWorldPosition(this.groundVec);
+      if (this.groundVec.y < lowest) lowest = this.groundVec.y;
+    }
+    if (Number.isFinite(lowest)) this.root.position.y = -lowest;
+  }
+
+  flashMuzzle(weapon: WeaponId): void {
+    const model = this.weaponModels[weapon === "rifle" ? 0 : 1];
+    this.flashMesh.position.copy(model.flashPos);
+    this.flashTimer = 0.06;
+    this.flashBase = 0.86 + Math.random() * 0.34;
+    this.flashRot = Math.random() * Math.PI * 2;
+    this.flashMesh.visible = true;
+    this.flashMesh.rotation.z = this.flashRot;
+    this.flashMesh.scale.setScalar(this.flashBase * 1.1);
   }
 
   getDebug(camera: THREE.PerspectiveCamera): CharacterDebugStats {
@@ -1101,5 +1782,22 @@ export class OperativeRig {
       skinHex: hex(this.identity.skin),
       hairHex: hex(this.identity.hair),
     };
+  }
+
+  dispose(): void {
+    const geometries = new Set<THREE.BufferGeometry>();
+    const materials = new Set<THREE.Material>();
+    for (const root of [this.root, this.nameplate]) {
+      root.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.geometry) geometries.add(mesh.geometry);
+        const mat = mesh.material;
+        if (Array.isArray(mat)) mat.forEach((m) => materials.add(m));
+        else if (mat) materials.add(mat);
+      });
+    }
+    for (const g of geometries) g.dispose();
+    for (const m of materials) m.dispose();
+    this.nameplateTex.dispose();
   }
 }
