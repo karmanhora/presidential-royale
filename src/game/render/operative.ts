@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { Politician } from "../../data/roster";
 import type { SimulationState } from "../types";
-import type { WeaponId } from "../weapons";
+import type { MeleeSkinId, WeaponId } from "../weapons";
 import { GlbOperative } from "./glbOperative";
 import { loadOperativeTemplate } from "./glbLoader";
 import { createNameplate, type NameplateHandle } from "./nameplate";
@@ -132,6 +132,11 @@ export class OperativeRig {
   updateInspect(yaw: number, pitch: number, time: number): void {
     if (this.glb) this.glb.updateInspect(yaw, pitch, time);
     else if (this.fallback) this.fallback.updateInspect(yaw, pitch, time);
+  }
+
+  /** Loadout inspect stage: show the chosen primary gun and remember the melee skin. */
+  setInspectArsenal(primary: WeaponId, melee: MeleeSkinId): void {
+    if (this.glb) this.glb.setInspectArsenal(primary, melee);
   }
 
   flashMuzzle(weapon: WeaponId): void {

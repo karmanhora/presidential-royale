@@ -39,6 +39,7 @@ import {
   rayAABB,
   rayCylinder,
 } from "./math";
+import { OPINION, SPECIAL_TUNING, specialForPolitician, type SpecialDef } from "./specials";
 import type {
   CameraPose,
   DummyState,
@@ -46,8 +47,21 @@ import type {
   PoliticianLoadout,
   SimulationInput,
   SimulationState,
+  TapeZoneState,
 } from "./types";
-import { WEAPONS, type WeaponDef } from "./weapons";
+import {
+  BARREL,
+  MELEE,
+  POWER_PAD,
+  PRIMARY_WEAPON_IDS,
+  RIFLE,
+  SCATTERGUN,
+  TAPE,
+  meleeSkinById,
+  weaponById,
+  type WeaponDef,
+  type WeaponId,
+} from "./weapons";
 
 export const FIXED_DT = 1 / 60;
 export const PLAYER_RADIUS = 0.38;
@@ -91,6 +105,8 @@ export const EMPTY_INPUT: SimulationInput = {
   abilityPressed: false,
   useItemPressed: false,
   tauntPressed: false,
+  meleePressed: false,
+  specialPressed: false,
   lookDX: 0,
   lookDY: 0,
 };
@@ -118,6 +134,9 @@ function makeDummy(spawn: (typeof DUMMY_SPAWNS)[number]): DummyState {
     recoilVX: 0,
     recoilVZ: 0,
     sleepTimer: 0,
+    slowTimer: 0,
+    markTimer: 0,
+    bumpTimer: 0,
   };
 }
 
@@ -136,6 +155,8 @@ export function createSimulation(
 ): SimulationState {
   const team = loadout.politician.team;
   const spawn = SPAWNS[team];
+  const primaryId: WeaponId = PRIMARY_WEAPON_IDS.includes(loadout.primary) ? loadout.primary : RIFLE.id;
+  const primaryDef = weaponById(primaryId);
   const player: PlayerState = {
     x: spawn.x,
     y: spawn.y,
@@ -158,9 +179,24 @@ export function createSimulation(
     sprinting: false,
     aiming: false,
     speed: 0,
+    hp: 100,
     weaponSlot: 0,
-    ammo: [WEAPONS[0].magSize, WEAPONS[1].magSize],
-    reserve: [WEAPONS[0].reserveStart, WEAPONS[1].reserveStart],
+    primaryWeapon: primaryId,
+    slot1Weapon: primaryId,
+    savedPrimaryAmmo: primaryDef.magSize,
+    savedPrimaryReserve: primaryDef.reserveStart,
+    ammo: [primaryDef.magSize, SCATTERGUN.magSize],
+    reserve: [primaryDef.reserveStart, SCATTERGUN.reserveStart],
+    meleeSkin: loadout.melee ?? "letter-opener",
+    meleeTimer: 0,
+    meleeCooldown: 0,
+    meleeHitDone: false,
+    meleeSerial: 0,
+    fireStreak: 0,
+    opinion: 0,
+    specialTimer: 0,
+    specialLoop: 0,
+    specialSerial: 0,
     fireCooldown: 0,
     muzzleKick: 0,
     reloading: false,
@@ -234,6 +270,13 @@ export function createSimulation(
       cloudX: 0,
       cloudZ: 0,
     },
+    powerPad: { x: POWER_PAD.x, z: POWER_PAD.z, active: true, respawnTimer: 0 },
+    projectiles: [],
+    tapeZones: [],
+    tapeSerial: 0,
+    specialSerial: 0,
+    specialX: 0,
+    specialZ: 0,
     stepAccum: 0,
     stepFoot: 0,
   };
@@ -258,8 +301,13 @@ export function setBaseFov(sim: SimulationState, fov: number): void {
   sim.baseFov = clamp(fov, 60, 110);
 }
 
+/** Weapon held in a slot: slot 1 carries the loadout primary or the power weapon, slot 2 the Wave Scattergun. */
+export function slotWeaponId(p: PlayerState, slot: 0 | 1): WeaponId {
+  return slot === 0 ? p.slot1Weapon : "scattergun";
+}
+
 export function currentWeapon(sim: SimulationState): WeaponDef {
-  return WEAPONS[sim.player.weaponSlot];
+  return weaponById(slotWeaponId(sim.player, sim.player.weaponSlot));
 }
 
 export function stepSimulation(
@@ -377,13 +425,25 @@ export function stepSimulation(
     p.vx = p.slideDirX * p.slideSpeed;
     p.vz = p.slideDirZ * p.slideSpeed;
   } else {
-    const maxSpeed = p.aiming
+    let maxSpeed = p.aiming
       ? AIM_SPEED
       : p.crouching
         ? CROUCH_SPEED
         : p.sprinting
           ? SPRINT_SPEED
           : WALK_SPEED;
+    // Character specials: Amtrak Joel dash speed, The Rally King aura speed for the caster.
+    if (p.specialTimer > 0) {
+      const kind = specialForPolitician(sim.politicianId).kind;
+      if (kind === "train") {
+        maxSpeed *= SPECIAL_TUNING.trainSpeedMult;
+      } else if (
+        kind === "rally" &&
+        Math.hypot(p.x - sim.specialX, p.z - sim.specialZ) <= SPECIAL_TUNING.rallyRadius
+      ) {
+        maxSpeed *= SPECIAL_TUNING.rallySpeedMult;
+      }
+    }
     const targetVX = moving ? wishX * maxSpeed : 0;
     const targetVZ = moving ? wishZ * maxSpeed : 0;
     if (p.grounded) {
@@ -555,8 +615,12 @@ export function stepSimulation(
   }
 
   updateCamera(sim, dt, false);
+  updateSpecials(sim, input, dt);
   updateWeapon(sim, input, dt);
+  updateMelee(sim, input, dt);
   updateMeme(sim, input, dt);
+  updateProjectiles(sim, dt);
+  updateTapeZones(sim, dt);
   updateDummies(sim, dt);
 }
 
@@ -606,7 +670,7 @@ function updateCamera(sim: SimulationState, dt: number, snap: boolean): void {
   // in, so its constant is smaller; sprint, crouch and slide have their own constants
   // (blended by crouchBlend) so every posture stays in the band.
   const halfBase = (sim.baseFov * Math.PI) / 360;
-  const halfAim = (sim.baseFov * 0.8 * Math.PI) / 360;
+  const halfAim = (sim.baseFov * currentWeapon(sim).aimFovMult * Math.PI) / 360;
   // Re-tuned for the 1.80 m GLB operative (the 1.86 m primitive used 5.35/5.15/5.51 and 5.3/5.0).
   const standDist = p.aiming ? 5.1 : p.sprinting ? 4.95 : 5.24;
   const heightDist = lerp(standDist, p.sliding ? 5.3 : 4.75, p.crouchBlend);
@@ -676,8 +740,8 @@ function updateCamera(sim: SimulationState, dt: number, snap: boolean): void {
   cam.dirZ = dirZ;
 
   const targetFov = clamp(
-    p.aiming ? sim.baseFov * 0.8 : p.sprinting ? sim.baseFov + 8 : sim.baseFov,
-    38,
+    p.aiming ? sim.baseFov * currentWeapon(sim).aimFovMult : p.sprinting ? sim.baseFov + 8 : sim.baseFov,
+    30,
     118,
   );
   if (snap) {
@@ -702,9 +766,14 @@ function updateWeapon(sim: SimulationState, input: SimulationInput, dt: number):
   }
 
   // Weapon swap.
-  if (input.slotPressed !== null && p.swapToSlot === null && input.slotPressed !== p.weaponSlot) {
+  if (
+    input.slotPressed !== null &&
+    p.swapToSlot === null &&
+    input.slotPressed !== p.weaponSlot &&
+    p.meleeTimer <= 0
+  ) {
     p.swapToSlot = input.slotPressed;
-    p.swapTimer = WEAPONS[input.slotPressed].swapTime;
+    p.swapTimer = weaponById(slotWeaponId(p, input.slotPressed)).swapTime;
     p.reloading = false;
     p.reloadTimer = 0;
     cue(sim, "swap");
@@ -716,13 +785,15 @@ function updateWeapon(sim: SimulationState, input: SimulationInput, dt: number):
       p.swapToSlot = null;
       p.swapTimer = 0;
       p.fireCooldown = Math.max(p.fireCooldown, 0.07);
+      p.fireStreak = 0;
     }
   }
 
   const weapon = currentWeapon(sim);
+  if (!input.fireHeld) p.fireStreak = 0;
 
   // Reload.
-  if (input.reloadPressed && !p.reloading && p.swapToSlot === null) {
+  if (input.reloadPressed && !p.reloading && p.swapToSlot === null && p.meleeTimer <= 0) {
     if (p.ammo[p.weaponSlot] < weapon.magSize && p.reserve[p.weaponSlot] > 0) {
       p.reloading = true;
       p.reloadTimer = weapon.reloadTime;
@@ -741,17 +812,10 @@ function updateWeapon(sim: SimulationState, input: SimulationInput, dt: number):
       cue(sim, "reloadIn");
     }
     p.reloadTimer -= dt;
-    if (p.reloadTimer <= 0) {
-      const need = weapon.magSize - p.ammo[p.weaponSlot];
-      const take = Math.min(need, p.reserve[p.weaponSlot]);
-      p.ammo[p.weaponSlot] += take;
-      p.reserve[p.weaponSlot] -= take;
-      p.reloading = false;
-      p.reloadTimer = 0;
-    }
+    if (p.reloadTimer <= 0) finishReload(sim, weapon);
   }
 
-  if (p.swapToSlot !== null) return;
+  if (p.swapToSlot !== null || p.meleeTimer > 0) return;
   const wantFire = weapon.auto ? input.fireHeld : input.firePressed;
   if (!wantFire || p.fireCooldown > 0 || p.reloading) return;
   if (p.ammo[p.weaponSlot] <= 0) {
@@ -763,16 +827,58 @@ function updateWeapon(sim: SimulationState, input: SimulationInput, dt: number):
   fireWeapon(sim, weapon);
 }
 
+/** Move the loaded rounds from reserve into the magazine of whichever slot holds this weapon. */
+function finishReload(sim: SimulationState, weapon: WeaponDef): void {
+  const p = sim.player;
+  const slot = p.weaponSlot;
+  const need = weapon.magSize - p.ammo[slot];
+  const take = Math.min(need, p.reserve[slot]);
+  p.ammo[slot] += take;
+  p.reserve[slot] -= take;
+  p.reloading = false;
+  p.reloadTimer = 0;
+}
+
+/** The Rally King: fire cooldown multiplier for the caster inside the rally aura. */
+function fireRateMult(sim: SimulationState): number {
+  const p = sim.player;
+  if (p.specialTimer <= 0) return 1;
+  if (specialForPolitician(sim.politicianId).kind !== "rally") return 1;
+  return Math.hypot(p.x - sim.specialX, p.z - sim.specialZ) <= SPECIAL_TUNING.rallyRadius
+    ? SPECIAL_TUNING.rallyFireRateMult
+    : 1;
+}
+
+function addOpinion(sim: SimulationState, amount: number): void {
+  const before = sim.player.opinion;
+  const after = Math.min(OPINION.max, before + amount);
+  sim.player.opinion = after;
+  if (before < OPINION.max && after >= OPINION.max) cue(sim, "specialReady");
+}
+
+/** True while The Orator's 4 s fact-check window is running. */
+function factCheckActive(sim: SimulationState): boolean {
+  return sim.player.specialTimer > 0 && specialForPolitician(sim.politicianId).kind === "orator";
+}
+
 function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
   const p = sim.player;
   const cam = sim.camera;
 
   p.ammo[p.weaponSlot]--;
-  p.fireCooldown = weapon.fireInterval;
+  p.fireCooldown = weapon.fireInterval * fireRateMult(sim);
   p.muzzleKick = 1;
   p.taunt = 0;
   p.tauntTimer = 0;
-  cue(sim, weapon.id === "rifle" ? "rifle" : "scatter");
+  p.fireStreak = Math.min(24, p.fireStreak + 1);
+  // The Filibuster SMG pitch rises with the streak (value feeds the synth's pitch factor).
+  cue(
+    sim,
+    weapon.fireSfx,
+    undefined,
+    undefined,
+    weapon.fireSfx === "filibusterSmg" ? p.fireStreak : undefined,
+  );
 
   const fx = -Math.sin(p.yaw);
   const fz = -Math.cos(p.yaw);
@@ -786,6 +892,29 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
   const vdx = cam.dirX / dirLen;
   const vdy = cam.dirY / dirLen;
   const vdz = cam.dirZ / dirLen;
+
+  sim.events.push({
+    type: "muzzle",
+    x: muzzleX,
+    y: muzzleY,
+    z: muzzleZ,
+    weapon: weapon.id,
+  });
+
+  // Lobbed projectiles (Red Tape glob, Pork Barrel) skip the hitscan path.
+  if (weapon.projectile !== "none") {
+    launchProjectile(sim, weapon, muzzleX, muzzleY, muzzleZ, vdx, vdy, vdz);
+    applyRecoil(sim, weapon);
+    return;
+  }
+
+  // Marksman tracer is a thin line in the shooter's team colour; other guns keep their warm trace.
+  const tracerColor: [number, number, number] =
+    weapon.id === "marksman"
+      ? sim.team === "red"
+        ? [1.0, 0.28, 0.26]
+        : [0.32, 0.55, 1.0]
+      : weapon.tracer;
   // Camera up, derived from right x view direction.
   const upX = -rz * vdy;
   const upY = rz * vdx - rx * vdz;
@@ -805,14 +934,6 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
     dirZ: number;
   };
   const aggregates = new Map<number, Aggregate>();
-
-  sim.events.push({
-    type: "muzzle",
-    x: muzzleX,
-    y: muzzleY,
-    z: muzzleZ,
-    weapon: weapon.id,
-  });
 
   for (let i = 0; i < weapon.pellets; i++) {
     const angle = rand(sim) * Math.PI * 2;
@@ -870,8 +991,8 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
       toX: cam.x + dx * endT,
       toY: cam.y + dy * endT,
       toZ: cam.z + dz * endT,
-      color: weapon.tracer,
-      width: weapon.pellets > 1 ? 0.85 : 1.35,
+      color: tracerColor,
+      width: weapon.tracerWidth,
     });
 
     if (hitDummy) {
@@ -901,47 +1022,19 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
   }
 
   // Recoil is applied to aim for a small, manageable kick.
-  const aimDamp = p.aiming ? 0.72 : 1;
-  p.pitch = clamp(p.pitch + weapon.recoilPitch * aimDamp, -1.05, 1.02);
-  p.yaw += (rand(sim) * 2 - 1) * weapon.recoilYaw * aimDamp;
+  applyRecoil(sim, weapon);
 
   let hitAny = false;
   let knockoutAny = false;
 
   for (const agg of aggregates.values()) {
-    const d = agg.dummy;
     const len = Math.hypot(agg.dirX, agg.dirZ) || 1;
     const push = weapon.knockback * agg.pellets * 3.0;
-    d.recoilVX += (agg.dirX / len) * push;
-    d.recoilVZ += (agg.dirZ / len) * push;
-    d.recoilVX = clamp(d.recoilVX, -10, 10);
-    d.recoilVZ = clamp(d.recoilVZ, -10, 10);
-    d.hp -= agg.damage;
-    d.flashTimer = 0.1;
-    hitAny = true;
-
-    let knockout = false;
-    if (d.hp <= 0) {
-      d.hp = 0;
-      d.active = false;
-      d.respawnTimer = DUMMY_RESPAWN;
-      knockout = true;
-      knockoutAny = true;
-      registerKnockout(sim);
-    }
-
-    sim.events.push({
-      type: "burst",
-      x: d.anchorX,
-      y: d.anchorY + 1.5,
-      z: d.anchorZ,
-      dirX: agg.dirX / len,
-      dirY: 0.35,
-      dirZ: agg.dirZ / len,
-      count: knockout ? weapon.burstCount + 18 : weapon.burstCount,
-      team: d.team,
-      knockout,
+    const ko = damageDummy(sim, agg.dummy, agg.damage, agg.dirX / len, agg.dirZ / len, push, weapon.burstCount, {
+      mark: true,
     });
+    hitAny = true;
+    if (ko) knockoutAny = true;
   }
 
   if (hitAny) {
@@ -950,10 +1043,19 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
   }
 }
 
+function applyRecoil(sim: SimulationState, weapon: WeaponDef): void {
+  const p = sim.player;
+  const aimDamp = p.aiming ? 0.72 : 1;
+  p.pitch = clamp(p.pitch + weapon.recoilPitch * aimDamp, -1.05, 1.02);
+  p.yaw += (rand(sim) * 2 - 1) * weapon.recoilYaw * aimDamp;
+}
+
 /** Knockout bookkeeping: rotating feed line, rotating banner gag and their sound cues. */
-function registerKnockout(sim: SimulationState): void {
+function registerKnockout(sim: SimulationState, feedLine?: string): void {
   sim.knockoutCount++;
-  const line = KO_FEED_LINES[(sim.knockoutCount - 1) % KO_FEED_LINES.length];
+  const line = feedLine
+    ? { line: feedLine, team: sim.team }
+    : KO_FEED_LINES[(sim.knockoutCount - 1) % KO_FEED_LINES.length];
   sim.feed.unshift({ id: sim.knockoutCount, line: line.line, team: line.team });
   if (sim.feed.length > 3) sim.feed.pop();
   sim.bannerSerial++;
@@ -969,11 +1071,64 @@ function registerKnockout(sim: SimulationState): void {
   cue(sim, kind === "phone" ? "gagPhone" : kind === "split" ? "gagSplit" : "gagCards");
 }
 
+/**
+ * Shared hit resolution for every damage source (hitscan, lobbed glob, blast, melee, specials).
+ * Returns true when the hit was a knockout.
+ */
+function damageDummy(
+  sim: SimulationState,
+  d: DummyState,
+  damage: number,
+  dirX: number,
+  dirZ: number,
+  push: number,
+  burstCount: number,
+  opts: { feedLine?: string; burstDy?: number; mark?: boolean; opinion?: boolean } = {},
+): boolean {
+  const len = Math.hypot(dirX, dirZ) || 1;
+  const ux = dirX / len;
+  const uz = dirZ / len;
+  d.recoilVX = clamp(d.recoilVX + ux * push, -12, 12);
+  d.recoilVZ = clamp(d.recoilVZ + uz * push, -12, 12);
+  d.hp -= damage;
+  d.flashTimer = 0.1;
+  // The Orator: hits inside the 4 s window mark the target as fact-checked.
+  if (opts.mark && factCheckActive(sim)) d.markTimer = SPECIAL_TUNING.markTime;
+  if (opts.opinion !== false) addOpinion(sim, OPINION.gainHit);
+
+  let knockout = false;
+  if (d.hp <= 0) {
+    d.hp = 0;
+    d.active = false;
+    d.respawnTimer = DUMMY_RESPAWN;
+    knockout = true;
+    registerKnockout(sim, opts.feedLine);
+    addOpinion(sim, OPINION.gainKnockout);
+  }
+
+  sim.events.push({
+    type: "burst",
+    x: d.anchorX,
+    y: d.anchorY + 1.5,
+    z: d.anchorZ,
+    dirX: ux,
+    dirY: opts.burstDy ?? 0.35,
+    dirZ: uz,
+    count: knockout ? burstCount + 18 : burstCount,
+    team: d.team,
+    knockout,
+  });
+  return knockout;
+}
+
 function updateDummies(sim: SimulationState, dt: number): void {
   for (const d of sim.dummies) {
     if (d.flashTimer > 0) d.flashTimer = Math.max(0, d.flashTimer - dt);
     if (d.spawnTimer > 0) d.spawnTimer = Math.max(0, d.spawnTimer - dt);
     if (d.sleepTimer > 0) d.sleepTimer = Math.max(0, d.sleepTimer - dt);
+    if (d.slowTimer > 0) d.slowTimer = Math.max(0, d.slowTimer - dt);
+    if (d.markTimer > 0) d.markTimer = Math.max(0, d.markTimer - dt);
+    if (d.bumpTimer > 0) d.bumpTimer = Math.max(0, d.bumpTimer - dt);
 
     if (!d.active) {
       d.respawnTimer -= dt;
@@ -987,13 +1142,17 @@ function updateDummies(sim: SimulationState, dt: number): void {
         d.recoilVX = 0;
         d.recoilVZ = 0;
         d.sleepTimer = 0;
+        d.slowTimer = 0;
+        d.markTimer = 0;
+        d.bumpTimer = 0;
         cue(sim, "respawnBlip", d.anchorX, d.anchorZ);
       }
     }
 
-    // Weighted-base wobble: dummies never leave their posts.
-    const spring = 140;
-    const damping = 12;
+    // Weighted-base wobble: dummies never leave their posts. Red Tape slow softens the spring.
+    const slowed = d.slowTimer > 0;
+    const spring = slowed ? 52 : 140;
+    const damping = slowed ? 8 : 12;
     const ax = -spring * d.recoilX - damping * d.recoilVX;
     const az = -spring * d.recoilZ - damping * d.recoilVZ;
     d.recoilVX += ax * dt;
@@ -1142,6 +1301,7 @@ function updateMeme(sim: SimulationState, input: SimulationInput, dt: number): v
       return;
     }
     p.heldItem = null;
+    addOpinion(sim, OPINION.gainMemeItem);
     const fx = -Math.sin(p.yaw);
     const fz = -Math.cos(p.yaw);
     switch (item) {
@@ -1201,6 +1361,536 @@ function updateMeme(sim: SimulationState, input: SimulationInput, dt: number): v
         p.laserTimer = ITEM_TIMERS.laser;
         cue(sim, "alterEgo");
         break;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Red Tape Launcher globs and Pork Barrel Launcher barrels
+// ---------------------------------------------------------------------------
+
+function launchProjectile(
+  sim: SimulationState,
+  weapon: WeaponDef,
+  x: number,
+  y: number,
+  z: number,
+  vdx: number,
+  vdy: number,
+  vdz: number,
+): void {
+  const barrel = weapon.projectile === "barrel";
+  const cfg = barrel ? BARREL : TAPE;
+  sim.projectiles.push({
+    id: ++sim.tapeSerial,
+    kind: barrel ? "barrel" : "tape",
+    x,
+    y,
+    z,
+    vx: vdx * cfg.speed,
+    vy: vdy * cfg.speed + cfg.lift,
+    vz: vdz * cfg.speed,
+    fuse: cfg.fuse,
+    spin: rand(sim) * 6,
+  });
+  if (barrel) cue(sim, "porkWhistle", x, z);
+}
+
+function updateProjectiles(sim: SimulationState, dt: number): void {
+  const list = sim.projectiles;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const pr = list[i];
+    const barrel = pr.kind === "barrel";
+    pr.fuse -= dt;
+    pr.spin += dt * 7;
+    pr.vy -= (barrel ? BARREL.gravity : TAPE.gravity) * dt;
+
+    const stepX = pr.vx * dt;
+    const stepY = pr.vy * dt;
+    const stepZ = pr.vz * dt;
+    const step = Math.hypot(stepX, stepY, stepZ);
+    let consumed = false;
+
+    if (step > 1e-6) {
+      const dx = stepX / step;
+      const dy = stepY / step;
+      const dz = stepZ / step;
+      let tBest = step;
+      let hitDummy: DummyState | null = null;
+
+      // Point-blank: the glob may already overlap a dummy at the start of the step.
+      for (const d of sim.dummies) {
+        if (!d.active) continue;
+        if (
+          Math.hypot(pr.x - d.anchorX, pr.z - d.anchorZ) < DUMMY_RADIUS + 0.15 &&
+          pr.y > d.anchorY + 0.2 &&
+          pr.y < d.anchorY + 2.35
+        ) {
+          tBest = 0;
+          hitDummy = d;
+          break;
+        }
+      }
+      if (tBest > 0) {
+        for (const s of SOLIDS) {
+          const t = rayAABB(pr.x, pr.y, pr.z, dx, dy, dz, s, tBest);
+          if (t < tBest) {
+            tBest = t;
+            hitDummy = null;
+          }
+        }
+        for (const d of sim.dummies) {
+          if (!d.active) continue;
+          const t = rayCylinder(
+            pr.x,
+            pr.y,
+            pr.z,
+            dx,
+            dy,
+            dz,
+            d.anchorX,
+            d.anchorZ,
+            DUMMY_RADIUS + 0.12,
+            d.anchorY + 0.25,
+            d.anchorY + 2.3,
+            tBest,
+          );
+          if (t < tBest) {
+            tBest = t;
+            hitDummy = d;
+          }
+        }
+        if (dy < -1e-6 && pr.y > 0.12) {
+          const groundT = (pr.y - 0.12) / -dy;
+          if (groundT < tBest) {
+            tBest = groundT;
+            hitDummy = null;
+          }
+        }
+      }
+
+      if (tBest < step - 1e-5) {
+        const ix = pr.x + dx * tBest;
+        const iy = pr.y + dy * tBest;
+        const iz = pr.z + dz * tBest;
+        impactProjectile(sim, pr, barrel, ix, iy, iz, dx, dy, dz, hitDummy);
+        consumed = true;
+      } else {
+        pr.x += stepX;
+        pr.y += stepY;
+        pr.z += stepZ;
+      }
+    }
+
+    if (!consumed && pr.fuse <= 0) {
+      impactProjectile(sim, pr, barrel, pr.x, Math.max(0.12, pr.y), pr.z, pr.vx, pr.vy, pr.vz, null);
+      consumed = true;
+    }
+    if (consumed) list.splice(i, 1);
+  }
+}
+
+function impactProjectile(
+  sim: SimulationState,
+  pr: SimulationState["projectiles"][number],
+  barrel: boolean,
+  x: number,
+  y: number,
+  z: number,
+  dx: number,
+  _dy: number,
+  dz: number,
+  hitDummy: DummyState | null,
+): void {
+  if (barrel) {
+    explodeBarrel(sim, x, Math.max(0.3, y), z);
+    return;
+  }
+  // Red Tape glob: sticks to a dummy, the ground or a wall and leaves a slow patch.
+  const zone: TapeZoneState = {
+    id: pr.id,
+    x,
+    y: hitDummy ? y : Math.min(y, 0.03),
+    z,
+    timer: TAPE.patchTime,
+    maxTimer: TAPE.patchTime,
+    dummyId: hitDummy ? hitDummy.id : -1,
+  };
+  sim.tapeZones.push(zone);
+  cue(sim, "tapeStick", x, z);
+  if (hitDummy) {
+    const def = weaponById("redtape");
+    const hlen = Math.hypot(dx, dz) || 1;
+    hitDummy.slowTimer = Math.max(hitDummy.slowTimer, TAPE.slowTime);
+    const ko = damageDummy(sim, hitDummy, def.damage, dx / hlen, dz / hlen, def.knockback * 3, 10, {
+      mark: true,
+    });
+    sim.events.push({ type: "hitmarker", kind: ko ? "knockout" : "hit" });
+    cue(sim, "confettiPop", undefined, undefined, ko ? 1.5 : 1);
+  }
+}
+
+function updateTapeZones(sim: SimulationState, dt: number): void {
+  const zones = sim.tapeZones;
+  for (let i = zones.length - 1; i >= 0; i--) {
+    const z = zones[i];
+    z.timer -= dt;
+    if (z.dummyId >= 0) {
+      const d = sim.dummies[z.dummyId];
+      if (d) {
+        z.x = d.anchorX + d.recoilX;
+        z.z = d.anchorZ + d.recoilZ;
+        if (d.active) d.slowTimer = Math.max(d.slowTimer, Math.min(TAPE.slowTime, z.timer + 0.02));
+      }
+    } else {
+      for (const d of sim.dummies) {
+        if (!d.active) continue;
+        if (Math.hypot(d.anchorX - z.x, d.anchorZ - z.z) <= TAPE.radius) {
+          d.slowTimer = Math.max(d.slowTimer, 0.14);
+        }
+      }
+    }
+    if (z.timer <= 0) {
+      zones.splice(i, 1);
+      cue(sim, "tapeRip", z.x, z.z);
+    }
+  }
+}
+
+function explodeBarrel(sim: SimulationState, x: number, y: number, z: number): void {
+  sim.events.push({ type: "explosion", x, y, z, radius: BARREL.radius });
+  cue(sim, "porkBoom", x, z);
+  cue(sim, "crowdGasp", x, z);
+  let hitAny = false;
+  let knockoutAny = false;
+  for (const d of sim.dummies) {
+    if (!d.active) continue;
+    const dx = d.anchorX - x;
+    const dz = d.anchorZ - z;
+    const distH = Math.hypot(dx, dz);
+    const dist = Math.hypot(distH, d.anchorY + 1.2 - y);
+    if (dist > BARREL.radius) continue;
+    let dmg: number;
+    if (dist <= BARREL.directRadius) {
+      dmg = BARREL.directDamage;
+    } else if (dist <= BARREL.innerRadius) {
+      dmg = BARREL.innerDamage;
+    } else {
+      dmg = lerp(
+        BARREL.innerDamage,
+        BARREL.outerDamage,
+        clamp((dist - BARREL.innerRadius) / (BARREL.radius - BARREL.innerRadius), 0, 1),
+      );
+    }
+    const hlen = distH || 1;
+    const ux = distH > 1e-3 ? dx / hlen : -Math.sin(sim.player.yaw);
+    const uz = distH > 1e-3 ? dz / hlen : -Math.cos(sim.player.yaw);
+    const push = BARREL.knockback * (1 - 0.55 * clamp(dist / BARREL.radius, 0, 1));
+    const ko = damageDummy(sim, d, dmg, ux, uz, push, 30, { mark: true, burstDy: 0.5 });
+    hitAny = true;
+    if (ko) knockoutAny = true;
+  }
+  if (hitAny) sim.events.push({ type: "hitmarker", kind: knockoutAny ? "knockout" : "hit" });
+}
+
+// ---------------------------------------------------------------------------
+// Melee: quick swing, short lunge, blindside bonus, three prop skins
+// ---------------------------------------------------------------------------
+
+function lungePlayer(sim: SimulationState, dx: number, dz: number): void {
+  const p = sim.player;
+  if (Math.abs(dx) > 1e-6) {
+    let nx = clamp(p.x + dx, PLAY_BOUNDS.minX, PLAY_BOUNDS.maxX);
+    for (const s of SOLIDS) {
+      if (s.maxY <= p.y + STEP_UP || s.minY >= p.y + PLAYER_HEIGHT_STAND - 0.04) continue;
+      if (circleOverlapsBox(nx, p.z, PLAYER_RADIUS, s.minX, s.maxX, s.minZ, s.maxZ)) nx = p.x;
+    }
+    p.x = nx;
+  }
+  if (Math.abs(dz) > 1e-6) {
+    let nz = clamp(p.z + dz, PLAY_BOUNDS.minZ, PLAY_BOUNDS.maxZ);
+    for (const s of SOLIDS) {
+      if (s.maxY <= p.y + STEP_UP || s.minY >= p.y + PLAYER_HEIGHT_STAND - 0.04) continue;
+      if (circleOverlapsBox(p.x, nz, PLAYER_RADIUS, s.minX, s.maxX, s.minZ, s.maxZ)) nz = p.z;
+    }
+    p.z = nz;
+  }
+}
+
+function updateMelee(sim: SimulationState, input: SimulationInput, dt: number): void {
+  const p = sim.player;
+  if (p.meleeCooldown > 0) p.meleeCooldown = Math.max(0, p.meleeCooldown - dt);
+  if (input.meleePressed && p.meleeCooldown <= 0 && p.meleeTimer <= 0 && p.swapToSlot === null) {
+    p.meleeTimer = MELEE.duration;
+    p.meleeCooldown = MELEE.cooldown;
+    p.meleeHitDone = false;
+    p.meleeSerial++;
+    p.reloading = false;
+    p.reloadTimer = 0;
+    p.taunt = 0;
+    p.tauntTimer = 0;
+    p.fireStreak = 0;
+    cue(sim, "meleeWhoosh");
+  }
+  if (p.meleeTimer <= 0) return;
+
+  const lungeTime = 0.2;
+  const elapsed = MELEE.duration - p.meleeTimer;
+  if (elapsed < lungeTime && p.grounded) {
+    const speed = (1 - elapsed / lungeTime) * MELEE.lunge;
+    let lx = -Math.sin(p.yaw);
+    let lz = -Math.cos(p.yaw);
+    // Soft aim: when a dummy is already inside the swing cone, the lunge steers toward it.
+    // The camera sits 1 m to the right of the body, so a crosshair-centred target at close
+    // range sits off the body's facing line; steering keeps it inside the cone after the lunge.
+    let nearest = Infinity;
+    for (const d of sim.dummies) {
+      if (!d.active) continue;
+      if (Math.abs(d.anchorY - p.y) > 1.6) continue;
+      const dx = d.anchorX - p.x;
+      const dz = d.anchorZ - p.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > MELEE.range + 0.45 || dist < 1e-3) continue;
+      if ((dx * lx + dz * lz) / dist < MELEE.coneCos) continue;
+      if (dist < nearest) {
+        nearest = dist;
+        lx = dx / dist;
+        lz = dz / dist;
+      }
+    }
+    // Do not lunge when the target is already next to the operative.
+    if (nearest > 1.0) lungePlayer(sim, lx * speed * dt, lz * speed * dt);
+  }
+  p.meleeTimer -= dt;
+  const now = MELEE.duration - Math.max(0, p.meleeTimer);
+  if (!p.meleeHitDone && now >= MELEE.hitTime) {
+    p.meleeHitDone = true;
+    resolveMelee(sim);
+  }
+  if (p.meleeTimer <= 0) p.meleeTimer = 0;
+}
+
+function resolveMelee(sim: SimulationState): void {
+  const p = sim.player;
+  const skin = meleeSkinById(p.meleeSkin);
+  const fx = -Math.sin(p.yaw);
+  const fz = -Math.cos(p.yaw);
+  // Prop sound per skin at the contact moment: metallic ting, scissor snip or pen scratch.
+  cue(sim, skin.id === "golden-scissors" ? "meleeSnip" : skin.id === "executive-pen" ? "meleeScratch" : "meleeTing");
+
+  let target: DummyState | null = null;
+  let bestScore = Infinity;
+  let tx = 0;
+  let tz = 0;
+  for (const d of sim.dummies) {
+    if (!d.active) continue;
+    if (Math.abs(d.anchorY - p.y) > 1.6) continue;
+    const dx = d.anchorX - p.x;
+    const dz = d.anchorZ - p.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > MELEE.range + 0.45) continue;
+    const dot = dist > 1e-4 ? (dx * fx + dz * fz) / dist : 1;
+    if (dot < MELEE.coneCos) continue;
+    const score = dist - dot * 0.9;
+    if (score < bestScore) {
+      bestScore = score;
+      target = d;
+      tx = dx;
+      tz = dz;
+    }
+  }
+
+  if (!target) {
+    sim.events.push({
+      type: "melee",
+      skin: skin.id,
+      x: p.x,
+      y: p.y + 1.25 - 0.4 * p.crouchBlend,
+      z: p.z,
+      dirX: fx,
+      dirZ: fz,
+      hit: false,
+      blindside: false,
+      knockout: false,
+    });
+    return;
+  }
+
+  const dist = Math.hypot(tx, tz) || 1;
+  // Blindside: the attacker stands behind the target's facing plane.
+  const behindX = p.x - target.anchorX;
+  const behindZ = p.z - target.anchorZ;
+  const blen = Math.hypot(behindX, behindZ) || 1;
+  const dummyFx = Math.sin(target.facing);
+  const dummyFz = Math.cos(target.facing);
+  const blindside = (behindX * dummyFx + behindZ * dummyFz) / blen < MELEE.blindsideDot;
+  const feedLine =
+    skin.id === "executive-pen"
+      ? "Executive Pen \u25b8 signed into law"
+      : blindside
+        ? `${skin.name} \u25b8 blindsided`
+        : undefined;
+  const ko = damageDummy(
+    sim,
+    target,
+    blindside ? MELEE.blindsideDamage : MELEE.damage,
+    tx / dist,
+    tz / dist,
+    MELEE.knockback,
+    blindside ? 28 : 14,
+    { feedLine, burstDy: 0.4, mark: true },
+  );
+  // damageDummy already added the flat hit gain; top up to the melee rate (blindside pays more).
+  addOpinion(sim, (blindside ? OPINION.gainMeleeBlindside : OPINION.gainMeleeHit) - OPINION.gainHit);
+  sim.events.push({
+    type: "melee",
+    skin: skin.id,
+    x: p.x,
+    y: p.y + 1.25 - 0.4 * p.crouchBlend,
+    z: p.z,
+    dirX: fx,
+    dirZ: fz,
+    hit: true,
+    blindside,
+    knockout: ko,
+  });
+  sim.events.push({ type: "hitmarker", kind: ko ? "knockout" : "hit" });
+  cue(sim, "confettiPop", undefined, undefined, ko ? 1.5 : 1);
+}
+
+// ---------------------------------------------------------------------------
+// Character specials (Public Opinion meter) and the Town Hall power pad
+// ---------------------------------------------------------------------------
+
+function updateSpecials(sim: SimulationState, input: SimulationInput, dt: number): void {
+  const p = sim.player;
+  const def: SpecialDef = specialForPolitician(sim.politicianId);
+
+  // Town Hall power pad: the Pork Barrel Launcher replaces slot 1 until its 3 barrels are gone.
+  const pad = sim.powerPad;
+  if (pad.active) {
+    if (
+      p.slot1Weapon === p.primaryWeapon &&
+      p.meleeTimer <= 0 &&
+      Math.hypot(p.x - pad.x, p.z - pad.z) <= POWER_PAD.radius
+    ) {
+      pad.active = false;
+      pad.respawnTimer = POWER_PAD.respawn;
+      p.savedPrimaryAmmo = p.ammo[0];
+      p.savedPrimaryReserve = p.reserve[0];
+      p.slot1Weapon = "porkbarrel";
+      p.ammo[0] = weaponById("porkbarrel").magSize;
+      p.reserve[0] = 0;
+      p.reloading = false;
+      p.reloadTimer = 0;
+      p.weaponSlot = 0;
+      p.swapToSlot = null;
+      p.swapTimer = 0;
+      p.fireCooldown = Math.max(p.fireCooldown, 0.35);
+      p.fireStreak = 0;
+      cue(sim, "powerPickup");
+    }
+  } else {
+    pad.respawnTimer -= dt;
+    if (pad.respawnTimer <= 0) {
+      pad.respawnTimer = 0;
+      pad.active = true;
+      cue(sim, "padSpawn", pad.x, pad.z);
+    }
+  }
+  // Out of barrels: hand the stowed primary back.
+  if (p.slot1Weapon === "porkbarrel" && p.ammo[0] <= 0 && p.reserve[0] <= 0 && !p.reloading) {
+    if (p.weaponSlot === 1) {
+      p.weaponSlot = 0;
+      p.swapToSlot = null;
+      p.swapTimer = 0;
+    }
+    p.slot1Weapon = p.primaryWeapon;
+    p.ammo[0] = p.savedPrimaryAmmo;
+    p.reserve[0] = p.savedPrimaryReserve;
+    p.fireCooldown = Math.max(p.fireCooldown, 0.3);
+    cue(sim, "swap");
+  }
+
+  // Timer and looping cues for the running special.
+  if (p.specialTimer > 0) {
+    p.specialTimer = Math.max(0, p.specialTimer - dt);
+    if (def.kind === "train") {
+      sim.specialX = p.x;
+      sim.specialZ = p.z;
+      // Shoulder-check: dummies within reach are knocked aside and take a light hit.
+      for (const d of sim.dummies) {
+        if (!d.active || d.bumpTimer > 0) continue;
+        const dx = d.anchorX - p.x;
+        const dz = d.anchorZ - p.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > SPECIAL_TUNING.trainBumpRadius + PLAYER_RADIUS) continue;
+        d.bumpTimer = 0.5;
+        const hlen = dist || 1;
+        const ux = dist > 1e-3 ? dx / hlen : -Math.sin(p.yaw);
+        const uz = dist > 1e-3 ? dz / hlen : -Math.cos(p.yaw);
+        const ko = damageDummy(sim, d, SPECIAL_TUNING.trainBumpDamage, ux, uz, SPECIAL_TUNING.trainBumpPush, 18, {
+          burstDy: 0.25,
+          mark: true,
+        });
+        sim.events.push({ type: "hitmarker", kind: ko ? "knockout" : "hit" });
+        cue(sim, "confettiPop", undefined, undefined, ko ? 1.5 : 1);
+      }
+    } else if (def.kind === "banner") {
+      if (Math.hypot(p.x - sim.specialX, p.z - sim.specialZ) <= SPECIAL_TUNING.bannerRadius) {
+        p.hp = Math.min(100, p.hp + SPECIAL_TUNING.bannerRegenPerSec * dt);
+        // Reload instantly inside the banner zone.
+        if (p.reloading) p.reloadTimer = Math.min(p.reloadTimer, 0.001);
+      }
+    }
+    if (p.specialTimer <= 0) {
+      p.specialTimer = 0;
+      p.specialLoop = 0;
+    } else if (def.loopSfx) {
+      p.specialLoop -= dt;
+      if (p.specialLoop <= 0) {
+        p.specialLoop = def.loopInterval ?? 0.6;
+        cue(sim, def.loopSfx);
+      }
+    }
+  }
+
+  // Activate with X at a full meter.
+  if (input.specialPressed && p.specialTimer <= 0 && p.opinion >= OPINION.max) {
+    p.opinion = 0;
+    p.specialTimer = def.duration;
+    p.specialLoop = 0.02;
+    p.specialSerial++;
+    sim.specialSerial++;
+    sim.specialX = p.x;
+    sim.specialZ = p.z;
+    sim.events.push({ type: "special", kind: def.kind, x: p.x, y: p.y, z: p.z });
+    cue(sim, def.sfx);
+
+    if (def.kind === "orator") {
+      // Mic-drop shockwave: damages, slows and pushes every dummy in the ring.
+      let hitAny = false;
+      let knockoutAny = false;
+      for (const d of sim.dummies) {
+        if (!d.active) continue;
+        const dx = d.anchorX - p.x;
+        const dz = d.anchorZ - p.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > SPECIAL_TUNING.shockRadius) continue;
+        const hlen = dist || 1;
+        const ux = dist > 1e-3 ? dx / hlen : -Math.sin(p.yaw);
+        const uz = dist > 1e-3 ? dz / hlen : -Math.cos(p.yaw);
+        const push = SPECIAL_TUNING.shockPush * (1 - 0.5 * clamp(dist / SPECIAL_TUNING.shockRadius, 0, 1));
+        d.slowTimer = Math.max(d.slowTimer, SPECIAL_TUNING.shockSlowTime);
+        const ko = damageDummy(sim, d, SPECIAL_TUNING.shockDamage, ux, uz, push, 18, {
+          burstDy: 0.45,
+          mark: true,
+        });
+        hitAny = true;
+        if (ko) knockoutAny = true;
+      }
+      if (hitAny) sim.events.push({ type: "hitmarker", kind: knockoutAny ? "knockout" : "hit" });
+      cue(sim, "crowdOoh", p.x, p.z);
     }
   }
 }

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
@@ -8,19 +9,23 @@ import type { Politician, Team } from "../../data/roster";
 import { QUALITY_SPEC, type Quality } from "../../state/settings";
 import { ZONES, type DistrictZone } from "../map";
 import { clamp, lerp } from "../math";
+import { specialForPolitician } from "../specials";
 import type {
   BurstEvent,
   CameraPose,
   DummyState,
+  MeleeEvent,
   SimulationState,
   SimEvent,
   TracerEvent,
 } from "../types";
+import { ArsenalWorldFx } from "./arsenalFx";
 import { buildArenaGeometries } from "./buildArena";
 import { createArenaTextures, type ArenaTextureKey, type ArenaTextures } from "./arenaTextures";
 import { MemeWorldFx } from "./memeFx";
 import { OperativeRig, type CharacterDebugStats } from "./operative";
 import { SUN_DIR, SUN_LIGHT_POS } from "./sun";
+import { preloadWeaponModels, setWeaponEnvironment } from "./weaponModels";
 
 const MAX_TRACERS = 96;
 const MAX_PARTICLES = 180;
@@ -385,6 +390,10 @@ export class Renderer {
 
   // Meme layer: pickup pads, Sleepy Grenade, Zzz clouds, Filibuster bubbles, Fact-Check Shield.
   private readonly memeFx: MemeWorldFx;
+  // Arsenal layer: power pad, tape patches, projectiles, blast rings, melee slashes, specials.
+  private readonly arsenalFx: ArsenalWorldFx;
+  private readonly weaponEnv: THREE.Texture;
+  private rainAccum = 0;
 
   // Scratch for snapping tracer starts to the barrel tip in hand.
   private readonly muzzleScratch = new THREE.Vector3();
@@ -417,6 +426,7 @@ export class Renderer {
   private readonly dummyScale = new THREE.Matrix4();
   private readonly dummyColor = new THREE.Color();
   private readonly dummySleepColor = new THREE.Color("#6b5c6b");
+  private readonly dummySlowColor = new THREE.Color("#e0425a");
 
   constructor(canvas: HTMLCanvasElement, politician: Politician, quality: Quality) {
     this.canvas = canvas;
@@ -433,6 +443,16 @@ export class Renderer {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     // Stats are summed across the main render and every post-processing pass.
     this.renderer.info.autoReset = false;
+
+    // Weapon-only RoomEnvironment PMREM map: the v2 gun steel (metalness 0.62) needs
+    // reflections, while the validated arena materials stay without an env map.
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const room = new RoomEnvironment();
+    this.weaponEnv = pmrem.fromScene(room, 0.04).texture;
+    room.dispose();
+    pmrem.dispose();
+    setWeaponEnvironment(this.weaponEnv);
+    void preloadWeaponModels();
 
     this.scene.background = new THREE.Color("#6b586d");
     this.fog = new THREE.FogExp2(FOG_COLOR, 0.0062);
@@ -731,6 +751,8 @@ export class Renderer {
 
     // Meme layer world effects (pads, grenade, Zzz, speech bubbles, shield).
     this.memeFx = new MemeWorldFx(this.scene, this.team);
+    // Arsenal world effects (power pad, tape, projectiles, blasts, melee slashes, specials).
+    this.arsenalFx = new ArsenalWorldFx(this.scene, this.team);
 
     // Tracer pool: one draw call for every live tracer.
     this.tracerPositions = new Float32Array(MAX_TRACERS * 6);
@@ -1021,7 +1043,129 @@ export class Renderer {
       this.addBurst(event);
     } else if (event.type === "muzzle") {
       this.operative.flashMuzzle(event.weapon);
+    } else if (event.type === "explosion") {
+      // Pork Barrel blast: big confetti burst plus the expanding ring and flash.
+      this.addBurst({
+        type: "burst",
+        x: event.x,
+        y: event.y + 1.5,
+        z: event.z,
+        dirX: 0,
+        dirY: 1.2,
+        dirZ: 0,
+        count: 150,
+        team: this.team,
+        knockout: true,
+      });
+      this.arsenalFx.explosion(event);
+    } else if (event.type === "melee") {
+      this.arsenalFx.melee(event);
+      if (event.skin === "golden-scissors") this.addRibbonTrail(event);
+      else if (event.skin === "executive-pen") this.addInkFlecks(event);
+    } else if (event.type === "special") {
+      this.arsenalFx.special(event);
     }
+  }
+
+  /** Golden Scissors: a short gold-and-red confetti ribbon stream behind the snip. */
+  private addRibbonTrail(event: MeleeEvent): void {
+    const palette = ["#ffd23f", "#e7b54a", "#ff2d3a", "#fff6e4", "#ff8a3d"];
+    for (let i = 0; i < 22; i++) {
+      const p = this.particles[this.confettiNext.index % MAX_PARTICLES];
+      this.confettiNext.index++;
+      p.active = true;
+      const side = (Math.random() - 0.5) * 0.9;
+      p.x = event.x + event.dirX * (1.0 + Math.random() * 0.7) + -event.dirZ * side;
+      p.y = event.y + (Math.random() - 0.5) * 0.5;
+      p.z = event.z + event.dirZ * (1.0 + Math.random() * 0.7) + event.dirX * side;
+      const speed = 1.2 + Math.random() * 2.2;
+      p.vx = event.dirX * speed + -event.dirZ * side * 2.2;
+      p.vz = event.dirZ * speed + event.dirX * side * 2.2;
+      p.vy = 0.7 + Math.random() * 1.8;
+      p.rx = Math.random() * Math.PI * 2;
+      p.ry = Math.random() * Math.PI * 2;
+      p.rz = Math.random() * Math.PI * 2;
+      p.vrx = (Math.random() - 0.5) * 10;
+      p.vry = (Math.random() - 0.5) * 8;
+      p.vrz = (Math.random() - 0.5) * 10;
+      p.maxLife = 0.45 + Math.random() * 0.35;
+      p.life = p.maxLife;
+      p.size = 0.55 + Math.random() * 0.5;
+      p.floorY = Math.max(0.05, event.y - 1.2);
+      this.confettiColor.set(palette[Math.floor(Math.random() * palette.length)]);
+      p.r = this.confettiColor.r;
+      p.g = this.confettiColor.g;
+      p.b = this.confettiColor.b;
+      this.confetti.setColorAt((this.confettiNext.index - 1) % MAX_PARTICLES, this.confettiColor);
+    }
+    if (this.confetti.instanceColor) this.confetti.instanceColor.needsUpdate = true;
+  }
+
+  /** Executive Pen: dark ink flecks flick off the signature slash. */
+  private addInkFlecks(event: MeleeEvent): void {
+    const palette = ["#1a0f22", "#2a1633", "#3a2144", "#120a18"];
+    for (let i = 0; i < 12; i++) {
+      const p = this.particles[this.confettiNext.index % MAX_PARTICLES];
+      this.confettiNext.index++;
+      p.active = true;
+      p.x = event.x + event.dirX * (1.0 + Math.random() * 0.6) + (Math.random() - 0.5) * 0.5;
+      p.y = event.y + (Math.random() - 0.5) * 0.45;
+      p.z = event.z + event.dirZ * (1.0 + Math.random() * 0.6) + (Math.random() - 0.5) * 0.5;
+      const speed = 1.4 + Math.random() * 2.4;
+      p.vx = event.dirX * speed + (Math.random() - 0.5) * 1.6;
+      p.vz = event.dirZ * speed + (Math.random() - 0.5) * 1.6;
+      p.vy = 0.4 + Math.random() * 1.7;
+      p.rx = Math.random() * 6;
+      p.ry = Math.random() * 6;
+      p.rz = Math.random() * 6;
+      p.vrx = (Math.random() - 0.5) * 8;
+      p.vry = (Math.random() - 0.5) * 8;
+      p.vrz = (Math.random() - 0.5) * 8;
+      p.maxLife = 0.3 + Math.random() * 0.25;
+      p.life = p.maxLife;
+      p.size = 0.42 + Math.random() * 0.35;
+      p.floorY = Math.max(0.05, event.y - 1.2);
+      this.confettiColor.set(palette[Math.floor(Math.random() * palette.length)]);
+      p.r = this.confettiColor.r;
+      p.g = this.confettiColor.g;
+      p.b = this.confettiColor.b;
+      this.confetti.setColorAt((this.confettiNext.index - 1) % MAX_PARTICLES, this.confettiColor);
+    }
+    if (this.confetti.instanceColor) this.confetti.instanceColor.needsUpdate = true;
+  }
+
+  /** The Rally King: slow confetti rain around the player while the rally aura runs. */
+  private addConfettiRain(px: number, py: number, pz: number, dt: number): void {
+    const palette = ["#ffd23f", "#ff2d3a", "#2f74ff", "#fff6e4", "#ff5ba6", "#36e0cf"];
+    this.rainAccum += dt * 24;
+    while (this.rainAccum >= 1) {
+      this.rainAccum -= 1;
+      const p = this.particles[this.confettiNext.index % MAX_PARTICLES];
+      this.confettiNext.index++;
+      p.active = true;
+      p.x = px + (Math.random() - 0.5) * 9;
+      p.y = py + 4.2 + Math.random() * 1.6;
+      p.z = pz + (Math.random() - 0.5) * 9;
+      p.vx = (Math.random() - 0.5) * 0.9;
+      p.vz = (Math.random() - 0.5) * 0.9;
+      p.vy = -0.5 - Math.random() * 0.7;
+      p.rx = Math.random() * 6;
+      p.ry = Math.random() * 6;
+      p.rz = Math.random() * 6;
+      p.vrx = (Math.random() - 0.5) * 5;
+      p.vry = (Math.random() - 0.5) * 5;
+      p.vrz = (Math.random() - 0.5) * 5;
+      p.maxLife = 1.5 + Math.random() * 0.8;
+      p.life = p.maxLife;
+      p.size = 0.7 + Math.random() * 0.45;
+      p.floorY = Math.max(0.05, py + 0.05);
+      this.confettiColor.set(palette[Math.floor(Math.random() * palette.length)]);
+      p.r = this.confettiColor.r;
+      p.g = this.confettiColor.g;
+      p.b = this.confettiColor.b;
+      this.confetti.setColorAt((this.confettiNext.index - 1) % MAX_PARTICLES, this.confettiColor);
+    }
+    if (this.confetti.instanceColor) this.confetti.instanceColor.needsUpdate = true;
   }
 
   private addTracer(event: TracerEvent): void {
@@ -1218,6 +1362,10 @@ export class Renderer {
     this.wasRedacted = redactedNow;
 
     this.memeFx.update(sim, px, py, pz, renderYaw, frameDt, this.camera);
+    this.arsenalFx.update(sim, px, py, pz, renderYaw, frameDt);
+    if (p.specialTimer > 0 && specialForPolitician(sim.politicianId).kind === "rally") {
+      this.addConfettiRain(px, py, pz, frameDt);
+    }
 
     this.updateTracers(frameDt);
     this.updateConfetti(frameDt);
@@ -1291,6 +1439,8 @@ export class Renderer {
       } else {
         this.dummyColor.set(TEAM_HEX[d.team]);
         if (sleepW > 0) this.dummyColor.lerp(this.dummySleepColor, 0.45 * sleepW);
+        // Red Tape slow: the board flushes tape red while the slow timer runs.
+        if (d.slowTimer > 0) this.dummyColor.lerp(this.dummySlowColor, 0.5);
       }
       this.dummyBoard.setColorAt(i, this.dummyColor);
     }
@@ -1427,6 +1577,9 @@ export class Renderer {
       }
     });
     this.operative.dispose();
+    this.arsenalFx.dispose();
+    setWeaponEnvironment(null);
+    this.weaponEnv.dispose();
     this.renderer.dispose();
   }
 }

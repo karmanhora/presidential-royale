@@ -17,6 +17,13 @@ import {
 import { CONTROL_LEGEND } from "../data/controls";
 import { playSfx, unlockAudio } from "../game/audio/audio";
 import { clamp } from "../game/math";
+import {
+  MELEE_SKINS,
+  PRIMARY_WEAPON_IDS,
+  weaponById,
+  type MeleeSkinId,
+  type WeaponId,
+} from "../game/weapons";
 import { DeployButton } from "./DeployButton";
 import { CheckIcon, DragIcon, LockIcon } from "./Icons";
 import {
@@ -30,18 +37,25 @@ import { StatBars, type Stat } from "./StatBars";
 interface LoadoutScreenProps {
   politicianId: string;
   classId: ClassId;
+  primary: WeaponId;
+  melee: MeleeSkinId;
   onSelectPolitician: (id: string) => void;
   onSelectClass: (id: ClassId) => void;
+  onSelectPrimary: (id: WeaponId) => void;
+  onSelectMelee: (id: MeleeSkinId) => void;
   onDeploy: () => void;
   deploying: boolean;
 }
 
-const RIFLE_STATS: readonly Stat[] = [
-  { label: "Impact", value: 5, max: 7 },
-  { label: "Cadence", value: 6, max: 7 },
-  { label: "Range", value: 6, max: 7 },
-  { label: "Stability", value: 5, max: 7 },
-];
+function statsFor(weaponId: WeaponId): readonly Stat[] {
+  const s = weaponById(weaponId).stats;
+  return [
+    { label: "Impact", value: s.impact, max: 7 },
+    { label: "Cadence", value: s.cadence, max: 7 },
+    { label: "Range", value: s.range, max: 7 },
+    { label: "Stability", value: s.stability, max: 7 },
+  ];
+}
 
 function WeaponGlyph() {
   return (
@@ -70,13 +84,19 @@ function WeaponGlyph() {
 export function LoadoutScreen({
   politicianId,
   classId,
+  primary,
+  melee,
   onSelectPolitician,
   onSelectClass,
+  onSelectPrimary,
+  onSelectMelee,
   onDeploy,
   deploying,
 }: LoadoutScreenProps) {
   const politician = getPolitician(politicianId);
   const classDef = getCampaignClass(classId);
+  const primaryDef = weaponById(primary);
+  const primaryStats = statsFor(primary);
   const initials = `${politician.firstName.charAt(0)}${politician.lastName.charAt(0)}`;
 
   const stageRef = useRef<HTMLDivElement>(null);
@@ -398,21 +418,79 @@ export function LoadoutScreen({
               </span>
               <h2 id="weapon-heading">Primary</h2>
             </div>
+            <div className="weapon-tabs" role="radiogroup" aria-label="Primary weapon">
+              {PRIMARY_WEAPON_IDS.map((id) => {
+                const def = weaponById(id);
+                const selected = id === primary;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    tabIndex={selected ? 0 : -1}
+                    className={`weapon-tab${selected ? " is-selected" : ""}`}
+                    onPointerEnter={() => playSfx("uiHover")}
+                    onClick={() => {
+                      unlockAudio();
+                      playSfx("uiSelect");
+                      onSelectPrimary(id);
+                    }}
+                  >
+                    {def.shortName}
+                  </button>
+                );
+              })}
+            </div>
             <div className="weapon-card" aria-labelledby="weapon-heading">
               <div className="weapon-card-head">
                 <div className="weapon-copy">
-                  <h3 className="weapon-name">Talking Point Rifle</h3>
-                  <p className="weapon-kicker">Automatic / 24-round mag</p>
+                  <h3 className="weapon-name">
+                    {primaryDef.id === "scattergun" ? scattergunNameFor(politician.team) : primaryDef.name}
+                  </h3>
+                  <p className="weapon-kicker">{primaryDef.blurb}</p>
                 </div>
                 <WeaponGlyph />
               </div>
-              <StatBars stats={RIFLE_STATS} compact />
+              <StatBars stats={primaryStats} compact />
               <div className="weapon-secondary">
                 <span className="slot-chip">2</span>
                 <span>
                   <strong>{secondaryWeapon}</strong>
                   <span className="secondary-detail">9 pellets / close-range knockback</span>
                 </span>
+              </div>
+              <div className="melee-picker">
+                <div className="melee-picker-head">
+                  <span className="slot-chip slot-chip--melee">V</span>
+                  <span className="melee-picker-title">Melee skin</span>
+                  <span className="melee-picker-note">Same stats · blindside bonus</span>
+                </div>
+                <div className="melee-tabs" role="radiogroup" aria-label="Melee skin">
+                  {MELEE_SKINS.map((skin) => {
+                    const selected = skin.id === melee;
+                    return (
+                      <button
+                        key={skin.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        tabIndex={selected ? 0 : -1}
+                        className={`melee-tab${selected ? " is-selected" : ""}`}
+                        title={skin.kicker}
+                        onPointerEnter={() => playSfx("uiHover")}
+                        onClick={() => {
+                          unlockAudio();
+                          playSfx("uiSelect");
+                          onSelectMelee(skin.id);
+                        }}
+                      >
+                        <span className="melee-tab-name">{skin.name}</span>
+                        <span className="melee-tab-kicker">{skin.kicker}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           </section>
@@ -447,7 +525,7 @@ export function LoadoutScreen({
             </p>
           </div>
 
-          <InspectStage politician={politician} controllerRef={inspectRef} />
+          <InspectStage politician={politician} primary={primary} melee={melee} controllerRef={inspectRef} />
 
           <div className="stage-nameplate">
             <h2 className="stage-name">{politician.name}</h2>

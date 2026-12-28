@@ -4,7 +4,8 @@ import { clamp, lerp } from "../math";
 import type { NameplateHandle } from "./nameplate";
 import type { BaseCharacterDebugStats as CharacterDebugStats, HairStyle } from "./operativeTypes";
 import type { SimulationState } from "../types";
-import { WEAPONS, type WeaponId } from "../weapons";
+import { slotWeaponId } from "../simulation";
+import { weaponById, type WeaponId } from "../weapons";
 import {
   BOOK_PITCH,
   BOOK_YAW,
@@ -1557,7 +1558,7 @@ export class PrimitiveOperative {
     let shownSlot: 0 | 1 = p.weaponSlot;
     let swapDip = 0;
     if (p.swapToSlot !== null) {
-      const total = WEAPONS[p.swapToSlot].swapTime;
+      const total = weaponById(slotWeaponId(p, p.swapToSlot)).swapTime;
       const progress = clamp(1 - p.swapTimer / total, 0, 1);
       swapDip = Math.sin(Math.PI * progress);
       if (progress >= 0.5) shownSlot = p.swapToSlot;
@@ -1584,7 +1585,7 @@ export class PrimitiveOperative {
     model.spareMag.rotation.set(model.magRotX, 0, 0);
     model.spareMag.visible = false;
     if (p.reloading) {
-      const total = WEAPONS[p.weaponSlot].reloadTime;
+      const total = weaponById(slotWeaponId(p, p.weaponSlot)).reloadTime;
       const progress = clamp(1 - p.reloadTimer / total, 0, 1);
       reloadDip = Math.pow(Math.sin(Math.PI * progress), 0.8);
       magBlend = smoothstep(0.03, 0.14, progress) * (1 - smoothstep(0.86, 0.97, progress));

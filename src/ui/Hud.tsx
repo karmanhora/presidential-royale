@@ -126,6 +126,61 @@ function MemeStatus({ hud }: { hud: HudSnapshot }) {
   );
 }
 
+/** Public Opinion meter: ten segmented pips (one per tenth of the meter). */
+function OpinionPips({ ratio }: { ratio: number }) {
+  return (
+    <div className="opinion-pips" aria-hidden="true">
+      {Array.from({ length: 10 }, (_, i) => (
+        <span className="opinion-pip" key={i}>
+          <span
+            className="opinion-pip-fill"
+            style={{ transform: `scaleX(${Math.max(0, Math.min(1, ratio * 10 - i))})` }}
+          />
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Broadcast-style special overlays: a "SPECIAL READY" flag when the meter is full, then the
+ * full-width character banner while the special runs (keyed by serial so it replays).
+ */
+function SpecialBanner({ hud }: { hud: HudSnapshot }) {
+  if (hud.specialActive) {
+    return (
+      <div
+        key={hud.specialSerial}
+        className={`special-banner special-banner--${hud.specialKind}`}
+        role="status"
+        aria-live="polite"
+      >
+        <span className="special-banner-kicker">
+          <span className="special-banner-live" aria-hidden="true">
+            LIVE
+          </span>
+          PUBLIC OPINION SPECIAL · {hud.specialName}
+        </span>
+        <p className="special-banner-title">{hud.specialBanner}</p>
+        <span className="special-banner-rule">{hud.specialRule}</span>
+        <span className="special-banner-timer" aria-hidden="true">
+          {hud.specialTimer.toFixed(1)}s
+        </span>
+      </div>
+    );
+  }
+  if (!hud.specialReady) return null;
+  return (
+    <div className="special-ready" role="status" aria-live="polite">
+      <span className="special-ready-dot" aria-hidden="true" />
+      <span className="special-ready-text">SPECIAL READY</span>
+      <span className="special-ready-sub">
+        {hud.specialName} · press <kbd className="keycap keycap--dark">X</kbd>
+      </span>
+    </div>
+  );
+}
+
 /** Phone-call panel gag: two panels, three deadpan lines. */
 function PhoneGag() {
   return (
@@ -264,6 +319,7 @@ export function Hud() {
       </div>
 
       <KnockoutBanner hud={hud} />
+      <SpecialBanner hud={hud} />
 
       <div className="hud-topright">
         <aside className="hud-panel hud-feed" aria-label="Knockout feed">
@@ -300,7 +356,7 @@ export function Hud() {
             </span>
           </div>
           <div className="approval-figure" aria-hidden="true">
-            <span className="approval-num">{hud.hp}</span>
+            <span className="approval-num">{Math.round(hud.hp)}</span>
             <span className="approval-max">/ {hud.maxHp}</span>
           </div>
           <div className="approval-bar" aria-hidden="true">
@@ -309,6 +365,27 @@ export function Hud() {
               style={{ transform: `scaleX(${hpRatio})` }}
             />
           </div>
+        </section>
+        <section
+          className={`hud-panel hud-opinion team-${hud.team}${hud.specialReady ? " is-ready" : ""}${
+            hud.specialActive ? " is-active" : ""
+          }`}
+          aria-label={`Public Opinion ${Math.round(hud.opinion)} of ${hud.opinionMax}. Special: ${hud.specialName}. ${
+            hud.specialActive ? "Active." : hud.specialReady ? "Special ready. Press X." : ""
+          }`}
+        >
+          <div className="hud-panel-head">
+            <span className="hud-micro">Public Opinion</span>
+            <span className="hud-ticket opinion-special">{hud.specialName}</span>
+          </div>
+          <OpinionPips ratio={hud.opinion / hud.opinionMax} />
+          <p className="opinion-status">
+            {hud.specialActive
+              ? `${hud.specialBanner} · ${hud.specialTimer.toFixed(1)}s`
+              : hud.specialReady
+                ? "SPECIAL READY · PRESS X"
+                : "Hit +4 · KO +10 · Meme +25"}
+          </p>
         </section>
       </div>
 
@@ -356,7 +433,7 @@ export function Hud() {
             </div>
           ) : (
             <p className="ammo-hint" aria-hidden="true">
-              1 / 2 swap / R reload
+              1 / 2 swap / R reload / V melee
             </p>
           )}
         </section>

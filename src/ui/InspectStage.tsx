@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import type { Politician } from "../data/roster";
 import type { InspectSceneHandle } from "../game/render/inspectScene";
+import type { MeleeSkinId, WeaponId } from "../game/weapons";
 
 /** Starting rotation (degrees) and limits for the inspect turntable. */
 export const INSPECT_START = { yaw: -14, pitch: 0 } as const;
@@ -13,6 +14,8 @@ export interface InspectController {
 
 interface InspectStageProps {
   politician: Politician;
+  primary: WeaponId;
+  melee: MeleeSkinId;
   controllerRef: MutableRefObject<InspectController | null>;
 }
 
@@ -20,11 +23,15 @@ interface InspectStageProps {
  * 3D inspect canvas for the loadout stage. The scene module (Three.js) is loaded
  * with a dynamic import so the first paint never waits for it.
  */
-export function InspectStage({ politician, controllerRef }: InspectStageProps) {
+export function InspectStage({ politician, primary, melee, controllerRef }: InspectStageProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const handleRef = useRef<InspectSceneHandle | null>(null);
   const politicianRef = useRef(politician);
   politicianRef.current = politician;
+  const primaryRef = useRef(primary);
+  primaryRef.current = primary;
+  const meleeRef = useRef(melee);
+  meleeRef.current = melee;
   const reducedRef = useRef(
     typeof window !== "undefined" &&
       typeof window.matchMedia === "function" &&
@@ -54,6 +61,7 @@ export function InspectStage({ politician, controllerRef }: InspectStageProps) {
         if (!canvas) return;
         const handle = createInspectScene(canvas, politicianRef.current);
         handleRef.current = handle;
+        handle.setLoadout(primaryRef.current, meleeRef.current);
         handle.setReducedMotion(reducedRef.current);
         handle.setRotation(INSPECT_START.yaw, INSPECT_START.pitch);
         controllerRef.current = {
@@ -89,6 +97,11 @@ export function InspectStage({ politician, controllerRef }: InspectStageProps) {
       setFailed(true);
     }
   }, [politician]);
+
+  // Show the chosen primary gun (or the built-in rifle) on the stage figure.
+  useEffect(() => {
+    handleRef.current?.setLoadout(primary, melee);
+  }, [primary, melee]);
 
   if (failed) {
     return (

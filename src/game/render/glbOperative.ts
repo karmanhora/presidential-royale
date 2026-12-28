@@ -1,9 +1,29 @@
 import * as THREE from "three";
 import type { Politician, Team } from "../../data/roster";
 import { clamp } from "../math";
+import { slotWeaponId } from "../simulation";
 import type { PlayerState, SimulationState } from "../types";
-import { WEAPONS, type WeaponId } from "../weapons";
+import {
+  MELEE,
+  weaponById,
+  type GunModelId,
+  type MeleeModelId,
+  type MeleeSkinId,
+  type WeaponId,
+} from "../weapons";
 import type { NameplateHandle } from "./nameplate";
+import {
+  GUN_IDS,
+  MELEE_IDS,
+  buildGunRigFromTemplate,
+  buildMeleeRigFromTemplate,
+  disposeRigMaterials,
+  loadGunTemplate,
+  loadMeleeTemplate,
+  preloadWeaponModels,
+  type GunRig,
+  type MeleeRig,
+} from "./weaponModels";
 import { instantiateOperative, type OperativeTemplate } from "./glbLoader";
 import type { BaseCharacterDebugStats, HairStyle } from "./operativeTypes";
 import {
@@ -16,7 +36,6 @@ import {
   buildLaserHaloGeometry,
   buildMicGeometries,
   buildRedactionBarsGeometry,
-  buildScattergunParts,
   buildSpeedLinesGeometry,
   createBookMaterials,
   createConfettiPuffMesh,
@@ -34,7 +53,6 @@ import {
   dampAngle,
   easeOutCubic,
   hex,
-  mergeParts,
   round,
   sharpBox,
   smoothstep,
@@ -190,11 +208,15 @@ const RELOAD_ELBOW_SWING = 0.55;
 // Measured from the delivered blaster in WeaponSocket-local space (all four GLBs share it):
 // the barrel runs along +Y of WeaponSocket, the tip sits at the end of the orange muzzle ring.
 const RIFLE_TIP = new THREE.Vector3(-0.047, 0.352, 0.056);
-const SCATTER_SCALE = 0.5;
-const SCATTER_POS = new THREE.Vector3(-0.015, 0.02, 0.0);
-const SCATTER_TIP = new THREE.Vector3(0, 0.06, -0.752); // Wave Scattergun barrel tip, gun-local
 const FLASH_SCALE_RIFLE = 0.62;
-const FLASH_SCALE_SCATTER = 1.04;
+/** Muzzle puff scale per attached GLB gun (the Wave Scattergun keeps its tuned 1.04). */
+const FLASH_SCALES: Record<GunModelId, number> = {
+  "filibuster-smg": 0.82,
+  "exit-poll": 1.15,
+  "red-tape": 1.1,
+  "pork-barrel": 1.55,
+  "wave-scattergun": 1.04,
+};
 
 const FORWARD = new THREE.Vector3(0, 0, -1);
 const BORE_AXIS = new THREE.Vector3(0, 1, 0);
@@ -209,83 +231,6 @@ function maskClip(clip: THREE.AnimationClip, keep: ReadonlySet<string>): THREE.A
     return keep.has(track.name.slice(0, dot));
   });
   return new THREE.AnimationClip(`${clip.name}#mask`, clip.duration, tracks);
-}
-
-/* ------------------------------------------------------------------ */
-/* Procedural Wave Scattergun (slot 2), matching the primitive design */
-/* ------------------------------------------------------------------ */
-
-interface ScattergunRig {
-  group: THREE.Group;
-  mag: THREE.Group;
-  magRestPos: THREE.Vector3;
-  magRestQuat: THREE.Quaternion;
-  materials: THREE.MeshStandardMaterial[];
-  geometries: THREE.BufferGeometry[];
-}
-
-function buildScattergun(teamHex: number): ScattergunRig {
-  const creamMat = new THREE.MeshStandardMaterial({
-    color: 0xf3ead7,
-    roughness: 0.46,
-    metalness: 0,
-    emissive: 0x2a2418,
-    emissiveIntensity: 0.22,
-  });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x2b2a34, roughness: 0.42, metalness: 0.18 });
-  const teamMat = new THREE.MeshStandardMaterial({
-    color: teamHex,
-    roughness: 0.42,
-    metalness: 0,
-    emissive: teamHex,
-    emissiveIntensity: 0.16,
-  });
-  const orangeMat = new THREE.MeshStandardMaterial({
-    color: 0xff7a2e,
-    roughness: 0.46,
-    metalness: 0,
-    emissive: 0xff5a12,
-    emissiveIntensity: 0.22,
-  });
-
-  const parts = buildScattergunParts(sharpBox);
-
-  const group = new THREE.Group();
-  group.name = "WaveScattergun";
-  const geometries: THREE.BufferGeometry[] = [];
-  const addPart = (parts: THREE.BufferGeometry[], material: THREE.Material, castShadow: boolean, parent: THREE.Object3D): void => {
-    const geometry = mergeParts(parts);
-    geometries.push(geometry);
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.castShadow = castShadow;
-    mesh.receiveShadow = true;
-    mesh.frustumCulled = false;
-    parent.add(mesh);
-  };
-  addPart(parts.cream, creamMat, true, group);
-  addPart(parts.dark, darkMat, true, group);
-  addPart(parts.team, teamMat, true, group);
-  addPart(parts.orange, orangeMat, true, group);
-
-  const mag = new THREE.Group();
-  mag.name = "WaveScattergunMag";
-  addPart(parts.magCream, creamMat, false, mag);
-  addPart(parts.magTeam, teamMat, false, mag);
-  addPart(parts.magDark, darkMat, false, mag);
-  const magRestPos = new THREE.Vector3(0, -0.1, -0.065);
-  const magRestQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.16, 0, 0));
-  mag.position.copy(magRestPos);
-  mag.quaternion.copy(magRestQuat);
-  group.add(mag);
-
-  return {
-    group,
-    mag,
-    magRestPos,
-    magRestQuat,
-    materials: [creamMat, darkMat, teamMat, orangeMat],
-    geometries,
-  };
 }
 
 /**
@@ -343,19 +288,23 @@ export class GlbOperative {
   private readonly aimAction: THREE.AnimationAction;
   private readonly overlayActions: Record<OverlayName, THREE.AnimationAction>;
 
-  // Weapons and muzzle.
+  // Weapons and muzzle: built-in GLB blaster (rifle) plus attached v2 gun GLBs and melee props.
   private readonly blasterParts: THREE.Object3D[] = [];
   private readonly stripeRed: THREE.Object3D;
   private readonly stripeBlue: THREE.Object3D;
   private readonly rifleMuzzle = new THREE.Group();
-  private readonly scattergun: THREE.Group;
-  private readonly scatterMuzzle = new THREE.Group();
-  private readonly scatterMag: THREE.Group;
-  private readonly scatterMats: THREE.MeshStandardMaterial[];
-  private readonly scatterGeometries: THREE.BufferGeometry[];
+  private readonly gunRigs = new Map<GunModelId, GunRig>();
+  private readonly meleeRigs = new Map<MeleeModelId, MeleeRig>();
   private readonly flashMesh: THREE.Mesh;
   private shownSlot: 0 | 1 = 0;
+  private shownWeapon: WeaponId = "rifle";
+  private flashAnchor: THREE.Object3D;
+  private meleeSwingOn = false;
+  private meleeSkinNow: MeleeSkinId = "letter-opener";
+  private inspectMode = false;
+  private inspectWeapon: WeaponId = "rifle";
   private flashSlotScale = FLASH_SCALE_RIFLE;
+  private disposed = false;
 
   // Meme FX.
   private readonly fx = new THREE.Group();
@@ -422,11 +371,12 @@ export class GlbOperative {
   private readonly swingAxis = new THREE.Vector3();
   private readonly swingRot = new THREE.Quaternion();
   /** Clip-pose transforms of the bones the reload swap pose moves, restored before each mixer update. */
-  private readonly posedSlots: { bone: THREE.Bone | null; position: THREE.Vector3; quaternion: THREE.Quaternion }[] = [
-    { bone: null, position: new THREE.Vector3(), quaternion: new THREE.Quaternion() },
-    { bone: null, position: new THREE.Vector3(), quaternion: new THREE.Quaternion() },
-    { bone: null, position: new THREE.Vector3(), quaternion: new THREE.Quaternion() },
-  ];
+  private readonly posedSlots: { bone: THREE.Bone | null; position: THREE.Vector3; quaternion: THREE.Quaternion }[] =
+    Array.from({ length: 10 }, () => ({
+      bone: null,
+      position: new THREE.Vector3(),
+      quaternion: new THREE.Quaternion(),
+    }));
   private posedCount = 0;
   private readonly boxScratch = new THREE.Box3();
   private readonly boxPart = new THREE.Box3();
@@ -517,32 +467,35 @@ export class GlbOperative {
     this.aimAction = fire.aim;
     this.overlayActions = { fire: this.fireAction, reload: this.reloadAction, aim: this.aimAction };
 
-    // Baked scattergun + muzzle anchors + confetti puff.
-    const scatter = buildScattergun(this.teamHex);
-    this.scattergun = scatter.group;
-    this.scatterMats = scatter.materials;
-    this.scatterGeometries = scatter.geometries;
-    this.scattergun.position.copy(SCATTER_POS);
-    this.scattergun.quaternion.setFromUnitVectors(FORWARD, BORE_AXIS);
-    this.scattergun.scale.setScalar(SCATTER_SCALE);
-    this.weaponSocket.add(this.scattergun);
-    this.scatterMuzzle.position.copy(SCATTER_TIP);
-    this.scattergun.add(this.scatterMuzzle);
-    this.scatterMag = scatter.mag;
-
-    // The scattergun magazine rides the BlasterMag bone, so the GLB reload clip still moves it with the left hand.
-    const socketInverse = new THREE.Matrix4().copy(this.weaponSocket.matrixWorld).invert();
-    const magBone = this.bones.BlasterMag;
-    const boneRest = new THREE.Matrix4().multiplyMatrices(socketInverse, magBone.matrixWorld);
-    const socketFromScatter = new THREE.Matrix4().compose(
-      this.scattergun.position,
-      this.scattergun.quaternion,
-      this.scattergun.scale,
-    );
-    const scatterFromMag = new THREE.Matrix4().compose(scatter.magRestPos, scatter.magRestQuat, new THREE.Vector3(1, 1, 1));
-    const magLocal = boneRest.clone().invert().multiply(socketFromScatter).multiply(scatterFromMag);
-    magLocal.decompose(this.scatterMag.position, this.scatterMag.quaternion, this.scatterMag.scale);
-    magBone.add(this.scatterMag);
+    // Attached v2 gun GLBs and melee props. Templates are cached; each rig attaches to
+    // WeaponSocket at (0, 0, 0) with GUN_QUAT / MELEE_QUAT as soon as its GLB is parsed.
+    void preloadWeaponModels();
+    for (const id of GUN_IDS) {
+      void loadGunTemplate(id)
+        .then((template) => {
+          if (this.disposed) return;
+          const rig = buildGunRigFromTemplate(template, this.politician.team);
+          rig.root.visible = false;
+          this.gunRigs.set(id, rig);
+          this.weaponSocket.add(rig.root);
+          this.registerRigMaterials(rig.materials);
+          this.applyWeaponVisibility();
+        })
+        .catch((error) => console.warn(`Weapon GLB ${id} failed to load.`, error));
+    }
+    for (const id of MELEE_IDS) {
+      void loadMeleeTemplate(id)
+        .then((template) => {
+          if (this.disposed) return;
+          const rig = buildMeleeRigFromTemplate(template, this.politician.team);
+          rig.root.visible = false;
+          this.meleeRigs.set(id, rig);
+          this.weaponSocket.add(rig.root);
+          this.registerRigMaterials(rig.materials);
+          this.applyWeaponVisibility();
+        })
+        .catch((error) => console.warn(`Melee GLB ${id} failed to load.`, error));
+    }
 
     // Rifle muzzle rides WeaponSocket at the measured barrel tip; the bore runs along +Y there.
     this.rifleMuzzle.name = "RifleMuzzle";
@@ -556,8 +509,9 @@ export class GlbOperative {
     this.flashMesh.visible = false;
 
     // Meme layer props, then team colour and weapon-slot visibility.
+    this.flashAnchor = this.rifleMuzzle;
     this.buildMemeFx();
-    this.applyTeamAndSlot(0);
+    this.applyWeaponVisibility();
 
     // Start on the idle pose so the first rendered frame is never a bind-pose frame.
     this.enterPose("idle", 0.001);
@@ -617,7 +571,8 @@ export class GlbOperative {
     this.fx.name = "OperativeFx";
     this.root.add(this.fx);
 
-    // Every material on the GLB meshes (plus the scattergun) ghosts out for Redacted Files.
+    // Every material on the GLB meshes ghosts out for Redacted Files; weapon rig materials
+    // join this list through registerRigMaterials() when their GLBs arrive.
     const mats = new Set<THREE.Material>();
     this.model.traverse((object) => {
       const mesh = object as THREE.Mesh;
@@ -626,7 +581,6 @@ export class GlbOperative {
       if (Array.isArray(material)) material.forEach((entry) => mats.add(entry));
       else if (material) mats.add(material);
     });
-    for (const material of this.scatterMats) mats.add(material);
     this.bodyMats.push(...mats);
     // Fresnel rim in a warm team tint so the operative reads against dark lanes.
     const rimColor = new THREE.Color(this.teamHex).lerp(new THREE.Color(0xffc89a), 0.55).multiplyScalar(0.5);
@@ -742,25 +696,60 @@ export class GlbOperative {
 
   /* ----------------------------- weapons ----------------------------- */
 
-  private applyTeamAndSlot(slot: 0 | 1): void {
-    const mine = this.teamWord;
-    this.accentRed.visible = mine === "Red";
-    this.accentBlue.visible = mine === "Blue";
-    for (const part of this.blasterParts) part.visible = slot === 0;
-    this.stripeRed.visible = mine === "Red" && slot === 0;
-    this.stripeBlue.visible = mine === "Blue" && slot === 0;
-    this.scattergun.visible = slot === 1;
-
-    const anchor = slot === 0 ? this.rifleMuzzle : this.scatterMuzzle;
-    if (this.flashMesh.parent !== anchor) anchor.add(this.flashMesh);
-    this.flashMesh.position.set(0, 0, 0);
-    this.flashSlotScale = slot === 0 ? FLASH_SCALE_RIFLE : FLASH_SCALE_SCATTER;
+  /** New weapon rig materials join the Redacted Files ghost list (no fresnel rim on steel). */
+  private registerRigMaterials(mats: THREE.Material[]): void {
+    for (const mat of mats) {
+      if (this.bodyMats.includes(mat)) continue;
+      this.bodyMats.push(mat);
+      if (this.lastRedacted) {
+        const sm = mat as THREE.MeshStandardMaterial;
+        sm.transparent = true;
+        sm.opacity = 0.4;
+        sm.depthWrite = false;
+      }
+    }
   }
 
-  /** Muzzle position of the weapon in hand, from the actual barrel tip (rifle or scattergun). */
+  /**
+   * Decide what the operative holds: the built-in rifle, an attached gun GLB, or (mid-swing)
+   * the melee prop. Hidden names: Blaster, Blaster_Magazine, Blaster_Stripe_Red/Blue and every
+   * gun rig except the one in hand.
+   */
+  private applyWeaponVisibility(): void {
+    const mine = this.teamWord;
+    const weaponId = this.inspectMode ? this.inspectWeapon : this.shownWeapon;
+    const def = weaponById(weaponId);
+    const gunId: GunModelId | null = def.model === "rifle" ? null : def.model;
+    const swinging = !this.inspectMode && this.meleeSwingOn;
+    const isRifle = gunId === null && !swinging;
+
+    this.accentRed.visible = mine === "Red";
+    this.accentBlue.visible = mine === "Blue";
+    for (const part of this.blasterParts) part.visible = isRifle;
+    this.stripeRed.visible = mine === "Red" && isRifle;
+    this.stripeBlue.visible = mine === "Blue" && isRifle;
+    for (const [id, rig] of this.gunRigs) rig.root.visible = !swinging && gunId !== null && id === gunId;
+    const skin: MeleeSkinId | null = this.inspectMode ? null : this.meleeSkinNow;
+    for (const [id, rig] of this.meleeRigs) rig.root.visible = swinging && id === skin;
+
+    const rig = gunId !== null ? this.gunRigs.get(gunId) : undefined;
+    const anchor = swinging ? this.rifleMuzzle : rig && rig.muzzle ? rig.muzzle : this.rifleMuzzle;
+    if (this.flashMesh.parent !== anchor) anchor.add(this.flashMesh);
+    this.flashAnchor = anchor;
+    this.flashMesh.position.set(0, 0, 0);
+    this.flashSlotScale = gunId !== null && !swinging ? FLASH_SCALES[gunId] ?? 1 : FLASH_SCALE_RIFLE;
+  }
+
+  /** Loadout inspect stage: which gun (and melee skin) the operative holds on the turntable. */
+  setInspectArsenal(primary: WeaponId, melee: MeleeSkinId): void {
+    this.inspectWeapon = primary;
+    this.meleeSkinNow = melee;
+    if (this.inspectMode) this.applyWeaponVisibility();
+  }
+
+  /** Muzzle position of the weapon in hand, from the actual barrel tip node of the GLB in use. */
   getMuzzleWorld(target: THREE.Vector3): THREE.Vector3 {
-    const anchor = this.shownSlot === 0 ? this.rifleMuzzle : this.scatterMuzzle;
-    return anchor.getWorldPosition(target);
+    return this.flashAnchor.getWorldPosition(target);
   }
 
   /** Fires the upper-body fire pose (0.333 s, starts and ends on the aim pose) and the muzzle puff. */
@@ -995,6 +984,85 @@ export class GlbOperative {
     this.posedCount = 0;
   }
 
+  /**
+   * Melee swing (the delivered GLB has no melee clip): the right arm is driven procedurally in
+   * root space on top of the clip pose. Wind-up lifts the knife arm out and up, the strike
+   * sweeps it across the body, then it settles back to the aim pose. Every moved bone is saved
+   * for restoreReloadPose() so the clip pose returns before the next mixer update.
+   */
+  private applyMeleePose(u: number, _skin: MeleeSkinId): void {
+    if (this.knockout || this.posedCount !== 0) return;
+    const wind = smoothstep(0, 0.3, u) * (1 - smoothstep(0.4, 0.62, u));
+    const strike = smoothstep(0.28, 0.5, u) * (1 - smoothstep(0.64, 0.98, u));
+    if (wind <= 0.001 && strike <= 0.001) return;
+    const upper = this.bones.RightUpperArm;
+    const lower = this.bones.RightLowerArm;
+    const hand = this.bones.RightHand;
+    const chest = this.bones.Chest;
+    const spine = this.bones.Spine;
+    this.savePosedBone(upper);
+    this.savePosedBone(lower);
+    this.savePosedBone(hand);
+    this.savePosedBone(chest);
+    this.savePosedBone(spine);
+    this.rotateBoneRoot(upper, AXIS_X, 0.95 * wind - 1.0 * strike);
+    this.rotateBoneRoot(upper, AXIS_Y, -0.6 * wind + 1.2 * strike);
+    this.rotateBoneRoot(lower, AXIS_X, 0.3 * wind - 0.55 * strike);
+    this.rotateBoneRoot(hand, AXIS_Z, -0.75 * strike);
+    this.rotateBoneRoot(chest, AXIS_Y, -0.16 * wind + 0.34 * strike);
+    this.rotateBoneRoot(spine, AXIS_X, 0.09 * strike);
+  }
+
+  /**
+   * Part animations for the attached gun GLBs, all read from simulation state and node rest
+   * transforms captured at load time: recoil kick along the bore, Pump +0.055 z and back,
+   * TapeRoll rotation.x spin, BarrelLoad hidden after firing, Magazine drop (-Y) or pull (+X)
+   * during reload, and scissor Blade_A/Blade_B opening by -/+0.157 rad during a swing.
+   */
+  private updateWeaponRig(p: PlayerState | null, time: number): void {
+    const weaponId = this.inspectMode ? this.inspectWeapon : this.shownWeapon;
+    const def = weaponById(weaponId);
+    const gunId: GunModelId | null = def.model === "rifle" ? null : def.model;
+    const rig = gunId ? this.gunRigs.get(gunId) : undefined;
+    const inMatch = p !== null && !this.inspectMode;
+    if (rig && rig.root.visible) {
+      const kick = inMatch ? clamp(p.muzzleKick, 0, 1) : 0;
+      rig.root.position.set(0, -0.05 * kick, 0);
+      if (rig.pump) rig.pump.position.z = rig.pumpRestZ + 0.055 * kick;
+      if (rig.magazine) {
+        let e = 0;
+        if (inMatch && p.reloading) {
+          const pr = clamp(1 - p.reloadTimer / def.reloadTime, 0, 1);
+          e = smoothstep(0.08, 0.3, pr) * (1 - smoothstep(0.62, 0.9, pr));
+        }
+        rig.magazine.position.copy(rig.magRest);
+        if (rig.magStyle === "drop") {
+          rig.magazine.position.y -= 0.32 * e;
+          rig.magazine.rotation.x += 0.35 * e;
+          rig.magazine.visible = e < 0.6;
+        } else {
+          rig.magazine.position.x += 0.24 * e;
+          rig.magazine.visible = true;
+        }
+      }
+      if (rig.barrelLoad) {
+        // BarrelLoad is visible while a barrel sits in the tube; after firing it hides so the
+        // muzzle flash (whose node sits inside the keg) is clear. Back for the next barrel.
+        const ammo = inMatch ? (p.weaponSlot === 0 ? p.ammo[0] : 0) : def.magSize;
+        rig.barrelLoad.visible = ammo > 0 && (!inMatch || (p.muzzleKick < 0.04 && !p.reloading));
+      }
+      if (rig.tapeRoll) rig.tapeRoll.rotation.x = rig.tapeRestRotX + time * 2.6;
+    }
+    // Ribbon-cutting scissors: blades open during the wind-up and snap shut at the hit frame.
+    const u = inMatch ? clamp(1 - p.meleeTimer / MELEE.duration, 0, 1) : 0;
+    const open = inMatch && this.meleeSwingOn ? smoothstep(0, 0.3, u) * (1 - smoothstep(0.32, 0.42, u)) : 0;
+    const scissors = this.meleeRigs.get("golden-scissors");
+    if (scissors) {
+      if (scissors.bladeA) scissors.bladeA.rotation.x = scissors.bladeRestA - 0.157 * open;
+      if (scissors.bladeB) scissors.bladeB.rotation.x = scissors.bladeRestB + 0.157 * open;
+    }
+  }
+
   /** Restore the reload-swung bones to their clip poses, apply action weights, then step the mixer. */
   private stepMixer(dt: number): void {
     this.restoreReloadPose();
@@ -1041,6 +1109,10 @@ export class GlbOperative {
     dt: number,
   ): void {
     const p = sim.player;
+    if (this.inspectMode) {
+      this.inspectMode = false;
+      this.applyWeaponVisibility();
+    }
     const frameDt = clamp(dt, 0.001, 0.05);
     const advancing = sim.time !== this.lastSimTime;
     this.lastSimTime = sim.time;
@@ -1052,7 +1124,8 @@ export class GlbOperative {
     // Face the aim direction while aiming or sliding; otherwise face the movement direction.
     // (The clips only have forward locomotion, so strafing and backpedalling reuse run / aim_walk.)
     let targetYaw = renderYaw;
-    if (p.sliding) targetYaw = Math.atan2(-p.slideDirX, -p.slideDirZ);
+    if (p.meleeTimer > 0) targetYaw = renderYaw;
+    else if (p.sliding) targetYaw = Math.atan2(-p.slideDirX, -p.slideDirZ);
     else if (!aiming && speed > 0.45) targetYaw = Math.atan2(-p.vx, -p.vz);
     if (!this.yawInit) {
       this.bodyYaw = targetYaw;
@@ -1133,7 +1206,7 @@ export class GlbOperative {
         if (s.blend >= 1) s.prev = null;
       }
       if (p.swapToSlot !== null) {
-        const total = WEAPONS[p.swapToSlot].swapTime;
+        const total = weaponById(slotWeaponId(p, p.swapToSlot)).swapTime;
         const progress = clamp(1 - p.swapTimer / total, 0, 1);
         this.lastSwapDip = Math.sin(Math.PI * progress);
       } else {
@@ -1163,7 +1236,7 @@ export class GlbOperative {
     let reloadDip = 0;
     let reloadProgress = 0;
     if (p.reloading) {
-      const weapon = WEAPONS[p.weaponSlot];
+      const weapon = weaponById(slotWeaponId(p, p.weaponSlot));
       const progress = clamp(1 - p.reloadTimer / weapon.reloadTime, 0, 1);
       reloadProgress = progress;
       reloadDip = Math.sin(Math.PI * progress);
@@ -1177,18 +1250,31 @@ export class GlbOperative {
     // --- Weights, then evaluate the mixer on the clip pose of the reload-swung bones.
     this.stepMixer(advancing ? frameDt : 0);
 
-    // --- Weapon slot visibility (flips mid-swap, same as the primitive rig).
+    // --- Weapon visibility: flips mid-swap and swaps to the melee prop while a swing runs.
     let shownSlot: 0 | 1 = p.weaponSlot;
     if (p.swapToSlot !== null) {
-      const total = WEAPONS[p.swapToSlot].swapTime;
+      const total = weaponById(slotWeaponId(p, p.swapToSlot)).swapTime;
       const progress = clamp(1 - p.swapTimer / total, 0, 1);
       if (progress >= 0.5) shownSlot = p.swapToSlot;
     }
-    if (shownSlot !== this.shownSlot) {
+    const shownWeapon = slotWeaponId(p, shownSlot);
+    const meleeOn = p.meleeTimer > 0;
+    const skinNow: MeleeSkinId = p.meleeSkin;
+    if (
+      shownSlot !== this.shownSlot ||
+      shownWeapon !== this.shownWeapon ||
+      meleeOn !== this.meleeSwingOn ||
+      skinNow !== this.meleeSkinNow
+    ) {
+      if (shownSlot !== this.shownSlot) {
+        this.flashMesh.visible = false;
+        this.flashTimer = 0;
+      }
       this.shownSlot = shownSlot;
-      this.applyTeamAndSlot(shownSlot);
-      this.flashMesh.visible = false;
-      this.flashTimer = 0;
+      this.shownWeapon = shownWeapon;
+      this.meleeSwingOn = meleeOn;
+      this.meleeSkinNow = skinNow;
+      this.applyWeaponVisibility();
     }
 
     // --- Root placement, then the root-space pose offsets (they read world transforms).
@@ -1198,7 +1284,11 @@ export class GlbOperative {
     this.root.rotation.set(0, this.bodyYaw + reloadTwist, 0);
     this.root.updateMatrixWorld(true);
     if (p.reloading) this.applyReloadSwapPose(reloadProgress);
+    if (this.meleeSwingOn) {
+      this.applyMeleePose(clamp(1 - p.meleeTimer / MELEE.duration, 0, 1), this.meleeSkinNow);
+    }
     this.applyTauntPose(sim, this.tauntW, this.tauntW > 0.001 ? this.tauntKind : 0);
+    this.updateWeaponRig(p, sim.time);
     this.root.updateMatrixWorld(true);
 
     // --- Muzzle puff timer.
@@ -1321,6 +1411,9 @@ export class GlbOperative {
   updateInspect(yaw: number, pitch: number, time: number): void {
     this.nameplate.visible = false;
     this.hideMemeFx();
+    this.inspectMode = true;
+    this.meleeSwingOn = false;
+    this.applyWeaponVisibility();
     this.knockout = false;
     this.state.prev = null;
     this.state.cur = "idle";
@@ -1337,6 +1430,7 @@ export class GlbOperative {
     this.root.position.set(0, 0, 0);
     this.root.rotation.set(pitch * 0.3, Math.PI + yaw, 0);
     this.root.updateMatrixWorld(true);
+    this.updateWeaponRig(null, time);
     this.lastPose = "inspect";
     this.lastClipLabel = "idle";
     this.lastOverlayLabel = "";
@@ -1405,7 +1499,7 @@ export class GlbOperative {
       centerYFraction: round(0.5 - (minY + maxY) / 4, 3),
       bodyYaw: round(this.bodyYaw, 3),
       weaponSlot: this.shownSlot,
-      activeWeapon: WEAPONS[this.shownSlot].id,
+      activeWeapon: this.inspectMode ? this.inspectWeapon : this.shownWeapon,
       reloadDip: round(this.lastReloadDip, 3),
       swapDip: round(this.lastSwapDip, 3),
       aimBlend: round(this.aimW, 2),
@@ -1437,10 +1531,11 @@ export class GlbOperative {
   dispose(): void {
     this.mixer.stopAllAction();
     this.mixer.uncacheRoot(this.model);
+    this.disposed = true;
     // Materials are cloned per rig; geometries and clips stay shared with the cached template.
     for (const material of this.bodyMats) material.dispose();
-    for (const material of this.scatterMats) material.dispose();
-    for (const geometry of this.scatterGeometries) geometry.dispose();
+    for (const rig of this.gunRigs.values()) disposeRigMaterials(rig.materials);
+    for (const rig of this.meleeRigs.values()) disposeRigMaterials(rig.materials);
     for (const geometry of this.ownGeometries) geometry.dispose();
     for (const material of this.ownMaterials) material.dispose();
     for (const texture of this.ownTextures) texture.dispose();

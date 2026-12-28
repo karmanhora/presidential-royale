@@ -1,7 +1,8 @@
 import type { CampaignClass, Politician, Team } from "../data/roster";
 import type { SfxName } from "./audio/synth";
 import type { BannerKind, MemeItemId, PadId, TauntId } from "./meme";
-import type { WeaponId } from "./weapons";
+import type { SpecialKind } from "./specials";
+import type { MeleeSkinId, WeaponId } from "./weapons";
 
 export type Vec3 = { x: number; y: number; z: number };
 
@@ -64,7 +65,47 @@ export interface SfxEvent {
   value?: number;
 }
 
-export type SimEvent = TracerEvent | BurstEvent | MuzzleEvent | HitmarkerEvent | SfxEvent;
+/** One melee swing (visual slash / ribbon trail / hit flash). */
+export interface MeleeEvent {
+  type: "melee";
+  skin: MeleeSkinId;
+  x: number;
+  y: number;
+  z: number;
+  dirX: number;
+  dirZ: number;
+  hit: boolean;
+  blindside: boolean;
+  knockout: boolean;
+}
+
+/** Pork Barrel Launcher blast: big confetti burst and shockwave ring. */
+export interface ExplosionEvent {
+  type: "explosion";
+  x: number;
+  y: number;
+  z: number;
+  radius: number;
+}
+
+/** Character special activated (banner, sting and world cue). */
+export interface SpecialEvent {
+  type: "special";
+  kind: SpecialKind;
+  x: number;
+  y: number;
+  z: number;
+}
+
+export type SimEvent =
+  | TracerEvent
+  | BurstEvent
+  | MuzzleEvent
+  | HitmarkerEvent
+  | SfxEvent
+  | MeleeEvent
+  | ExplosionEvent
+  | SpecialEvent;
 
 export interface PlayerState {
   x: number;
@@ -88,9 +129,29 @@ export interface PlayerState {
   sprinting: boolean;
   aiming: boolean;
   speed: number;
+  /** Approval (HP): 100 max; the Mission Accomplished banner zone regenerates it. */
+  hp: number;
   weaponSlot: 0 | 1;
+  /** Loadout primary; slot 1 carries slot1Weapon (the primary, or the power weapon on pickup). */
+  primaryWeapon: WeaponId;
+  slot1Weapon: WeaponId;
+  savedPrimaryAmmo: number;
+  savedPrimaryReserve: number;
   ammo: [number, number];
   reserve: [number, number];
+  /** Melee skin and swing state (works with any gun out). */
+  meleeSkin: MeleeSkinId;
+  meleeTimer: number;
+  meleeCooldown: number;
+  meleeHitDone: boolean;
+  meleeSerial: number;
+  /** Consecutive shots without a pause; the SMG sound rises in pitch with it. */
+  fireStreak: number;
+  /** Public Opinion meter (0-100) and the running character special. */
+  opinion: number;
+  specialTimer: number;
+  specialLoop: number;
+  specialSerial: number;
   fireCooldown: number;
   muzzleKick: number;
   reloading: boolean;
@@ -131,6 +192,43 @@ export interface DummyState {
   recoilVZ: number;
   /** Sleepy Grenade nap timer. */
   sleepTimer: number;
+  /** Red Tape slow timer (seconds left). */
+  slowTimer: number;
+  /** Orator fact-checked mark timer: drawn through walls for the player. */
+  markTimer: number;
+  /** Amtrak Joel shoulder-check cooldown per dummy. */
+  bumpTimer: number;
+}
+
+export interface TapeZoneState {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  timer: number;
+  maxTimer: number;
+  /** Dummy the glob stuck to, or -1 for a ground / wall patch. */
+  dummyId: number;
+}
+
+export interface ProjectileState {
+  id: number;
+  kind: "tape" | "barrel";
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  fuse: number;
+  spin: number;
+}
+
+export interface PowerPadState {
+  x: number;
+  z: number;
+  active: boolean;
+  respawnTimer: number;
 }
 
 export interface MemePadState {
@@ -199,6 +297,14 @@ export interface SimulationState {
   bannerSerial: number;
   knockoutCount: number;
   grenade: GrenadeState;
+  /** Arsenal additions: Town Hall power pad, projectiles, tape patches, specials. */
+  powerPad: PowerPadState;
+  projectiles: ProjectileState[];
+  tapeZones: TapeZoneState[];
+  tapeSerial: number;
+  specialSerial: number;
+  specialX: number;
+  specialZ: number;
   stepAccum: number;
   stepFoot: 0 | 1;
 }
@@ -219,6 +325,8 @@ export interface SimulationInput {
   abilityPressed: boolean;
   useItemPressed: boolean;
   tauntPressed: boolean;
+  meleePressed: boolean;
+  specialPressed: boolean;
   lookDX: number;
   lookDY: number;
 }
@@ -226,4 +334,8 @@ export interface SimulationInput {
 export interface PoliticianLoadout {
   politician: Politician;
   classId: CampaignClass["id"];
+  /** Loadout primary for slot 1 (rifle by default). */
+  primary: WeaponId;
+  /** Melee skin (same stats). */
+  melee: MeleeSkinId;
 }

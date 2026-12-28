@@ -12,6 +12,8 @@ const PREVENT_KEYS = new Set([
   "KeyQ",
   "KeyF",
   "KeyT",
+  "KeyV",
+  "KeyX",
   "Space",
   "ShiftLeft",
   "ShiftRight",
@@ -48,6 +50,8 @@ export class InputController {
   private pendingAbility = false;
   private pendingUseItem = false;
   private pendingTaunt = false;
+  private pendingMelee = false;
+  private pendingSpecial = false;
   private pendingFire = false;
   private pendingSlot: 0 | 1 | null = null;
   private lookDX = 0;
@@ -124,6 +128,8 @@ export class InputController {
     this.pendingAbility = false;
     this.pendingUseItem = false;
     this.pendingTaunt = false;
+    this.pendingMelee = false;
+    this.pendingSpecial = false;
     this.pendingFire = false;
     this.pendingSlot = null;
   }
@@ -155,6 +161,12 @@ export class InputController {
       case "KeyT":
         this.pendingTaunt = true;
         break;
+      case "KeyV":
+        this.pendingMelee = true;
+        break;
+      case "KeyX":
+        this.pendingSpecial = true;
+        break;
       case "Digit1":
         this.pendingSlot = 0;
         break;
@@ -183,6 +195,10 @@ export class InputController {
     } else if (event.button === 2) {
       event.preventDefault();
       this.mouseRight = true;
+    } else if (event.button === 3) {
+      // Mouse side button (back): same as V.
+      event.preventDefault();
+      this.pendingMelee = true;
     }
   };
 
@@ -231,6 +247,8 @@ export class InputController {
       abilityPressed: this.pendingAbility,
       useItemPressed: this.pendingUseItem,
       tauntPressed: this.pendingTaunt,
+      meleePressed: this.pendingMelee,
+      specialPressed: this.pendingSpecial,
       lookDX: this.lookDX,
       lookDY: this.lookDY,
     };
@@ -240,6 +258,8 @@ export class InputController {
     this.pendingAbility = false;
     this.pendingUseItem = false;
     this.pendingTaunt = false;
+    this.pendingMelee = false;
+    this.pendingSpecial = false;
     this.pendingFire = false;
     this.pendingSlot = null;
     this.lookDX = 0;

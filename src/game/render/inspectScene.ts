@@ -1,6 +1,9 @@
 import * as THREE from "three";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import type { Politician } from "../../data/roster";
+import type { MeleeSkinId, WeaponId } from "../weapons";
 import { OperativeRig } from "./operative";
+import { preloadWeaponModels, setWeaponEnvironment } from "./weaponModels";
 
 /**
  * Loadout inspect preview: renders the selected president's GLB operative into a transparent
@@ -11,6 +14,8 @@ import { OperativeRig } from "./operative";
 export interface InspectSceneHandle {
   /** Swap the figure when the player picks another candidate. */
   setPolitician(politician: Politician): void;
+  /** Show the chosen primary gun (and remember the melee skin) on the turntable figure. */
+  setLoadout(primary: WeaponId, melee: MeleeSkinId): void;
   /** Target rotation in degrees. The scene eases toward it. */
   setRotation(yawDeg: number, pitchDeg: number): void;
   /** Freeze the idle loop and render only on change. */
@@ -78,6 +83,15 @@ export function createInspectScene(
   renderer.toneMappingExposure = 1.12;
   renderer.shadowMap.enabled = false;
 
+  // Weapon-only RoomEnvironment PMREM map so the v2 gun steel reads on the stage too.
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const room = new RoomEnvironment();
+  const weaponEnv = pmrem.fromScene(room, 0.04).texture;
+  room.dispose();
+  pmrem.dispose();
+  setWeaponEnvironment(weaponEnv);
+  void preloadWeaponModels();
+
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(26, 1, 0.1, 40);
   camera.position.copy(CAMERA_POS);
@@ -115,6 +129,8 @@ export function createInspectScene(
 
   let rig: OperativeRig | null = null;
   let serial = 0;
+  let inspectPrimary: WeaponId = "rifle";
+  let inspectMelee: MeleeSkinId = "letter-opener";
 
   let targetYaw = 0;
   let targetPitch = 0;
@@ -208,6 +224,7 @@ export function createInspectScene(
         rig.dispose();
       }
       rig = candidate;
+      rig.setInspectArsenal(inspectPrimary, inspectMelee);
       scene.add(rig.root);
       renderFrame();
     });
@@ -217,6 +234,14 @@ export function createInspectScene(
     setPolitician(next: Politician): void {
       if (disposed) return;
       showPolitician(next);
+    },
+    setLoadout(primary: WeaponId, melee: MeleeSkinId): void {
+      if (disposed) return;
+      inspectPrimary = primary;
+      inspectMelee = melee;
+      rig?.setInspectArsenal(primary, melee);
+      if (reduced) renderFrame();
+      else requestFrame();
     },
     setRotation(yawDeg: number, pitchDeg: number): void {
       targetYaw = yawDeg * DEG;
@@ -261,6 +286,8 @@ export function createInspectScene(
       shadowGeo.dispose();
       shadowMat.dispose();
       shadowTexture.dispose();
+      setWeaponEnvironment(null);
+      weaponEnv.dispose();
       renderer.dispose();
     },
   };

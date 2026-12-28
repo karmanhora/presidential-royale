@@ -6,6 +6,12 @@ import {
 } from "./data/roster";
 import { applyAudioSettings, playSfx, unlockAudio } from "./game/audio/audio";
 import type { PoliticianLoadout } from "./game/types";
+import {
+  DEFAULT_MELEE,
+  DEFAULT_PRIMARY,
+  type MeleeSkinId,
+  type WeaponId,
+} from "./game/weapons";
 import { loadSettings, saveSettings, type GameSettings } from "./state/settings";
 import { LoadoutScreen } from "./ui/LoadoutScreen";
 import { PauseMenu } from "./ui/PauseMenu";
@@ -25,6 +31,9 @@ export default function App() {
   const [classId, setClassId] = useState<ClassId>(
     () => getPolitician(DEFAULT_POLITICIAN_ID).defaultClass,
   );
+  // Loadout choices: primary weapon (slot 1) and melee skin. Both are session-only like the class.
+  const [primary, setPrimary] = useState<WeaponId>(DEFAULT_PRIMARY);
+  const [melee, setMelee] = useState<MeleeSkinId>(DEFAULT_MELEE);
   const [screen, setScreen] = useState<Screen>("loadout");
   const [deploying, setDeploying] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -104,8 +113,8 @@ export default function App() {
   }, []);
 
   const loadout: PoliticianLoadout = useMemo(
-    () => ({ politician: getPolitician(politicianId), classId }),
-    [politicianId, classId],
+    () => ({ politician: getPolitician(politicianId), classId, primary, melee }),
+    [politicianId, classId, primary, melee],
   );
 
   return (
@@ -114,8 +123,12 @@ export default function App() {
         <LoadoutScreen
           politicianId={politicianId}
           classId={classId}
+          primary={primary}
+          melee={melee}
           onSelectPolitician={handleSelectPolitician}
           onSelectClass={setClassId}
+          onSelectPrimary={setPrimary}
+          onSelectMelee={setMelee}
           onDeploy={handleDeploy}
           deploying={deploying}
         />

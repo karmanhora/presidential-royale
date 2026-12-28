@@ -17,6 +17,7 @@ import {
 } from "./audio/audio";
 import type { BannerKind, MemeItemId, TauntId } from "./meme";
 import type { FeedEntry } from "./types";
+import { specialForPolitician } from "./specials";
 import { InputController } from "./input";
 import { Renderer, type RenderStats } from "./render/Renderer";
 import { operativeLoadLog, type OperativeLoadRecord } from "./render/glbLoader";
@@ -66,6 +67,22 @@ export interface EngineDebugStats {
   aiming: boolean;
   weaponSlot: number;
   weaponId: string;
+  primaryWeapon: string;
+  slot1Weapon: string;
+  meleeSkin: string;
+  meleeTimer: number;
+  meleeCooldown: number;
+  fireStreak: number;
+  hp: number;
+  opinion: number;
+  specialTimer: number;
+  specialKind: string;
+  specialSerial: number;
+  specialX: number;
+  specialZ: number;
+  powerPad: { x: number; z: number; active: boolean; respawn: number };
+  projectiles: Array<{ id: number; kind: string; x: number; y: number; z: number; fuse: number }>;
+  tapeZones: Array<{ id: number; x: number; y: number; z: number; timer: number; dummyId: number }>;
   ammo: number;
   reserve: number;
   reloading: boolean;
@@ -82,6 +99,8 @@ export interface EngineDebugStats {
     recoil: number;
     flash: number;
     sleep: number;
+    slow: number;
+    mark: number;
   }>;
   /** Meme layer and audio diagnostics. */
   heldItem: MemeItemId | null;
@@ -321,6 +340,41 @@ export class GameEngine {
       aiming: p.aiming,
       weaponSlot: p.weaponSlot,
       weaponId: currentWeapon(this.sim).id,
+      primaryWeapon: p.primaryWeapon,
+      slot1Weapon: p.slot1Weapon,
+      meleeSkin: p.meleeSkin,
+      meleeTimer: Number(p.meleeTimer.toFixed(2)),
+      meleeCooldown: Number(p.meleeCooldown.toFixed(2)),
+      fireStreak: p.fireStreak,
+      hp: Number(p.hp.toFixed(1)),
+      opinion: Number(p.opinion.toFixed(1)),
+      specialTimer: Number(p.specialTimer.toFixed(2)),
+      specialKind: specialForPolitician(this.sim.politicianId).kind,
+      specialSerial: this.sim.specialSerial,
+      specialX: Number(this.sim.specialX.toFixed(2)),
+      specialZ: Number(this.sim.specialZ.toFixed(2)),
+      powerPad: {
+        x: this.sim.powerPad.x,
+        z: this.sim.powerPad.z,
+        active: this.sim.powerPad.active,
+        respawn: Number(this.sim.powerPad.respawnTimer.toFixed(1)),
+      },
+      projectiles: this.sim.projectiles.map((pr) => ({
+        id: pr.id,
+        kind: pr.kind,
+        x: Number(pr.x.toFixed(2)),
+        y: Number(pr.y.toFixed(2)),
+        z: Number(pr.z.toFixed(2)),
+        fuse: Number(pr.fuse.toFixed(2)),
+      })),
+      tapeZones: this.sim.tapeZones.map((tz) => ({
+        id: tz.id,
+        x: Number(tz.x.toFixed(2)),
+        y: Number(tz.y.toFixed(2)),
+        z: Number(tz.z.toFixed(2)),
+        timer: Number(tz.timer.toFixed(2)),
+        dummyId: tz.dummyId,
+      })),
       ammo: p.ammo[p.weaponSlot],
       reserve: p.reserve[p.weaponSlot],
       reloading: p.reloading,
@@ -337,6 +391,8 @@ export class GameEngine {
         recoil: Number(Math.hypot(d.recoilX, d.recoilZ).toFixed(2)),
         flash: Number(d.flashTimer.toFixed(2)),
         sleep: Number(d.sleepTimer.toFixed(2)),
+        slow: Number(d.slowTimer.toFixed(2)),
+        mark: Number(d.markTimer.toFixed(2)),
       })),
       heldItem: p.heldItem,
       taunt: p.taunt,

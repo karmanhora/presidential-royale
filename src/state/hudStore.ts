@@ -7,7 +7,15 @@ import {
   type MemeItemId,
   type TauntId,
 } from "../game/meme";
-import { RIFLE, SCATTERGUN, scattergunName, type WeaponId } from "../game/weapons";
+import { OPINION, specialForPolitician, type SpecialKind } from "../game/specials";
+import {
+  RIFLE,
+  SCATTERGUN,
+  meleeSkinById,
+  weaponDisplayName,
+  type MeleeSkinId,
+  type WeaponId,
+} from "../game/weapons";
 import { currentWeapon } from "../game/simulation";
 import type { FeedEntry, SimulationState } from "../game/types";
 
@@ -45,6 +53,20 @@ export interface HudSnapshot {
   bannerMax: number;
   feed: FeedEntry[];
   knockoutCount: number;
+  /** Arsenal additions: melee skin and Public Opinion special meter. */
+  meleeSkin: MeleeSkinId;
+  meleeName: string;
+  opinion: number;
+  opinionMax: number;
+  specialReady: boolean;
+  specialActive: boolean;
+  specialTimer: number;
+  specialDuration: number;
+  specialSerial: number;
+  specialKind: SpecialKind;
+  specialName: string;
+  specialBanner: string;
+  specialRule: string;
 }
 
 export type HitKind = "hit" | "knockout";
@@ -94,6 +116,19 @@ const INITIAL_HUD: HudSnapshot = {
   bannerMax: 0,
   feed: INITIAL_FEED,
   knockoutCount: 0,
+  meleeSkin: "letter-opener",
+  meleeName: "Letter Opener",
+  opinion: 0,
+  opinionMax: OPINION.max,
+  specialReady: false,
+  specialActive: false,
+  specialTimer: 0,
+  specialDuration: 6,
+  specialSerial: 0,
+  specialKind: "rally",
+  specialName: "The Rally King",
+  specialBanner: "HUGE RALLY",
+  specialRule: "",
 };
 
 const INITIAL_HIT: HitSnapshot = { id: 0, kind: "hit" };
@@ -120,15 +155,17 @@ function tenths(value: number): number {
 export function snapshotFromSimulation(sim: SimulationState): HudSnapshot {
   const p = sim.player;
   const weapon = currentWeapon(sim);
-  const name = weapon.id === "scattergun" ? scattergunName(sim.team) : RIFLE.name;
+  const name = weaponDisplayName(weapon, sim.team);
   const kicker =
     weapon.id === "scattergun"
       ? `${SCATTERGUN.pellets} pellets · close range`
       : weapon.kicker;
   const reloadProgress = p.reloading ? 1 - Math.max(0, p.reloadTimer) / weapon.reloadTime : 0;
   const item = p.heldItem;
+  const skin = meleeSkinById(p.meleeSkin);
+  const special = specialForPolitician(sim.politicianId);
   return {
-    hp: MAX_HP,
+    hp: Math.round(p.hp * 10) / 10,
     maxHp: MAX_HP,
     ammo: p.ammo[p.weaponSlot],
     reserve: p.reserve[p.weaponSlot],
@@ -137,7 +174,7 @@ export function snapshotFromSimulation(sim: SimulationState): HudSnapshot {
     weaponKicker: kicker,
     reloading: p.reloading,
     reloadProgress: Math.min(1, Math.max(0, reloadProgress)),
-    slot: weapon.slot,
+    slot: p.weaponSlot + 1,
     team: sim.team,
     location: locationAt(p.x, p.y, p.z),
     timer: formatMatchTime(sim.matchTimer),
@@ -162,6 +199,19 @@ export function snapshotFromSimulation(sim: SimulationState): HudSnapshot {
     // would hide new knockout lines from the snapshot comparison.
     feed: sim.feed.slice(),
     knockoutCount: sim.knockoutCount,
+    meleeSkin: p.meleeSkin,
+    meleeName: skin.name,
+    opinion: Math.round(p.opinion * 10) / 10,
+    opinionMax: OPINION.max,
+    specialReady: p.opinion >= OPINION.max && p.specialTimer <= 0,
+    specialActive: p.specialTimer > 0,
+    specialTimer: tenths(p.specialTimer),
+    specialDuration: special.duration,
+    specialSerial: p.specialSerial,
+    specialKind: special.kind,
+    specialName: special.name,
+    specialBanner: special.banner,
+    specialRule: special.rule,
   };
 }
 
@@ -203,6 +253,13 @@ function hudEqual(a: HudSnapshot, b: HudSnapshot): boolean {
     a.bannerKind === b.bannerKind &&
     a.bannerTimer === b.bannerTimer &&
     a.knockoutCount === b.knockoutCount &&
+    a.meleeSkin === b.meleeSkin &&
+    Math.abs(a.opinion - b.opinion) < 0.05 &&
+    a.specialReady === b.specialReady &&
+    a.specialActive === b.specialActive &&
+    a.specialTimer === b.specialTimer &&
+    a.specialSerial === b.specialSerial &&
+    a.hp === b.hp &&
     feedEqual(a.feed, b.feed)
   );
 }
