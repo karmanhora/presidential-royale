@@ -1,13 +1,48 @@
 import * as THREE from "three";
-import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Politician, Team } from "../../data/roster";
 import { clamp, lerp } from "../math";
 import type { NameplateHandle } from "./nameplate";
 import type { BaseCharacterDebugStats as CharacterDebugStats, HairStyle } from "./operativeTypes";
-import { READING_TAUNT_LINE } from "../meme";
 import type { SimulationState } from "../types";
 import { WEAPONS, type WeaponId } from "../weapons";
+import {
+  BOOK_PITCH,
+  BOOK_YAW,
+  MIC_FLASH_TIME,
+  approach,
+  buildBookGeometries,
+  buildLaserEyesGeometry,
+  buildLaserHaloGeometry,
+  buildMicGeometries,
+  buildRedactionBarsGeometry,
+  buildScattergunParts,
+  buildSpeedLinesGeometry,
+  createBookMaterials,
+  createConfettiPuffMesh,
+  createLaserHaloMaterial,
+  createLaserMaterial,
+  createMicMaterials,
+  createRedactionMaterial,
+  createRedactedPlateSprite,
+  createRedactedPlateTexture,
+  createSpeechBubbleSprite,
+  createSpeedLineMaterial,
+  createSpeechBubbleTexture,
+  createStarburstSprite,
+  createStarburstTexture,
+  cylX,
+  cylY,
+  cylZ,
+  dampAngle,
+  easeOutCubic,
+  ellipsoid,
+  hex,
+  mergeParts,
+  round,
+  roundedBox as rb,
+  roundedRectPath,
+  smoothstep,
+} from "./operativeFx";
 
 /**
  * M0 campaign operative: a stylized low-poly figure built entirely from primitives
@@ -83,11 +118,8 @@ const HEAD_CENTER_Y = 0.105;
 const TIE_BASE_PITCH = -0.045;
 const UP = new THREE.Vector3(0, 1, 0);
 
-// Meme presentation constants (render-side only).
-const MIC_FLASH_TIME = 0.7;
+// Meme dance timing (render-side only); prop timings and poses live in operativeFx.
 const DANCE_BEAT = 0.65;
-const BOOK_PITCH = -0.95;
-const BOOK_YAW = 0.2;
 /** Arm-letter dance: left hand IK target in upper-body space for each beat. */
 const DANCE_HAND: readonly (readonly [number, number, number])[] = [
   [-0.44, 0.88, -0.05], // both arms up
@@ -102,69 +134,11 @@ const DANCE_WEAPON: readonly (readonly [number, number, number, number, number, 
   [0.4, 0.34, -0.02, 0.45, -0.45, 0.2],
   [0.42, 0.68, -0.03, 0.25, -0.45, 0.3],
 ];
-/** Alter-ego speed lines: x, y, z, length, z-tilt (root space, behind and beside the operative). */
-const SPEED_STREAKS: readonly (readonly [number, number, number, number, number])[] = [
-  [-0.55, 1.5, 0.35, 2.4, 0.06],
-  [0.58, 1.2, 0.32, 2.2, -0.05],
-  [-0.42, 0.9, -0.15, 1.9, 0.1],
-  [0.48, 1.8, 0.45, 2.6, -0.08],
-  [-0.72, 1.1, 0.5, 2.5, 0.04],
-  [0.72, 0.75, 0.18, 1.8, -0.03],
-  [-0.34, 2.0, 0.28, 2.0, 0.12],
-  [0.36, 0.55, 0.42, 2.0, -0.1],
-  [-0.6, 0.5, 0.2, 2.2, 0.05],
-  [0.62, 1.55, 0.08, 2.3, -0.06],
-];
-
 function identityFor(politician: Politician): OperativeIdentity {
   const found = IDENTITIES[politician.id];
   if (found) return found;
   const tie = TEAM_HEX[politician.team];
   return { skin: 0xe4b696, hair: 0x3a2a24, hairStyle: "crop", tie, tieLength: "short", shades: false };
-}
-
-function rb(
-  w: number,
-  h: number,
-  d: number,
-  r: number,
-  x = 0,
-  y = 0,
-  z = 0,
-  rx = 0,
-  ry = 0,
-  rz = 0,
-): THREE.BufferGeometry {
-  const rad = Math.max(0.001, Math.min(r, Math.min(w, h, d) / 2 - 0.0005));
-  const g = new RoundedBoxGeometry(w, h, d, 2, rad);
-  if (rx) g.rotateX(rx);
-  if (ry) g.rotateY(ry);
-  if (rz) g.rotateZ(rz);
-  g.translate(x, y, z);
-  return g;
-}
-
-function ellipsoid(
-  r: number,
-  x: number,
-  y: number,
-  z: number,
-  sx = 1,
-  sy = 1,
-  sz = 1,
-  rx = 0,
-  ry = 0,
-  rz = 0,
-  ws = 14,
-  hs = 10,
-): THREE.BufferGeometry {
-  const g = new THREE.SphereGeometry(r, ws, hs);
-  g.scale(sx, sy, sz);
-  if (rx) g.rotateX(rx);
-  if (ry) g.rotateY(ry);
-  if (rz) g.rotateZ(rz);
-  g.translate(x, y, z);
-  return g;
 }
 
 function lathe(pts: Array<[number, number]>, seg: number, sx = 1, sy = 1, sz = 1): THREE.BufferGeometry {
@@ -174,90 +148,8 @@ function lathe(pts: Array<[number, number]>, seg: number, sx = 1, sy = 1, sz = 1
   return g;
 }
 
-function cylZ(rTop: number, rBottom: number, len: number, seg: number, x: number, y: number, z: number): THREE.BufferGeometry {
-  const g = new THREE.CylinderGeometry(rTop, rBottom, len, seg);
-  g.rotateX(Math.PI / 2);
-  g.translate(x, y, z);
-  return g;
-}
-
-function cylY(rTop: number, rBottom: number, len: number, seg: number, x: number, y: number, z: number): THREE.BufferGeometry {
-  const g = new THREE.CylinderGeometry(rTop, rBottom, len, seg);
-  g.translate(x, y, z);
-  return g;
-}
-
-function cylX(r: number, len: number, seg: number, x: number, y: number, z: number): THREE.BufferGeometry {
-  const g = new THREE.CylinderGeometry(r, r, len, seg);
-  g.rotateZ(Math.PI / 2);
-  g.translate(x, y, z);
-  return g;
-}
-
-/** Merge primitive parts into one non-indexed geometry with positions + normals only. */
-function mergeParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
-  const list: THREE.BufferGeometry[] = [];
-  for (const part of parts) {
-    const g = part.index ? part.toNonIndexed() : part;
-    if (g !== part) part.dispose();
-    if (g.getAttribute("uv")) g.deleteAttribute("uv");
-    if (g.getAttribute("uv1")) g.deleteAttribute("uv1");
-    if (!g.getAttribute("normal")) g.computeVertexNormals();
-    list.push(g);
-  }
-  const merged = mergeGeometries(list, false);
-  for (const g of list) g.dispose();
-  if (!merged) throw new Error("Could not merge operative geometry.");
-  return merged;
-}
-
-function approach(current: number, target: number, rate: number, dt: number): number {
-  return current + (target - current) * (1 - Math.exp(-rate * dt));
-}
-
-function dampAngle(current: number, target: number, rate: number, dt: number): number {
-  let diff = target - current;
-  while (diff > Math.PI) diff -= Math.PI * 2;
-  while (diff < -Math.PI) diff += Math.PI * 2;
-  return current + diff * (1 - Math.exp(-rate * dt));
-}
-
-function smoothstep(a: number, b: number, x: number): number {
-  const t = clamp((x - a) / (b - a), 0, 1);
-  return t * t * (3 - 2 * t);
-}
-
 function easeInQuad(t: number): number {
   return t * t;
-}
-
-function easeOutCubic(t: number): number {
-  const u = 1 - t;
-  return 1 - u * u * u;
-}
-
-function hex(n: number): string {
-  return `#${n.toString(16).padStart(6, "0")}`;
-}
-
-function round(n: number, digits = 3): number {
-  const f = 10 ** digits;
-  return Math.round(n * f) / f;
-}
-
-function roundedRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
-  const radius = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + radius, y);
-  ctx.lineTo(x + w - radius, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
-  ctx.lineTo(x + w, y + h - radius);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
-  ctx.lineTo(x + radius, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
-  ctx.lineTo(x, y + radius);
-  ctx.quadraticCurveTo(x, y, x + radius, y);
-  ctx.closePath();
 }
 
 interface WeaponModel {
@@ -498,7 +390,7 @@ export class PrimitiveOperative {
     this.buildHead();
     this.buildArms();
 
-    this.flashMesh = this.makeFlash();
+    this.flashMesh = createConfettiPuffMesh(this.teamHex);
     this.weaponRig.add(this.flashMesh);
     this.weaponModels = [this.buildWeapon(0), this.buildWeapon(1)];
     this.weaponRig.add(this.weaponModels[0].group, this.weaponModels[1].group);
@@ -589,142 +481,34 @@ export class PrimitiveOperative {
     ];
 
     // --- Redacted Files: black bars over the eyes (ride on the head group). ---
-    this.redactMat = new THREE.MeshBasicMaterial({ color: 0x08080b, toneMapped: false });
-    const bars = [
-      rb(0.09, 0.05, 0.016, 0.004, -0.055, 0.133, -0.156),
-      rb(0.09, 0.05, 0.016, 0.004, 0.055, 0.133, -0.156),
-    ];
-    this.redactBars = this.makeMesh(mergeParts(bars), this.redactMat, false);
+    this.redactMat = createRedactionMaterial();
+    this.redactBars = this.makeMesh(
+      buildRedactionBarsGeometry(rb, 0.09, 0.05, 0.016, 0.004, 0.055, 0.133, -0.156),
+      this.redactMat,
+      false,
+    );
     this.redactBars.visible = false;
     this.redactBars.renderOrder = 2;
     this.head.add(this.redactBars);
 
     // Redacted nameplate: a black redaction bar that draws over the nameplate pill.
-    const rc = document.createElement("canvas");
-    rc.width = 512;
-    rc.height = 128;
-    const rctx = rc.getContext("2d");
-    if (rctx) {
-      rctx.clearRect(0, 0, 512, 128);
-      roundedRectPath(rctx, 8, 14, 496, 100, 50);
-      rctx.fillStyle = "#0a0a0d";
-      rctx.fill();
-      rctx.save();
-      roundedRectPath(rctx, 8, 14, 496, 100, 50);
-      rctx.clip();
-      rctx.fillStyle = "rgba(255, 255, 255, 0.07)";
-      rctx.fillRect(42, 38, 322, 10);
-      rctx.fillRect(122, 60, 348, 30);
-      rctx.fillRect(66, 94, 244, 8);
-      rctx.fillStyle = "rgba(246, 238, 224, 0.22)";
-      rctx.fillRect(414, 42, 46, 42);
-      rctx.restore();
-      rctx.lineWidth = 4;
-      rctx.strokeStyle = "rgba(246, 238, 224, 0.3)";
-      roundedRectPath(rctx, 8, 14, 496, 100, 50);
-      rctx.stroke();
-    }
-    this.redactedTex = new THREE.CanvasTexture(rc);
-    this.redactedTex.colorSpace = THREE.SRGBColorSpace;
-    this.nameplateRedacted = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: this.redactedTex,
-        transparent: true,
-        depthTest: false,
-        depthWrite: false,
-        toneMapped: false,
-      }),
-    );
-    this.nameplateRedacted.scale.set(1.34, 0.335, 1);
+    this.redactedTex = createRedactedPlateTexture();
+    this.nameplateRedacted = createRedactedPlateSprite(this.redactedTex);
     this.nameplateRedacted.position.set(0, 2.14, 0);
-    this.nameplateRedacted.renderOrder = 7;
-    this.nameplateRedacted.visible = false;
     this.fx.add(this.nameplateRedacted);
 
     // Deadpan reading speech bubble (cream pill with ink text, two lines).
-    const sc = document.createElement("canvas");
-    sc.width = 640;
-    sc.height = 250;
-    const sctx = sc.getContext("2d");
-    if (sctx) {
-      const parts = READING_TAUNT_LINE.split(". ");
-      const line1 = parts.length > 1 ? `${parts[0]}.` : READING_TAUNT_LINE;
-      const line2 = parts.length > 1 ? parts.slice(1).join(". ") : "";
-      roundedRectPath(sctx, 14, 12, 612, 196, 44);
-      sctx.fillStyle = "rgba(246, 238, 224, 0.98)";
-      sctx.fill();
-      sctx.lineWidth = 6;
-      sctx.strokeStyle = "#241423";
-      sctx.stroke();
-      sctx.beginPath();
-      sctx.moveTo(96, 202);
-      sctx.lineTo(64, 240);
-      sctx.lineTo(150, 202);
-      sctx.closePath();
-      sctx.fillStyle = "rgba(246, 238, 224, 0.98)";
-      sctx.fill();
-      sctx.beginPath();
-      sctx.moveTo(96, 206);
-      sctx.lineTo(64, 240);
-      sctx.lineTo(150, 206);
-      sctx.stroke();
-      sctx.fillStyle = "#241423";
-      sctx.textAlign = "center";
-      sctx.textBaseline = "middle";
-      sctx.font = '700 italic 50px "Playfair Display", Georgia, serif';
-      sctx.fillText(line1, 320, line2 ? 80 : 112);
-      if (line2) sctx.fillText(line2, 320, 142);
-    }
-    this.speechTex = new THREE.CanvasTexture(sc);
-    this.speechTex.colorSpace = THREE.SRGBColorSpace;
-    this.speechTex.anisotropy = 4;
-    this.speechBubble = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: this.speechTex,
-        transparent: true,
-        depthWrite: false,
-        toneMapped: false,
-        opacity: 0,
-      }),
-    );
-    this.speechBubble.scale.set(2.3, 0.9, 1);
+    this.speechTex = createSpeechBubbleTexture();
+    this.speechBubble = createSpeechBubbleSprite(this.speechTex);
     this.speechBubble.position.set(0, 2.86, 0);
-    this.speechBubble.renderOrder = 6;
-    this.speechBubble.visible = false;
     this.fx.add(this.speechBubble);
 
     // --- Alter-Ego Laser Eyes: additive eye glows, forward beams and a soft head halo. ---
-    this.laserMat = new THREE.MeshBasicMaterial({
-      color: this.teamHex,
-      transparent: true,
-      opacity: 0.95,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      toneMapped: false,
-      side: THREE.DoubleSide,
-    });
-    this.laserHaloMat = new THREE.MeshBasicMaterial({
-      color: this.teamHex,
-      transparent: true,
-      opacity: 0.16,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      toneMapped: false,
-      side: THREE.DoubleSide,
-    });
-    const eyeParts = [
-      ellipsoid(0.036, -0.054, 0, 0, 1.15, 0.85, 0.4, 0, 0, 0, 10, 6),
-      ellipsoid(0.036, 0.054, 0, 0, 1.15, 0.85, 0.4, 0, 0, 0, 10, 6),
-      cylZ(0.024, 0.006, 0.55, 8, -0.054, 0, -0.33),
-      cylZ(0.024, 0.006, 0.55, 8, 0.054, 0, -0.33),
-    ];
-    const eyesMesh = this.makeMesh(mergeParts(eyeParts), this.laserMat, false);
+    this.laserMat = createLaserMaterial(this.teamHex);
+    this.laserHaloMat = createLaserHaloMaterial(this.teamHex);
+    const eyesMesh = this.makeMesh(buildLaserEyesGeometry(0.036, 0.054, 0.024), this.laserMat, false);
     eyesMesh.renderOrder = 3;
-    const halo = this.makeMesh(
-      ellipsoid(0.2, 0, -0.027, 0.168, 0.9, 1.06, 0.95, 0, 0, 0, 14, 10),
-      this.laserHaloMat,
-      false,
-    );
+    const halo = this.makeMesh(buildLaserHaloGeometry(), this.laserHaloMat, false);
     halo.renderOrder = 2;
     this.laserEyes.add(eyesMesh, halo);
     this.laserEyes.position.set(0, 0.133, -0.156);
@@ -732,120 +516,39 @@ export class PrimitiveOperative {
     this.head.add(this.laserEyes);
 
     // Speed lines: one merged additive mesh behind/beside the operative, sliding along Y.
-    this.speedMat = new THREE.MeshBasicMaterial({
-      color: this.teamHex,
-      transparent: true,
-      opacity: 0.55,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      toneMapped: false,
-      side: THREE.DoubleSide,
-    });
-    const streaks: THREE.BufferGeometry[] = [];
-    for (const [x, y, z, len, rz] of SPEED_STREAKS) {
-      streaks.push(rb(0.03, len, 0.03, 0.01, x, y, z, 0, 0, rz));
-    }
-    this.speedLines = this.makeMesh(mergeParts(streaks), this.speedMat, false);
+    this.speedMat = createSpeedLineMaterial(this.teamHex);
+    this.speedLines = this.makeMesh(buildSpeedLinesGeometry(rb), this.speedMat, false);
     this.speedLines.visible = false;
     this.speedLines.renderOrder = 3;
     this.fx.add(this.speedLines);
 
     // --- Debate Mic: giant microphone prop with a starburst that pops in for 0.7 s. ---
-    this.micDarkMat = new THREE.MeshStandardMaterial({ color: 0x262430, roughness: 0.45, metalness: 0.25 });
-    this.micMetalMat = new THREE.MeshStandardMaterial({ color: 0xa7adba, roughness: 0.28, metalness: 0.8 });
+    const micMats = createMicMaterials();
+    this.micDarkMat = micMats.dark;
+    this.micMetalMat = micMats.metal;
     this.micProp = new THREE.Group();
+    const mic = buildMicGeometries();
     this.micProp.add(
-      this.makeMesh(
-        mergeParts([
-          cylY(0.027, 0.034, 0.6, 12, 0, 0.3, 0),
-          cylY(0.056, 0.044, 0.055, 12, 0, 0.615, 0),
-          cylY(0.036, 0.036, 0.05, 12, 0, 0.02, 0),
-        ]),
-        this.micDarkMat,
-        false,
-      ),
+      this.makeMesh(mic.dark, this.micDarkMat, false),
+      this.makeMesh(mic.band, this.teamMat, false),
+      this.makeMesh(mic.head, this.micMetalMat, false),
+      this.makeMesh(mic.rings, this.micDarkMat, false),
     );
-    const micBand = this.makeMesh(cylY(0.04, 0.04, 0.1, 12, 0, 0.12, 0), this.teamMat, false);
-    this.micProp.add(micBand);
-    this.micProp.add(
-      this.makeMesh(ellipsoid(0.145, 0, 0.79, 0, 1, 1.06, 1, 0, 0, 0, 16, 12), this.micMetalMat, false),
-    );
-    const ringParts: THREE.BufferGeometry[] = [];
-    for (const [ry, rr] of [
-      [0.72, 0.118],
-      [0.79, 0.148],
-      [0.86, 0.118],
-    ] as const) {
-      const tg = new THREE.TorusGeometry(rr, 0.011, 6, 20);
-      tg.rotateX(Math.PI / 2);
-      tg.translate(0, ry, 0);
-      ringParts.push(tg);
-    }
-    ringParts.push(cylY(0.012, 0.012, 0.3, 6, 0, 0.79, 0), cylX(0.012, 0.3, 6, 0, 0.79, 0));
-    this.micProp.add(this.makeMesh(mergeParts(ringParts), this.micDarkMat, false));
-
-    const bc = document.createElement("canvas");
-    bc.width = 256;
-    bc.height = 256;
-    const bctx = bc.getContext("2d");
-    if (bctx) {
-      bctx.translate(128, 128);
-      bctx.beginPath();
-      for (let i = 0; i < 24; i++) {
-        const a = (i / 24) * Math.PI * 2;
-        const r = i % 2 === 0 ? 122 : 46;
-        const px = Math.cos(a) * r;
-        const py = Math.sin(a) * r;
-        if (i === 0) bctx.moveTo(px, py);
-        else bctx.lineTo(px, py);
-      }
-      bctx.closePath();
-      bctx.fillStyle = "rgba(246, 238, 224, 0.92)";
-      bctx.fill();
-    }
-    this.micBurstTex = new THREE.CanvasTexture(bc);
-    this.micBurstTex.colorSpace = THREE.SRGBColorSpace;
-    this.micBurst = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: this.micBurstTex,
-        transparent: true,
-        depthWrite: false,
-        toneMapped: false,
-        opacity: 0.9,
-      }),
-    );
-    this.micBurst.scale.set(1, 1, 1);
-    this.micBurst.position.set(-0.08, 0.62, 0.12);
+    this.micBurstTex = createStarburstTexture();
+    this.micBurst = createStarburstSprite(this.micBurstTex);
     this.micProp.add(this.micBurst);
     this.micProp.visible = false;
     this.fx.add(this.micProp);
 
     // --- Deadpan reading: a tiny open book in the left hand. ---
-    this.bookPageMat = new THREE.MeshStandardMaterial({
-      color: 0xf3ead7,
-      roughness: 0.82,
-      metalness: 0,
-      emissive: 0x241f16,
-      emissiveIntensity: 0.25,
-    });
-    this.bookCoverMat = new THREE.MeshStandardMaterial({ color: 0x7a1f2a, roughness: 0.55, metalness: 0.05 });
+    const bookMats = createBookMaterials();
+    this.bookPageMat = bookMats.pages;
+    this.bookCoverMat = bookMats.cover;
+    const bookParts = buildBookGeometries(rb);
     this.book = new THREE.Group();
     this.book.add(
-      this.makeMesh(
-        mergeParts([
-          rb(0.112, 0.165, 0.02, 0.004, -0.057, 0, 0, 0, 0, -0.14),
-          rb(0.112, 0.165, 0.02, 0.004, 0.057, 0, 0, 0, 0, 0.14),
-        ]),
-        this.bookPageMat,
-        false,
-      ),
-    );
-    this.book.add(
-      this.makeMesh(
-        mergeParts([rb(0.255, 0.19, 0.014, 0.005, 0, 0, 0.018), rb(0.022, 0.195, 0.036, 0.007, 0, 0, 0.006)]),
-        this.bookCoverMat,
-        false,
-      ),
+      this.makeMesh(bookParts.pages, this.bookPageMat, false),
+      this.makeMesh(bookParts.cover, this.bookCoverMat, false),
     );
     // Hidden book collapses to the elbow origin so it never inflates the debug box while off.
     this.book.position.set(0, 0, 0);
@@ -1514,53 +1217,14 @@ export class PrimitiveOperative {
     } else {
       // Wave Scattergun: chunky cream pump blaster with a wide orange-tipped choke.
       id = "scattergun";
-      cream.push(
-        rb(0.082, 0.122, 0.26, 0.024, 0, 0.024, -0.04),
-        rb(0.07, 0.076, 0.28, 0.022, 0, 0.06, -0.34),
-        rb(0.082, 0.078, 0.16, 0.022, 0, 0.004, -0.3),
-        rb(0.062, 0.116, 0.24, 0.024, 0, 0.0, 0.22, -0.1),
-        rb(0.05, 0.034, 0.15, 0.014, 0, 0.07, 0.2),
-      );
-      dark.push(
-        cylZ(0.026, 0.026, 0.43, 14, 0, 0.06, -0.4),
-        cylZ(0.019, 0.019, 0.3, 10, 0, 0.012, -0.34),
-        cylZ(0.022, 0.022, 0.02, 10, 0, 0.012, -0.492),
-        rb(0.066, 0.13, 0.032, 0.012, 0, -0.012, 0.346),
-        rb(0.05, 0.13, 0.062, 0.02, 0, -0.08, 0.078, 0.32),
-        rb(0.02, 0.013, 0.095, 0.005, 0, -0.054, 0.0),
-        rb(0.02, 0.055, 0.013, 0.005, 0, -0.028, -0.044),
-        rb(0.013, 0.036, 0.013, 0.005, 0, -0.038, 0.004, -0.2),
-        rb(0.032, 0.02, 0.4, 0.006, 0, 0.108, -0.2),
-        rb(0.012, 0.03, 0.014, 0.005, -0.02, 0.13, -0.055),
-        rb(0.012, 0.03, 0.014, 0.005, 0.02, 0.13, -0.055),
-        rb(0.052, 0.012, 0.014, 0.005, 0, 0.152, -0.055),
-        rb(0.074, 0.012, 0.036, 0.005, 0, 0.06, -0.26),
-        rb(0.074, 0.012, 0.036, 0.005, 0, 0.06, -0.32),
-        rb(0.074, 0.012, 0.036, 0.005, 0, 0.06, -0.38),
-        rb(0.086, 0.012, 0.03, 0.005, 0, 0.004, -0.28),
-        rb(0.086, 0.012, 0.03, 0.005, 0, 0.004, -0.34),
-        rb(0.014, 0.045, 0.085, 0.005, 0.042, 0.045, -0.07),
-        cylZ(0.031, 0.031, 0.02, 12, 0, 0.06, -0.59),
-      );
-      team.push(
-        rb(0.088, 0.042, 0.12, 0.01, 0, 0.04, -0.04),
-        rb(0.088, 0.03, 0.05, 0.01, 0, 0.004, -0.24),
-        rb(0.067, 0.026, 0.05, 0.009, 0, 0.03, 0.27),
-        cylY(0.013, 0.013, 0.052, 10, -0.052, 0.036, 0.0),
-        cylY(0.013, 0.013, 0.052, 10, -0.052, 0.036, 0.034),
-        cylY(0.013, 0.013, 0.052, 10, -0.052, 0.036, 0.068),
-      );
-      orange.push(
-        cylZ(0.031, 0.031, 0.075, 14, 0, 0.06, -0.642),
-        cylZ(0.036, 0.036, 0.018, 14, 0, 0.06, -0.684),
-        ellipsoid(0.009, 0, 0.124, -0.5, 1, 1, 1, 0, 0, 0, 8, 6),
-        cylY(0.014, 0.014, 0.012, 10, -0.052, 0.013, 0.0),
-        cylY(0.014, 0.014, 0.012, 10, -0.052, 0.013, 0.034),
-        cylY(0.014, 0.014, 0.012, 10, -0.052, 0.013, 0.068),
-      );
-      magCream.push(rb(0.052, 0.15, 0.095, 0.014, 0, 0, 0));
-      magTeam.push(rb(0.055, 0.028, 0.098, 0.01, 0, 0.012, 0));
-      magDark.push(rb(0.057, 0.024, 0.1, 0.008, 0, -0.08, 0));
+      const parts = buildScattergunParts(rb);
+      cream.push(...parts.cream);
+      dark.push(...parts.dark);
+      team.push(...parts.team);
+      orange.push(...parts.orange);
+      magCream.push(...parts.magCream);
+      magTeam.push(...parts.magTeam);
+      magDark.push(...parts.magDark);
       flashPos = new THREE.Vector3(0, 0.06, -0.74);
       gripR = new THREE.Vector3(0, -0.064, 0.086);
       gripL = new THREE.Vector3(0, -0.002, -0.3);
@@ -1589,49 +1253,6 @@ export class PrimitiveOperative {
     for (const g of [...cream, ...dark, ...team, ...orange, ...magCream, ...magTeam, ...magDark]) g.dispose();
 
     return { id, group, flashPos, gripR, gripL, magPos, magRotX, mag, spareMag };
-  }
-
-  private makeFlash(): THREE.Mesh {
-    // Confetti puff instead of fire: a cluster of small coloured paper cones at the muzzle.
-    const palette = [0xf6eee0, this.teamHex, 0xff8a3a, 0xf6eee0, 0xffd9a6, this.teamHex];
-    const parts: THREE.BufferGeometry[] = [];
-    for (let i = 0; i < 12; i++) {
-      const g = new THREE.ConeGeometry(0.03 + (i % 3) * 0.008, 0.1 + (i % 2) * 0.05, 4);
-      g.rotateX(-Math.PI / 2 + ((i % 5) - 2) * 0.16);
-      g.rotateY(((i * 2.4) % 5 - 2) * 0.22);
-      g.translate(((i % 4) - 1.5) * 0.035, ((i % 3) - 1) * 0.03, -0.02 - (i % 3) * 0.075);
-      const ng = g.index ? g.toNonIndexed() : g;
-      if (ng !== g) g.dispose();
-      if (ng.getAttribute("uv")) ng.deleteAttribute("uv");
-      const c = new THREE.Color(palette[i % palette.length]);
-      const count = ng.getAttribute("position").count;
-      const colors = new Float32Array(count * 3);
-      for (let k = 0; k < count; k++) {
-        colors[k * 3] = c.r;
-        colors[k * 3 + 1] = c.g;
-        colors[k * 3 + 2] = c.b;
-      }
-      ng.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-      parts.push(ng);
-    }
-    const geo = mergeGeometries(parts, false);
-    for (const p of parts) p.dispose();
-    if (!geo) throw new Error("Could not build confetti puff.");
-    const mesh = new THREE.Mesh(
-      geo,
-      new THREE.MeshBasicMaterial({
-        vertexColors: true,
-        transparent: true,
-        opacity: 0.95,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        toneMapped: false,
-      }),
-    );
-    mesh.castShadow = false;
-    mesh.receiveShadow = false;
-    mesh.renderOrder = 4;
-    return mesh;
   }
 
   /** Two-bone arm IK. The grip target is the palm centre; the wrist sits HAND_REACH back along the arm. */

@@ -1,13 +1,44 @@
 import * as THREE from "three";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Politician, Team } from "../../data/roster";
 import { clamp } from "../math";
-import { READING_TAUNT_LINE } from "../meme";
 import type { PlayerState, SimulationState } from "../types";
 import { WEAPONS, type WeaponId } from "../weapons";
 import type { NameplateHandle } from "./nameplate";
 import { instantiateOperative, type OperativeTemplate } from "./glbLoader";
 import type { BaseCharacterDebugStats, HairStyle } from "./operativeTypes";
+import {
+  BOOK_PITCH,
+  BOOK_YAW,
+  MIC_FLASH_TIME,
+  approach,
+  buildBookGeometries,
+  buildLaserEyesGeometry,
+  buildLaserHaloGeometry,
+  buildMicGeometries,
+  buildRedactionBarsGeometry,
+  buildScattergunParts,
+  buildSpeedLinesGeometry,
+  createBookMaterials,
+  createConfettiPuffMesh,
+  createLaserHaloMaterial,
+  createLaserMaterial,
+  createMicMaterials,
+  createRedactionMaterial,
+  createRedactedPlateSprite,
+  createRedactedPlateTexture,
+  createSpeechBubbleSprite,
+  createSpeedLineMaterial,
+  createSpeechBubbleTexture,
+  createStarburstSprite,
+  createStarburstTexture,
+  dampAngle,
+  easeOutCubic,
+  hex,
+  mergeParts,
+  round,
+  sharpBox,
+  smoothstep,
+} from "./operativeFx";
 
 /**
  * GLB campaign operative: the delivered president models (meshopt-compressed public GLBs,
@@ -142,16 +173,19 @@ const AIM_WALK_MAX_SPEED = 1.6; // faster aim movement keeps the run cycle and m
 const SPRINT_CLIP_MIN = 6.0;
 const LAND_MIN_TIME = 0.5;
 
-// FX presentation constants (same gags as the primitive rig).
-const MIC_FLASH_TIME = 0.7;
+// FX presentation constants (shared gags and prop timings live in operativeFx).
 const BOOK_POS = new THREE.Vector3(0.0, 1.34, -0.36);
-const BOOK_PITCH = -0.95;
-const BOOK_YAW = 0.2;
 const NAMEPLATE_Y = 2.1;
 const REDACTED_PLATE_Y = 2.05;
 const BUBBLE_Y = 2.74;
 const FLASH_TIME = 0.06;
 const RELOAD_TWIST = 0.62;
+// Reload readability: the support arm and the magazine it holds swing out to the left about the
+// shoulder by RELOAD_SWING radians while the clip carries the magazine to the hip and back, so
+// the swap clears the torso silhouette for the rear camera. Presentation only.
+const RELOAD_SWING = 0.95;
+// The forearm also swings out about the elbow so the magazine is presented at chest height.
+const RELOAD_ELBOW_SWING = 0.55;
 
 // Measured from the delivered blaster in WeaponSocket-local space (all four GLBs share it):
 // the barrel runs along +Y of WeaponSocket, the tip sits at the end of the orange muzzle ring.
@@ -162,154 +196,11 @@ const SCATTER_TIP = new THREE.Vector3(0, 0.06, -0.752); // Wave Scattergun barre
 const FLASH_SCALE_RIFLE = 0.62;
 const FLASH_SCALE_SCATTER = 1.04;
 
-/** Arm-letter/speed streaks in root space, behind and beside the operative. */
-const SPEED_STREAKS: readonly (readonly [number, number, number, number, number])[] = [
-  [-0.55, 1.5, 0.35, 2.4, 0.06],
-  [0.58, 1.2, 0.32, 2.2, -0.05],
-  [-0.42, 0.9, -0.15, 1.9, 0.1],
-  [0.48, 1.8, 0.45, 2.6, -0.08],
-  [-0.72, 1.1, 0.5, 2.5, 0.04],
-  [0.72, 0.75, 0.18, 1.8, -0.03],
-  [-0.34, 2.0, 0.28, 2.0, 0.12],
-  [0.36, 0.55, 0.42, 2.0, -0.1],
-  [-0.6, 0.5, 0.2, 2.2, 0.05],
-  [0.62, 1.55, 0.08, 2.3, -0.06],
-];
-
 const FORWARD = new THREE.Vector3(0, 0, -1);
 const BORE_AXIS = new THREE.Vector3(0, 1, 0);
 const AXIS_X = new THREE.Vector3(1, 0, 0);
 const AXIS_Y = new THREE.Vector3(0, 1, 0);
 const AXIS_Z = new THREE.Vector3(0, 0, 1);
-
-/* ------------------------------------------------------------------ */
-/* Small geometry helpers (same shapes the primitive rig used for FX) */
-/* ------------------------------------------------------------------ */
-
-function rb(
-  w: number,
-  h: number,
-  d: number,
-  _r: number,
-  x = 0,
-  y = 0,
-  z = 0,
-  rx = 0,
-  ry = 0,
-  rz = 0,
-): THREE.BufferGeometry {
-  const g = new THREE.BoxGeometry(w, h, d);
-  if (rx) g.rotateX(rx);
-  if (ry) g.rotateY(ry);
-  if (rz) g.rotateZ(rz);
-  g.translate(x, y, z);
-  return g;
-}
-
-function ellipsoid(
-  r: number,
-  x: number,
-  y: number,
-  z: number,
-  sx = 1,
-  sy = 1,
-  sz = 1,
-  rx = 0,
-  ry = 0,
-  rz = 0,
-  ws = 14,
-  hs = 10,
-): THREE.BufferGeometry {
-  const g = new THREE.SphereGeometry(r, ws, hs);
-  g.scale(sx, sy, sz);
-  if (rx) g.rotateX(rx);
-  if (ry) g.rotateY(ry);
-  if (rz) g.rotateZ(rz);
-  g.translate(x, y, z);
-  return g;
-}
-
-function cylZ(rTop: number, rBottom: number, len: number, seg: number, x: number, y: number, z: number): THREE.BufferGeometry {
-  const g = new THREE.CylinderGeometry(rTop, rBottom, len, seg);
-  g.rotateX(Math.PI / 2);
-  g.translate(x, y, z);
-  return g;
-}
-
-function cylY(rTop: number, rBottom: number, len: number, seg: number, x: number, y: number, z: number): THREE.BufferGeometry {
-  const g = new THREE.CylinderGeometry(rTop, rBottom, len, seg);
-  g.translate(x, y, z);
-  return g;
-}
-
-function cylX(r: number, len: number, seg: number, x: number, y: number, z: number): THREE.BufferGeometry {
-  const g = new THREE.CylinderGeometry(r, r, len, seg);
-  g.rotateZ(Math.PI / 2);
-  g.translate(x, y, z);
-  return g;
-}
-
-/** Merge parts into one non-indexed geometry with positions + normals (FX only; GC'd once owned). */
-function mergeParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
-  const list: THREE.BufferGeometry[] = [];
-  for (const part of parts) {
-    const g = part.index ? part.toNonIndexed() : part;
-    if (g !== part) part.dispose();
-    if (g.getAttribute("uv")) g.deleteAttribute("uv");
-    if (g.getAttribute("uv1")) g.deleteAttribute("uv1");
-    if (!g.getAttribute("normal")) g.computeVertexNormals();
-    list.push(g);
-  }
-  const merged = mergeGeometries(list, false);
-  for (const g of list) g.dispose();
-  if (!merged) throw new Error("Could not merge operative FX geometry.");
-  return merged;
-}
-
-function approach(current: number, target: number, rate: number, dt: number): number {
-  return current + (target - current) * (1 - Math.exp(-rate * dt));
-}
-
-function dampAngle(current: number, target: number, rate: number, dt: number): number {
-  let diff = target - current;
-  while (diff > Math.PI) diff -= Math.PI * 2;
-  while (diff < -Math.PI) diff += Math.PI * 2;
-  return current + diff * (1 - Math.exp(-rate * dt));
-}
-
-function smoothstep(a: number, b: number, x: number): number {
-  const t = clamp((x - a) / (b - a), 0, 1);
-  return t * t * (3 - 2 * t);
-}
-
-function easeOutCubic(t: number): number {
-  const u = 1 - t;
-  return 1 - u * u * u;
-}
-
-function hex(n: number): string {
-  return `#${n.toString(16).padStart(6, "0")}`;
-}
-
-function round(n: number, digits = 3): number {
-  const f = 10 ** digits;
-  return Math.round(n * f) / f;
-}
-
-function roundedRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
-  const radius = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + radius, y);
-  ctx.lineTo(x + w - radius, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
-  ctx.lineTo(x + w, y + h - radius);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
-  ctx.lineTo(x + radius, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
-  ctx.lineTo(x, y + radius);
-  ctx.quadraticCurveTo(x, y, x + radius, y);
-  ctx.closePath();
-}
 
 /** Keep only the tracks of the bones in `keep`. Track names are "<BoneName>.position|quaternion|scale". */
 function maskClip(clip: THREE.AnimationClip, keep: ReadonlySet<string>): THREE.AnimationClip {
@@ -357,54 +248,7 @@ function buildScattergun(teamHex: number): ScattergunRig {
     emissiveIntensity: 0.22,
   });
 
-  // Wave Scattergun: chunky cream pump blaster with a wide orange-tipped choke.
-  const cream: THREE.BufferGeometry[] = [
-    rb(0.082, 0.122, 0.26, 0.024, 0, 0.024, -0.04),
-    rb(0.07, 0.076, 0.28, 0.022, 0, 0.06, -0.34),
-    rb(0.082, 0.078, 0.16, 0.022, 0, 0.004, -0.3),
-    rb(0.062, 0.116, 0.24, 0.024, 0, 0.0, 0.22, -0.1),
-    rb(0.05, 0.034, 0.15, 0.014, 0, 0.07, 0.2),
-  ];
-  const dark: THREE.BufferGeometry[] = [
-    cylZ(0.026, 0.026, 0.43, 14, 0, 0.06, -0.4),
-    cylZ(0.019, 0.019, 0.3, 10, 0, 0.012, -0.34),
-    cylZ(0.022, 0.022, 0.02, 10, 0, 0.012, -0.492),
-    rb(0.066, 0.13, 0.032, 0.012, 0, -0.012, 0.346),
-    rb(0.05, 0.13, 0.062, 0.02, 0, -0.08, 0.078, 0.32),
-    rb(0.02, 0.013, 0.095, 0.005, 0, -0.054, 0.0),
-    rb(0.02, 0.055, 0.013, 0.005, 0, -0.028, -0.044),
-    rb(0.013, 0.036, 0.013, 0.005, 0, -0.038, 0.004, -0.2),
-    rb(0.032, 0.02, 0.4, 0.006, 0, 0.108, -0.2),
-    rb(0.012, 0.03, 0.014, 0.005, -0.02, 0.13, -0.055),
-    rb(0.012, 0.03, 0.014, 0.005, 0.02, 0.13, -0.055),
-    rb(0.052, 0.012, 0.014, 0.005, 0, 0.152, -0.055),
-    rb(0.074, 0.012, 0.036, 0.005, 0, 0.06, -0.26),
-    rb(0.074, 0.012, 0.036, 0.005, 0, 0.06, -0.32),
-    rb(0.074, 0.012, 0.036, 0.005, 0, 0.06, -0.38),
-    rb(0.086, 0.012, 0.03, 0.005, 0, 0.004, -0.28),
-    rb(0.086, 0.012, 0.03, 0.005, 0, 0.004, -0.34),
-    rb(0.014, 0.045, 0.085, 0.005, 0.042, 0.045, -0.07),
-    cylZ(0.031, 0.031, 0.02, 12, 0, 0.06, -0.59),
-  ];
-  const team: THREE.BufferGeometry[] = [
-    rb(0.088, 0.042, 0.12, 0.01, 0, 0.04, -0.04),
-    rb(0.088, 0.03, 0.05, 0.01, 0, 0.004, -0.24),
-    rb(0.067, 0.026, 0.05, 0.009, 0, 0.03, 0.27),
-    cylY(0.013, 0.013, 0.052, 10, -0.052, 0.036, 0.0),
-    cylY(0.013, 0.013, 0.052, 10, -0.052, 0.036, 0.034),
-    cylY(0.013, 0.013, 0.052, 10, -0.052, 0.036, 0.068),
-  ];
-  const orange: THREE.BufferGeometry[] = [
-    cylZ(0.031, 0.031, 0.075, 14, 0, 0.06, -0.642),
-    cylZ(0.036, 0.036, 0.018, 14, 0, 0.06, -0.684),
-    ellipsoid(0.009, 0, 0.124, -0.5, 1, 1, 1, 0, 0, 0, 8, 6),
-    cylY(0.014, 0.014, 0.012, 10, -0.052, 0.013, 0.0),
-    cylY(0.014, 0.014, 0.012, 10, -0.052, 0.013, 0.034),
-    cylY(0.014, 0.014, 0.012, 10, -0.052, 0.013, 0.068),
-  ];
-  const magCream = [rb(0.052, 0.15, 0.095, 0.014, 0, 0, 0)];
-  const magTeam = [rb(0.055, 0.028, 0.098, 0.01, 0, 0.012, 0)];
-  const magDark = [rb(0.057, 0.024, 0.1, 0.008, 0, -0.08, 0)];
+  const parts = buildScattergunParts(sharpBox);
 
   const group = new THREE.Group();
   group.name = "WaveScattergun";
@@ -418,16 +262,16 @@ function buildScattergun(teamHex: number): ScattergunRig {
     mesh.frustumCulled = false;
     parent.add(mesh);
   };
-  addPart(cream, creamMat, true, group);
-  addPart(dark, darkMat, true, group);
-  addPart(team, teamMat, true, group);
-  addPart(orange, orangeMat, true, group);
+  addPart(parts.cream, creamMat, true, group);
+  addPart(parts.dark, darkMat, true, group);
+  addPart(parts.team, teamMat, true, group);
+  addPart(parts.orange, orangeMat, true, group);
 
   const mag = new THREE.Group();
   mag.name = "WaveScattergunMag";
-  addPart(magCream, creamMat, false, mag);
-  addPart(magTeam, teamMat, false, mag);
-  addPart(magDark, darkMat, false, mag);
+  addPart(parts.magCream, creamMat, false, mag);
+  addPart(parts.magTeam, teamMat, false, mag);
+  addPart(parts.magDark, darkMat, false, mag);
   const magRestPos = new THREE.Vector3(0, -0.1, -0.065);
   const magRestQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.16, 0, 0));
   mag.position.copy(magRestPos);
@@ -552,6 +396,18 @@ export class GlbOperative {
   private readonly tmpQ2 = new THREE.Quaternion();
   private readonly tmpQ3 = new THREE.Quaternion();
   private readonly tmpV = new THREE.Vector3();
+  private readonly tmpPivot = new THREE.Vector3();
+  private readonly tmpPos = new THREE.Vector3();
+  private readonly swingRootQ = new THREE.Quaternion();
+  private readonly swingAxis = new THREE.Vector3();
+  private readonly swingRot = new THREE.Quaternion();
+  /** Clip-pose transforms of the bones the reload swap pose moves, restored before each mixer update. */
+  private readonly posedSlots: { bone: THREE.Bone | null; position: THREE.Vector3; quaternion: THREE.Quaternion }[] = [
+    { bone: null, position: new THREE.Vector3(), quaternion: new THREE.Quaternion() },
+    { bone: null, position: new THREE.Vector3(), quaternion: new THREE.Quaternion() },
+    { bone: null, position: new THREE.Vector3(), quaternion: new THREE.Quaternion() },
+  ];
+  private posedCount = 0;
   private readonly boxScratch = new THREE.Box3();
   private readonly boxPart = new THREE.Box3();
   private readonly projVec = new THREE.Vector3();
@@ -673,7 +529,7 @@ export class GlbOperative {
     this.rifleMuzzle.position.copy(RIFLE_TIP);
     this.rifleMuzzle.quaternion.setFromUnitVectors(FORWARD, BORE_AXIS);
     this.weaponSocket.add(this.rifleMuzzle);
-    this.flashMesh = this.makeFlash();
+    this.flashMesh = createConfettiPuffMesh(this.teamHex);
     this.ownGeometries.push(this.flashMesh.geometry);
     this.ownMaterials.push(this.flashMesh.material as THREE.Material);
     this.rifleMuzzle.add(this.flashMesh);
@@ -685,8 +541,7 @@ export class GlbOperative {
 
     // Start on the idle pose so the first rendered frame is never a bind-pose frame.
     this.enterPose("idle", 0.001);
-    this.applyWeights();
-    this.mixer.update(0);
+    this.stepMixer(0);
   }
 
   /* ---------------------------- setup ---------------------------- */
@@ -738,49 +593,6 @@ export class GlbOperative {
     };
   }
 
-  private makeFlash(): THREE.Mesh {
-    // Confetti puff instead of fire: a cluster of small coloured paper cones at the muzzle.
-    const palette = [0xf6eee0, this.teamHex, 0xff8a3a, 0xf6eee0, 0xffd9a6, this.teamHex];
-    const parts: THREE.BufferGeometry[] = [];
-    for (let i = 0; i < 12; i++) {
-      const g = new THREE.ConeGeometry(0.03 + (i % 3) * 0.008, 0.1 + (i % 2) * 0.05, 4);
-      g.rotateX(-Math.PI / 2 + ((i % 5) - 2) * 0.16);
-      g.rotateY(((i * 2.4) % 5 - 2) * 0.22);
-      g.translate(((i % 4) - 1.5) * 0.035, ((i % 3) - 1) * 0.03, -0.02 - (i % 3) * 0.075);
-      const ng = g.index ? g.toNonIndexed() : g;
-      if (ng !== g) g.dispose();
-      if (ng.getAttribute("uv")) ng.deleteAttribute("uv");
-      const c = new THREE.Color(palette[i % palette.length]);
-      const count = ng.getAttribute("position").count;
-      const colors = new Float32Array(count * 3);
-      for (let k = 0; k < count; k++) {
-        colors[k * 3] = c.r;
-        colors[k * 3 + 1] = c.g;
-        colors[k * 3 + 2] = c.b;
-      }
-      ng.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-      parts.push(ng);
-    }
-    const geo = mergeGeometries(parts, false);
-    for (const p of parts) p.dispose();
-    if (!geo) throw new Error("Could not build confetti puff.");
-    const mesh = new THREE.Mesh(
-      geo,
-      new THREE.MeshBasicMaterial({
-        vertexColors: true,
-        transparent: true,
-        opacity: 0.95,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        toneMapped: false,
-      }),
-    );
-    mesh.castShadow = false;
-    mesh.receiveShadow = false;
-    mesh.renderOrder = 4;
-    return mesh;
-  }
-
   private buildMemeFx(): void {
     this.fx.name = "OperativeFx";
     this.root.add(this.fx);
@@ -807,10 +619,8 @@ export class GlbOperative {
     };
 
     // --- Redacted Files: black bars over the eyes, riding on the Head bone. ---
-    this.redactMat = trackMat(new THREE.MeshBasicMaterial({ color: 0x08080b, toneMapped: false }));
-    const bars = track(
-      mergeParts([rb(0.092, 0.044, 0.02, 0.004, -0.052, 0, 0), rb(0.092, 0.044, 0.02, 0.004, 0.052, 0, 0)]),
-    );
+    this.redactMat = trackMat(createRedactionMaterial());
+    const bars = track(buildRedactionBarsGeometry(sharpBox, 0.092, 0.044, 0.02, 0.004, 0.052, 0, 0));
     this.redactBars = new THREE.Mesh(bars, this.redactMat);
     this.redactBars.castShadow = false;
     this.redactBars.receiveShadow = false;
@@ -820,140 +630,29 @@ export class GlbOperative {
     this.bones.Head.add(this.redactBars);
 
     // Redacted nameplate: a black redaction bar that draws over the nameplate pill.
-    const rc = document.createElement("canvas");
-    rc.width = 512;
-    rc.height = 128;
-    const rctx = rc.getContext("2d");
-    if (rctx) {
-      rctx.clearRect(0, 0, 512, 128);
-      roundedRectPath(rctx, 8, 14, 496, 100, 50);
-      rctx.fillStyle = "#0a0a0d";
-      rctx.fill();
-      rctx.save();
-      roundedRectPath(rctx, 8, 14, 496, 100, 50);
-      rctx.clip();
-      rctx.fillStyle = "rgba(255, 255, 255, 0.07)";
-      rctx.fillRect(42, 38, 322, 10);
-      rctx.fillRect(122, 60, 348, 30);
-      rctx.fillRect(66, 94, 244, 8);
-      rctx.fillStyle = "rgba(246, 238, 224, 0.22)";
-      rctx.fillRect(414, 42, 46, 42);
-      rctx.restore();
-      rctx.lineWidth = 4;
-      rctx.strokeStyle = "rgba(246, 238, 224, 0.3)";
-      roundedRectPath(rctx, 8, 14, 496, 100, 50);
-      rctx.stroke();
-    }
-    this.redactedTex = new THREE.CanvasTexture(rc);
-    this.redactedTex.colorSpace = THREE.SRGBColorSpace;
+    this.redactedTex = createRedactedPlateTexture();
     this.ownTextures.push(this.redactedTex);
-    this.nameplateRedacted = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: this.redactedTex,
-        transparent: true,
-        depthTest: false,
-        depthWrite: false,
-        toneMapped: false,
-      }),
-    );
+    this.nameplateRedacted = createRedactedPlateSprite(this.redactedTex);
     this.ownMaterials.push(this.nameplateRedacted.material as THREE.Material);
-    this.nameplateRedacted.scale.set(1.34, 0.335, 1);
     this.nameplateRedacted.position.set(0, REDACTED_PLATE_Y, 0);
-    this.nameplateRedacted.renderOrder = 7;
-    this.nameplateRedacted.visible = false;
     this.fx.add(this.nameplateRedacted);
 
     // Deadpan reading speech bubble (cream pill with ink text, two lines).
-    const sc = document.createElement("canvas");
-    sc.width = 640;
-    sc.height = 250;
-    const sctx = sc.getContext("2d");
-    if (sctx) {
-      const parts = READING_TAUNT_LINE.split(". ");
-      const line1 = parts.length > 1 ? `${parts[0]}.` : READING_TAUNT_LINE;
-      const line2 = parts.length > 1 ? parts.slice(1).join(". ") : "";
-      roundedRectPath(sctx, 14, 12, 612, 196, 44);
-      sctx.fillStyle = "rgba(246, 238, 224, 0.98)";
-      sctx.fill();
-      sctx.lineWidth = 6;
-      sctx.strokeStyle = "#241423";
-      sctx.stroke();
-      sctx.beginPath();
-      sctx.moveTo(96, 202);
-      sctx.lineTo(64, 240);
-      sctx.lineTo(150, 202);
-      sctx.closePath();
-      sctx.fillStyle = "rgba(246, 238, 224, 0.98)";
-      sctx.fill();
-      sctx.beginPath();
-      sctx.moveTo(96, 206);
-      sctx.lineTo(64, 240);
-      sctx.lineTo(150, 206);
-      sctx.stroke();
-      sctx.fillStyle = "#241423";
-      sctx.textAlign = "center";
-      sctx.textBaseline = "middle";
-      sctx.font = '700 italic 50px "Playfair Display", Georgia, serif';
-      sctx.fillText(line1, 320, line2 ? 80 : 112);
-      if (line2) sctx.fillText(line2, 320, 142);
-    }
-    this.speechTex = new THREE.CanvasTexture(sc);
-    this.speechTex.colorSpace = THREE.SRGBColorSpace;
-    this.speechTex.anisotropy = 4;
+    this.speechTex = createSpeechBubbleTexture();
     this.ownTextures.push(this.speechTex);
-    this.speechBubble = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: this.speechTex,
-        transparent: true,
-        depthWrite: false,
-        toneMapped: false,
-        opacity: 0,
-      }),
-    );
+    this.speechBubble = createSpeechBubbleSprite(this.speechTex);
     this.ownMaterials.push(this.speechBubble.material as THREE.Material);
-    this.speechBubble.scale.set(2.3, 0.9, 1);
     this.speechBubble.position.set(0, BUBBLE_Y, 0);
-    this.speechBubble.renderOrder = 6;
-    this.speechBubble.visible = false;
     this.fx.add(this.speechBubble);
 
     // --- Alter-Ego Laser Eyes: additive eye glows, forward beams and a soft head halo. ---
-    this.laserMat = trackMat(
-      new THREE.MeshBasicMaterial({
-        color: this.teamHex,
-        transparent: true,
-        opacity: 0.95,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        toneMapped: false,
-        side: THREE.DoubleSide,
-      }),
-    );
-    this.laserHaloMat = trackMat(
-      new THREE.MeshBasicMaterial({
-        color: this.teamHex,
-        transparent: true,
-        opacity: 0.16,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        toneMapped: false,
-        side: THREE.DoubleSide,
-      }),
-    );
-    const eyeParts = [
-      ellipsoid(0.034, -0.05, 0, 0, 1.15, 0.85, 0.4, 0, 0, 0, 10, 6),
-      ellipsoid(0.034, 0.05, 0, 0, 1.15, 0.85, 0.4, 0, 0, 0, 10, 6),
-      cylZ(0.023, 0.006, 0.55, 8, -0.05, 0, -0.33),
-      cylZ(0.023, 0.006, 0.55, 8, 0.05, 0, -0.33),
-    ];
-    const eyesMesh = new THREE.Mesh(track(mergeParts(eyeParts)), this.laserMat);
+    this.laserMat = trackMat(createLaserMaterial(this.teamHex));
+    this.laserHaloMat = trackMat(createLaserHaloMaterial(this.teamHex));
+    const eyesMesh = new THREE.Mesh(track(buildLaserEyesGeometry(0.034, 0.05, 0.023)), this.laserMat);
     eyesMesh.castShadow = false;
     eyesMesh.receiveShadow = false;
     eyesMesh.renderOrder = 3;
-    const halo = new THREE.Mesh(
-      track(ellipsoid(0.2, 0, -0.027, 0.168, 0.9, 1.06, 0.95, 0, 0, 0, 14, 10)),
-      this.laserHaloMat,
-    );
+    const halo = new THREE.Mesh(track(buildLaserHaloGeometry()), this.laserHaloMat);
     halo.castShadow = false;
     halo.receiveShadow = false;
     halo.renderOrder = 2;
@@ -963,22 +662,8 @@ export class GlbOperative {
     this.bones.Head.add(this.laserEyes);
 
     // Speed lines: one merged additive mesh behind/beside the operative, sliding along Y.
-    this.speedMat = trackMat(
-      new THREE.MeshBasicMaterial({
-        color: this.teamHex,
-        transparent: true,
-        opacity: 0.55,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        toneMapped: false,
-        side: THREE.DoubleSide,
-      }),
-    );
-    const streaks: THREE.BufferGeometry[] = [];
-    for (const [x, y, z, len, rz] of SPEED_STREAKS) {
-      streaks.push(rb(0.03, len, 0.03, 0.01, x, y, z, 0, 0, rz));
-    }
-    this.speedLines = new THREE.Mesh(track(mergeParts(streaks)), this.speedMat);
+    this.speedMat = trackMat(createSpeedLineMaterial(this.teamHex));
+    this.speedLines = new THREE.Mesh(track(buildSpeedLinesGeometry(sharpBox)), this.speedMat);
     this.speedLines.castShadow = false;
     this.speedLines.receiveShadow = false;
     this.speedLines.visible = false;
@@ -986,8 +671,9 @@ export class GlbOperative {
     this.fx.add(this.speedLines);
 
     // --- Debate Mic: giant microphone prop with a starburst that pops in for 0.7 s. ---
-    const micDarkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x262430, roughness: 0.45, metalness: 0.25 }));
-    const micMetalMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xa7adba, roughness: 0.28, metalness: 0.8 }));
+    const micMats = createMicMaterials();
+    const micDarkMat = trackMat(micMats.dark);
+    const micMetalMat = trackMat(micMats.metal);
     const micTeamMat = trackMat(
       new THREE.MeshStandardMaterial({
         color: this.teamHex,
@@ -1003,93 +689,29 @@ export class GlbOperative {
       mesh.receiveShadow = true;
       return mesh;
     };
+    const mic = buildMicGeometries();
     this.micProp.add(
-      propMesh(
-        track(
-          mergeParts([
-            cylY(0.027, 0.034, 0.6, 12, 0, 0.3, 0),
-            cylY(0.056, 0.044, 0.055, 12, 0, 0.615, 0),
-            cylY(0.036, 0.036, 0.05, 12, 0, 0.02, 0),
-          ]),
-        ),
-        micDarkMat,
-      ),
-      propMesh(track(cylY(0.04, 0.04, 0.1, 12, 0, 0.12, 0)), micTeamMat),
-      propMesh(track(ellipsoid(0.145, 0, 0.79, 0, 1, 1.06, 1, 0, 0, 0, 16, 12)), micMetalMat),
+      propMesh(track(mic.dark), micDarkMat),
+      propMesh(track(mic.band), micTeamMat),
+      propMesh(track(mic.head), micMetalMat),
+      propMesh(track(mic.rings), micDarkMat),
     );
-    const ringParts: THREE.BufferGeometry[] = [];
-    for (const [ry, rr] of [
-      [0.72, 0.118],
-      [0.79, 0.148],
-      [0.86, 0.118],
-    ] as const) {
-      const tg = new THREE.TorusGeometry(rr, 0.011, 6, 20);
-      tg.rotateX(Math.PI / 2);
-      tg.translate(0, ry, 0);
-      ringParts.push(tg);
-    }
-    ringParts.push(cylY(0.012, 0.012, 0.3, 6, 0, 0.79, 0), cylX(0.012, 0.3, 6, 0, 0.79, 0));
-    this.micProp.add(propMesh(track(mergeParts(ringParts)), micDarkMat));
-
-    const bc = document.createElement("canvas");
-    bc.width = 256;
-    bc.height = 256;
-    const bctx = bc.getContext("2d");
-    if (bctx) {
-      bctx.translate(128, 128);
-      bctx.beginPath();
-      for (let i = 0; i < 24; i++) {
-        const a = (i / 24) * Math.PI * 2;
-        const r = i % 2 === 0 ? 122 : 46;
-        const px = Math.cos(a) * r;
-        const py = Math.sin(a) * r;
-        if (i === 0) bctx.moveTo(px, py);
-        else bctx.lineTo(px, py);
-      }
-      bctx.closePath();
-      bctx.fillStyle = "rgba(246, 238, 224, 0.92)";
-      bctx.fill();
-    }
-    this.micBurstTex = new THREE.CanvasTexture(bc);
-    this.micBurstTex.colorSpace = THREE.SRGBColorSpace;
+    this.micBurstTex = createStarburstTexture();
     this.ownTextures.push(this.micBurstTex);
-    this.micBurst = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: this.micBurstTex,
-        transparent: true,
-        depthWrite: false,
-        toneMapped: false,
-        opacity: 0.9,
-      }),
-    );
+    this.micBurst = createStarburstSprite(this.micBurstTex);
     this.ownMaterials.push(this.micBurst.material as THREE.Material);
-    this.micBurst.scale.set(1, 1, 1);
-    this.micBurst.position.set(-0.08, 0.62, 0.12);
     this.micProp.add(this.micBurst);
     this.micProp.visible = false;
     this.fx.add(this.micProp);
 
     // --- Deadpan reading: a tiny open book held in front of the operative. ---
-    this.bookPageMat = trackMat(
-      new THREE.MeshStandardMaterial({
-        color: 0xf3ead7,
-        roughness: 0.82,
-        metalness: 0,
-        emissive: 0x241f16,
-        emissiveIntensity: 0.25,
-      }),
-    );
-    this.bookCoverMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x7a1f2a, roughness: 0.55, metalness: 0.05 }));
-    const bookMesh = (parts: THREE.BufferGeometry[], material: THREE.Material): THREE.Mesh => propMesh(track(mergeParts(parts)), material);
+    const bookMats = createBookMaterials();
+    this.bookPageMat = trackMat(bookMats.pages);
+    this.bookCoverMat = trackMat(bookMats.cover);
+    const bookParts = buildBookGeometries(sharpBox);
     this.book.add(
-      bookMesh(
-        [
-          rb(0.112, 0.165, 0.02, 0.004, -0.057, 0, 0, 0, 0, -0.14),
-          rb(0.112, 0.165, 0.02, 0.004, 0.057, 0, 0, 0, 0, 0.14),
-        ],
-        this.bookPageMat,
-      ),
-      bookMesh([rb(0.255, 0.19, 0.014, 0.005, 0, 0, 0.018), rb(0.022, 0.195, 0.036, 0.007, 0, 0, 0.006)], this.bookCoverMat),
+      propMesh(track(bookParts.pages), this.bookPageMat),
+      propMesh(track(bookParts.cover), this.bookCoverMat),
     );
     this.book.visible = false;
     this.fx.add(this.book);
@@ -1211,8 +833,7 @@ export class GlbOperative {
       action.paused = false;
       action.play();
     }
-    this.applyWeights();
-    this.mixer.update(0);
+    this.stepMixer(0);
     return true;
   }
 
@@ -1229,8 +850,7 @@ export class GlbOperative {
     this.state.prev = null;
     this.state.blend = 1;
     this.enterPose("idle", 0.001);
-    this.applyWeights();
-    this.mixer.update(0);
+    this.stepMixer(0);
     return true;
   }
 
@@ -1268,6 +888,95 @@ export class GlbOperative {
     this.tmpV.copy(axis).applyQuaternion(this.tmpQ2).applyQuaternion(this.tmpQ1.invert()).normalize();
     this.tmpQ3.setFromAxisAngle(this.tmpV, angle);
     bone.quaternion.premultiply(this.tmpQ3);
+  }
+
+  /** Rotate a bone by a world-space rotation about a world pivot: orientation and origin together. */
+  private rotateBoneAboutWorldPivot(
+    bone: THREE.Bone | undefined,
+    worldAxis: THREE.Vector3,
+    angle: number,
+    worldRotation: THREE.Quaternion,
+    pivotWorld: THREE.Vector3,
+  ): void {
+    if (!bone || !bone.parent) return;
+    bone.parent.getWorldQuaternion(this.tmpQ1).invert();
+    this.tmpV.copy(worldAxis).applyQuaternion(this.tmpQ1).normalize();
+    this.tmpQ3.setFromAxisAngle(this.tmpV, angle);
+    bone.quaternion.premultiply(this.tmpQ3);
+    bone.getWorldPosition(this.tmpPos);
+    this.tmpPos.sub(pivotWorld).applyQuaternion(worldRotation).add(pivotWorld);
+    bone.parent.worldToLocal(this.tmpPos);
+    bone.position.copy(this.tmpPos);
+  }
+
+  /** Remember a bone's clip-pose transform so it can be restored before the next mixer update. */
+  private savePosedBone(bone: THREE.Bone | undefined): void {
+    if (!bone) return;
+    const slot = this.posedSlots[this.posedCount++];
+    slot.bone = bone;
+    slot.position.copy(bone.position);
+    slot.quaternion.copy(bone.quaternion);
+  }
+
+  /**
+   * Reload readability (presentation only): while the reload clip carries the magazine from the
+   * blaster to the left hip and back, the support arm swings out to the left about the shoulder
+   * (plus a smaller forearm swing about the elbow that lifts the magazine) and the magazine bone
+   * (plus the scattergun magazine riding it) turns about the same pivots, so hand and magazine
+   * stay locked together while the swap clears the torso for the rear camera. The window is zero
+   * at the start and the end of the reload, and fades out under a taunt, so the clip pose is
+   * untouched then. Every moved bone is saved for restoreReloadPose().
+   */
+  private applyReloadSwapPose(progress: number): void {
+    if (this.knockout || this.posedCount !== 0) return;
+    const w = smoothstep(0.1, 0.36, progress) * (1 - smoothstep(0.64, 0.9, progress)) * (1 - clamp(this.tauntW, 0, 1));
+    if (w <= 0.001) return;
+    const arm = this.bones.LeftUpperArm;
+    if (!arm) return;
+    const elbow = this.bones.LeftLowerArm;
+    const mag = this.bones.BlasterMag;
+    // World-space equivalent of the root Z rotation: the shoulder swing and the elbow swing both use it.
+    this.root.getWorldQuaternion(this.swingRootQ);
+    this.swingAxis.copy(AXIS_Z).applyQuaternion(this.swingRootQ).normalize();
+    const shoulderAngle = -RELOAD_SWING * w;
+    const elbowAngle = -RELOAD_ELBOW_SWING * w;
+
+    this.savePosedBone(arm);
+    this.savePosedBone(elbow);
+    this.savePosedBone(mag);
+    this.swingRot.setFromAxisAngle(this.swingAxis, shoulderAngle);
+    arm.getWorldPosition(this.tmpPivot);
+    this.rotateBoneRoot(arm, AXIS_Z, shoulderAngle);
+    this.rotateBoneAboutWorldPivot(mag, this.swingAxis, shoulderAngle, this.swingRot, this.tmpPivot);
+    if (elbow) {
+      this.swingRot.setFromAxisAngle(this.swingAxis, elbowAngle);
+      elbow.getWorldPosition(this.tmpPivot);
+      this.rotateBoneRoot(elbow, AXIS_Z, elbowAngle);
+      this.rotateBoneAboutWorldPivot(mag, this.swingAxis, elbowAngle, this.swingRot, this.tmpPivot);
+    }
+  }
+
+  /**
+   * Undo the previous frame's reload pose offsets before the mixer runs. Three.js skips writing a
+   * track whose value did not change since the last update (the reload action is time-driven and
+   * many of its tracks hold still), so without this restore the pose offset would stack per frame.
+   */
+  private restoreReloadPose(): void {
+    for (let i = 0; i < this.posedCount; i++) {
+      const slot = this.posedSlots[i];
+      if (!slot.bone) continue;
+      slot.bone.position.copy(slot.position);
+      slot.bone.quaternion.copy(slot.quaternion);
+      slot.bone = null;
+    }
+    this.posedCount = 0;
+  }
+
+  /** Restore the reload-swung bones to their clip poses, apply action weights, then step the mixer. */
+  private stepMixer(dt: number): void {
+    this.restoreReloadPose();
+    this.applyWeights();
+    this.mixer.update(dt);
   }
 
   private applyTauntPose(sim: SimulationState, tw: number, tk: number): void {
@@ -1429,9 +1138,11 @@ export class GlbOperative {
     baseActions.aim_walk.upper.timeScale = aimWalkScale;
 
     let reloadDip = 0;
+    let reloadProgress = 0;
     if (p.reloading) {
       const weapon = WEAPONS[p.weaponSlot];
       const progress = clamp(1 - p.reloadTimer / weapon.reloadTime, 0, 1);
+      reloadProgress = progress;
       reloadDip = Math.sin(Math.PI * progress);
       if (ov.cur === "reload") {
         // The 1.8 s reload clip plays once across the weapon's sim reload time.
@@ -1440,9 +1151,8 @@ export class GlbOperative {
     }
     this.lastReloadDip = reloadDip;
 
-    // --- Weights, then evaluate the mixer.
-    this.applyWeights();
-    this.mixer.update(advancing ? frameDt : 0);
+    // --- Weights, then evaluate the mixer on the clip pose of the reload-swung bones.
+    this.stepMixer(advancing ? frameDt : 0);
 
     // --- Weapon slot visibility (flips mid-swap, same as the primitive rig).
     let shownSlot: 0 | 1 = p.weaponSlot;
@@ -1458,11 +1168,13 @@ export class GlbOperative {
       this.flashTimer = 0;
     }
 
-    // --- Root placement before the root-space pose offsets read world transforms.
+    // --- Root placement, then the root-space pose offsets (they read world transforms).
     // A small mid-reload body twist brings the left-hip magazine swap into view of the rear camera.
     const reloadTwist = p.reloading ? RELOAD_TWIST * reloadDip : 0;
     this.root.position.set(px, py, pz);
     this.root.rotation.set(0, this.bodyYaw + reloadTwist, 0);
+    this.root.updateMatrixWorld(true);
+    if (p.reloading) this.applyReloadSwapPose(reloadProgress);
     this.applyTauntPose(sim, this.tauntW, this.tauntW > 0.001 ? this.tauntKind : 0);
     this.root.updateMatrixWorld(true);
 
@@ -1597,8 +1309,8 @@ export class GlbOperative {
     const t = ((time % dur) + dur) % dur;
     acts.lower.time = t;
     acts.upper.time = t;
-    this.applyWeights();
-    this.mixer.update(0);
+    this.restoreReloadPose();
+    this.stepMixer(0);
     this.root.position.set(0, 0, 0);
     this.root.rotation.set(pitch * 0.3, Math.PI + yaw, 0);
     this.root.updateMatrixWorld(true);
