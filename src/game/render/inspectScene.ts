@@ -73,7 +73,9 @@ export function createInspectScene(
   });
   renderer.setClearColor(0x000000, 0);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.NoToneMapping;
+  // Same ACES filmic curve as the arena so the pick screen matches in-match lighting.
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.12;
   renderer.shadowMap.enabled = false;
 
   const scene = new THREE.Scene();
@@ -83,15 +85,15 @@ export function createInspectScene(
 
   // Warm key from the front right, cool rim from behind to lift the silhouette off
   // the dark plum stage, soft fill to keep the suit readable.
-  const hemi = new THREE.HemisphereLight(0xdcdcf5, 0x3b2733, 1.2);
+  const hemi = new THREE.HemisphereLight(0xdcdcf5, 0x3b2733, 1.15);
   scene.add(hemi);
-  const key = new THREE.DirectionalLight(0xffe1b8, 2.55);
+  const key = new THREE.DirectionalLight(0xffe1b8, 2.95);
   key.position.set(2.7, 3.5, 3.7);
   scene.add(key);
-  const rim = new THREE.DirectionalLight(0x9fb8ff, 2.6);
+  const rim = new THREE.DirectionalLight(0x9fb8ff, 3.0);
   rim.position.set(-2.9, 2.6, -3.3);
   scene.add(rim);
-  const fill = new THREE.DirectionalLight(0xfff0dc, 0.55);
+  const fill = new THREE.DirectionalLight(0xfff0dc, 0.6);
   fill.position.set(-3.0, 1.3, 2.5);
   scene.add(fill);
 

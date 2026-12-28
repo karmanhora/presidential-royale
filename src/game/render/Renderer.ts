@@ -1,7 +1,11 @@
 import * as THREE from "three";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Politician, Team } from "../../data/roster";
-import type { Quality } from "../../state/settings";
+import { QUALITY_SPEC, type Quality } from "../../state/settings";
 import { ZONES, type DistrictZone } from "../map";
 import { clamp, lerp } from "../math";
 import type {
@@ -16,13 +20,17 @@ import { buildArenaGeometries } from "./buildArena";
 import { createArenaTextures, type ArenaTextureKey, type ArenaTextures } from "./arenaTextures";
 import { MemeWorldFx } from "./memeFx";
 import { OperativeRig, type CharacterDebugStats } from "./operative";
+import { SUN_DIR, SUN_LIGHT_POS } from "./sun";
 
 const MAX_TRACERS = 96;
 const MAX_PARTICLES = 180;
 const SLEEPY_TIME = 3;
-const FOG_COLOR = 0xd6a084;
-const SUN_DIR = new THREE.Vector3(-0.74, 0.075, 0.66).normalize();
+const FOG_COLOR = 0xa5708f;
 const TEAM_HEX: Record<Team, string> = { red: "#b3232a", blue: "#1d4e9e" };
+const EXPOSURE = 1.0;
+const BLOOM_STRENGTH = 0.36;
+const BLOOM_RADIUS = 0.55;
+const BLOOM_THRESHOLD = 0.95;
 
 interface TracerSlot {
   active: boolean;
@@ -68,6 +76,8 @@ export interface RenderStats {
   pixelRatio: number;
   shadows: boolean;
   fog: boolean;
+  bloom: boolean;
+  exposure: number;
   quality: Quality;
 }
 
@@ -171,12 +181,13 @@ function buildSky(): THREE.Group {
   const geometry = new THREE.SphereGeometry(260, 32, 16);
   const position = geometry.getAttribute("position");
   const colors = new Float32Array(position.count * 3);
-  const horizon = new THREE.Color("#f4b47c");
-  const rose = new THREE.Color("#c47c84");
-  const top = new THREE.Color("#36345a");
-  const below = new THREE.Color("#8f6b6f");
-  const sunTint = new THREE.Color("#ffc98a");
+  const horizon = new THREE.Color("#ffc188");
+  const rose = new THREE.Color("#d98a9c");
+  const top = new THREE.Color("#34366f");
+  const below = new THREE.Color("#9a7686");
+  const sunTint = new THREE.Color("#ffd6a0");
   const tmp = new THREE.Color();
+  const skyLift = 1.12;
   for (let i = 0; i < position.count; i++) {
     const x = position.getX(i) / 260;
     const y = position.getY(i) / 260;
@@ -194,9 +205,9 @@ function buildSky(): THREE.Group {
     const horizonBand = Math.exp(-Math.abs(y - 0.04) * 9) * Math.max(0, x * SUN_DIR.x + z * SUN_DIR.z) * 0.2;
     const glowAmt = clamp(Math.pow(towardSun, 8) * 0.34 + Math.pow(towardSun, 40) * 0.44 + horizonBand, 0, 0.72);
     tmp.lerp(sunTint, glowAmt);
-    colors[i * 3] = tmp.r;
-    colors[i * 3 + 1] = tmp.g;
-    colors[i * 3 + 2] = tmp.b;
+    colors[i * 3] = tmp.r * skyLift;
+    colors[i * 3 + 1] = tmp.g * skyLift;
+    colors[i * 3 + 2] = tmp.b * skyLift;
   }
   geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   geometry.deleteAttribute("uv");
@@ -211,11 +222,56 @@ function buildSky(): THREE.Group {
   mesh.frustumCulled = false;
   group.add(mesh);
 
-  // Sun disc and soft halo, far outside the playable space.
+  // Early stars in the upper dome, fading out toward the bright horizon.
+  const STAR_COUNT = 190;
+  const starPos = new Float32Array(STAR_COUNT * 3);
+  const starCol = new Float32Array(STAR_COUNT * 3);
+  let starSeed = 4242;
+  const srand = (): number => {
+    starSeed = (starSeed * 1664525 + 1013904223) >>> 0;
+    return starSeed / 4294967296;
+  };
+  for (let i = 0; i < STAR_COUNT; i++) {
+    const az = srand() * Math.PI * 2;
+    const sy = 0.2 + Math.pow(srand(), 0.7) * 0.78;
+    const ring = Math.sqrt(Math.max(0.01, 1 - sy * sy));
+    starPos[i * 3] = Math.cos(az) * ring * 236;
+    starPos[i * 3 + 1] = sy * 236;
+    starPos[i * 3 + 2] = Math.sin(az) * ring * 236;
+    const warm = srand();
+    const fade = Math.min(1, Math.max(0, (sy - 0.18) / 0.42));
+    const b = (0.35 + Math.pow(srand(), 1.6) * 1.15) * fade;
+    starCol[i * 3] = b * (0.9 + warm * 0.3);
+    starCol[i * 3 + 1] = b * 0.95;
+    starCol[i * 3 + 2] = b * (1.15 - warm * 0.2);
+  }
+  const starGeo = new THREE.BufferGeometry();
+  starGeo.setAttribute("position", new THREE.BufferAttribute(starPos, 3));
+  starGeo.setAttribute("color", new THREE.BufferAttribute(starCol, 3));
+  const stars = new THREE.Points(
+    starGeo,
+    new THREE.PointsMaterial({
+      size: 1.8,
+      sizeAttenuation: false,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+      fog: false,
+      toneMapped: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  );
+  stars.renderOrder = -9;
+  stars.frustumCulled = false;
+  group.add(stars);
+
+  // Sun disc and soft halo, far outside the playable space. Colours exceed 1.0 so
+  // the half-res bloom pass catches the disc while ACES rolls the core off to warm white.
   const discPos = SUN_DIR.clone().multiplyScalar(246);
   const disc = new THREE.Mesh(
-    new THREE.CircleGeometry(7, 28),
-    new THREE.MeshBasicMaterial({ color: "#ffe3ad", transparent: true, opacity: 0.95, depthWrite: false, fog: false, toneMapped: false, side: THREE.DoubleSide }),
+    new THREE.CircleGeometry(7.5, 28),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(3.6, 2.5, 1.45), transparent: true, opacity: 0.96, depthWrite: false, fog: false, toneMapped: false, side: THREE.DoubleSide }),
   );
   disc.position.copy(discPos);
   disc.lookAt(0, 0, 0);
@@ -223,8 +279,8 @@ function buildSky(): THREE.Group {
   disc.frustumCulled = false;
   group.add(disc);
   const halo = new THREE.Mesh(
-    new THREE.CircleGeometry(23, 28),
-    new THREE.MeshBasicMaterial({ color: "#ff9d5c", transparent: true, opacity: 0.16, depthWrite: false, fog: false, toneMapped: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
+    new THREE.CircleGeometry(25, 28),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(2.5, 1.15, 0.62), transparent: true, opacity: 0.26, depthWrite: false, fog: false, toneMapped: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
   );
   halo.position.copy(SUN_DIR.clone().multiplyScalar(244));
   halo.lookAt(0, 0, 0);
@@ -284,9 +340,20 @@ export class Renderer {
   private readonly dirLight: THREE.DirectionalLight;
   private readonly rimLight: THREE.DirectionalLight;
   private readonly hemiLight: THREE.HemisphereLight;
-  private readonly fog: THREE.Fog;
+  private readonly fog: THREE.FogExp2;
   private readonly arenaTextures: ArenaTextures;
   private readonly team: Team;
+
+  // Post-processing: half-res bloom with an ACES output pass (Medium and High).
+  private readonly composer: EffectComposer;
+  private bloomActive = false;
+  private fogActive = false;
+  private fogActivePrev = false;
+  private shadowsActive = false;
+  private fxOverride: { bloom?: boolean; shadows?: boolean; fog?: boolean } = {};
+  private readonly tvMaterial: THREE.MeshBasicMaterial;
+  private readonly mistMesh: THREE.Mesh | null;
+  private readonly playerShadow: THREE.Mesh;
 
   private quality: Quality = "medium";
   private reducedMotion = false;
@@ -297,6 +364,8 @@ export class Renderer {
     pixelRatio: 1,
     shadows: true,
     fog: false,
+    bloom: false,
+    exposure: EXPOSURE,
     quality: "medium",
   };
   private lastFov = 0;
@@ -359,38 +428,43 @@ export class Renderer {
       powerPreference: "high-performance",
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.NoToneMapping;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = EXPOSURE;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Stats are summed across the main render and every post-processing pass.
+    this.renderer.info.autoReset = false;
 
     this.scene.background = new THREE.Color("#6b586d");
-    this.fog = new THREE.Fog(FOG_COLOR, 46, 165);
+    this.fog = new THREE.FogExp2(FOG_COLOR, 0.0062);
     this.scene.fog = null;
 
     this.camera = new THREE.PerspectiveCamera(78, 16 / 9, 0.08, 520);
     this.scene.add(this.camera);
 
-    this.hemiLight = new THREE.HemisphereLight(0xc4b8e4, 0x6f5447, 1.08);
+    // Dusk bounce: lavender sky fill over warm pavement bounce.
+    this.hemiLight = new THREE.HemisphereLight(0x9f97dc, 0x6b4a3f, 0.8);
     this.scene.add(this.hemiLight);
 
-    // Warm sunset key light (PCF soft shadows).
-    this.dirLight = new THREE.DirectionalLight(0xffc48c, 2.3);
-    this.dirLight.position.set(-42, 46, 30);
+    // Low sunset key light: long shadows, PCF soft, ortho frustum fitted to the arena.
+    // Same azimuth as the visible sun disc (sun.ts).
+    this.dirLight = new THREE.DirectionalLight(0xffb06a, 3.2);
+    this.dirLight.position.copy(SUN_LIGHT_POS);
     this.dirLight.target.position.set(0, 0, 0);
     this.dirLight.castShadow = true;
     this.dirLight.shadow.mapSize.set(2048, 2048);
-    this.dirLight.shadow.camera.left = -56;
-    this.dirLight.shadow.camera.right = 56;
-    this.dirLight.shadow.camera.top = 44;
-    this.dirLight.shadow.camera.bottom = -44;
-    this.dirLight.shadow.camera.near = 1;
+    this.dirLight.shadow.camera.left = -55;
+    this.dirLight.shadow.camera.right = 55;
+    this.dirLight.shadow.camera.top = 42;
+    this.dirLight.shadow.camera.bottom = -42;
+    this.dirLight.shadow.camera.near = 4;
     this.dirLight.shadow.camera.far = 150;
-    this.dirLight.shadow.bias = -0.0004;
-    this.dirLight.shadow.normalBias = 0.05;
+    this.dirLight.shadow.bias = -0.00035;
+    this.dirLight.shadow.normalBias = 0.045;
     this.scene.add(this.dirLight);
     this.scene.add(this.dirLight.target);
 
     // Cool rim light from behind Town Hall: edge-lights roofs and the operative silhouette.
-    this.rimLight = new THREE.DirectionalLight(0xa9c2ff, 0.9);
+    this.rimLight = new THREE.DirectionalLight(0x8fa9ff, 0.7);
     this.rimLight.position.set(34, 26, -42);
     this.rimLight.target.position.set(0, 1, 0);
     this.scene.add(this.rimLight);
@@ -400,20 +474,41 @@ export class Renderer {
     this.scene.add(buildSky());
     this.arenaTextures = createArenaTextures();
     const arena = buildArenaGeometries();
-    const arenaMaterial = new THREE.MeshLambertMaterial({ vertexColors: true });
+    const arenaMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 });
     const arenaMesh = new THREE.Mesh(arena.opaque, arenaMaterial);
     arenaMesh.castShadow = true;
     arenaMesh.receiveShadow = true;
     arenaMesh.matrixAutoUpdate = false;
     this.scene.add(arenaMesh);
 
-    // Textured, vertex-tinted buckets: one merged mesh per surface material.
+    // Glossy vehicle paint, chrome bumpers and car glass.
+    if (arena.gloss) {
+      const glossMesh = new THREE.Mesh(
+        arena.gloss,
+        new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.22, metalness: 0.18 }),
+      );
+      glossMesh.castShadow = true;
+      glossMesh.receiveShadow = true;
+      glossMesh.matrixAutoUpdate = false;
+      this.scene.add(glossMesh);
+    }
+
+    // Textured, vertex-tinted buckets: PBR with canvas colour, normal and roughness maps.
     for (const key of Object.keys(arena.textured) as ArenaTextureKey[]) {
       const geometry = arena.textured[key];
       if (!geometry) continue;
+      const ns = this.arenaTextures.normalScale[key];
       const mesh = new THREE.Mesh(
         geometry,
-        new THREE.MeshLambertMaterial({ map: this.arenaTextures.tiles[key], vertexColors: true }),
+        new THREE.MeshStandardMaterial({
+          map: this.arenaTextures.tiles[key],
+          normalMap: this.arenaTextures.normal[key],
+          normalScale: new THREE.Vector2(ns, ns),
+          roughnessMap: this.arenaTextures.rough[key],
+          roughness: 1,
+          metalness: 0,
+          vertexColors: true,
+        }),
       );
       mesh.castShadow = true;
       mesh.receiveShadow = true;
@@ -441,6 +536,7 @@ export class Renderer {
           transparent: true,
           opacity: 0.62,
           depthWrite: false,
+          fog: false,
           toneMapped: false,
           polygonOffset: true,
           polygonOffsetFactor: -2,
@@ -458,11 +554,12 @@ export class Renderer {
         arena.pools,
         new THREE.MeshBasicMaterial({
           map: this.arenaTextures.lightPool,
-          color: 0xffb46a,
+          color: new THREE.Color().setRGB(1.35, 0.85, 0.5),
           transparent: true,
-          opacity: 0.34,
+          opacity: 0.3,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
+          fog: false,
           toneMapped: false,
           polygonOffset: true,
           polygonOffsetFactor: -2,
@@ -481,10 +578,11 @@ export class Renderer {
         new THREE.MeshBasicMaterial({
           vertexColors: true,
           transparent: true,
-          opacity: 0.085,
+          opacity: 0.075,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
           side: THREE.DoubleSide,
+          fog: false,
           toneMapped: false,
         }),
       );
@@ -493,13 +591,53 @@ export class Renderer {
       this.scene.add(coneMesh);
     }
 
+    // Lit windows, lamp heads, lanterns: warm HDR values so ACES rolls them off and
+    // the bloom threshold picks them up without lighting up walls.
     const glowMesh = new THREE.Mesh(
       arena.glow,
-      new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }),
+      new THREE.MeshBasicMaterial({
+        vertexColors: true,
+        fog: false,
+        toneMapped: false,
+        color: new THREE.Color().setRGB(1.42, 1.27, 1.1),
+      }),
     );
     glowMesh.matrixAutoUpdate = false;
     this.scene.add(glowMesh);
 
+    // Flickering blue TV windows (animated colour in render()).
+    this.tvMaterial = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, toneMapped: false });
+    if (arena.tv) {
+      const tvMesh = new THREE.Mesh(arena.tv, this.tvMaterial);
+      tvMesh.matrixAutoUpdate = false;
+      this.scene.add(tvMesh);
+    }
+
+    // Street-level mist sheets (High preset): additive, cheap, one draw call.
+    if (arena.mists) {
+      const mistMesh = new THREE.Mesh(
+        arena.mists,
+        new THREE.MeshBasicMaterial({
+          map: this.arenaTextures.mist,
+          color: 0xb78ac6,
+          transparent: true,
+          opacity: 0.17,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          fog: false,
+          toneMapped: false,
+        }),
+      );
+      mistMesh.matrixAutoUpdate = false;
+      mistMesh.renderOrder = 2;
+      mistMesh.visible = false;
+      this.mistMesh = mistMesh;
+      this.scene.add(mistMesh);
+    } else {
+      this.mistMesh = null;
+    }
+
+    // District capture rings: pushed over the bloom threshold so zones glow.
     const ringsMesh = new THREE.Mesh(
       arena.rings,
       new THREE.MeshBasicMaterial({
@@ -507,7 +645,9 @@ export class Renderer {
         transparent: true,
         opacity: 0.92,
         depthWrite: false,
+        fog: false,
         toneMapped: false,
+        color: new THREE.Color().setRGB(1.85, 1.85, 1.85),
         polygonOffset: true,
         polygonOffsetFactor: -3,
         polygonOffsetUnits: -3,
@@ -566,7 +706,7 @@ export class Renderer {
     if (this.dummyBoard.instanceColor) this.dummyBoard.instanceColor.needsUpdate = true;
 
     // Campaign operative: the selected president's GLB (the primitive fallback only covers the load).
-    const teamColor = new THREE.Color(TEAM_HEX[this.team]);
+    const teamColor = new THREE.Color(TEAM_HEX[this.team]).multiplyScalar(1.85);
     this.operative = new OperativeRig(politician);
     this.scene.add(this.operative.root);
     this.scene.add(this.operative.nameplate);
@@ -621,6 +761,7 @@ export class Renderer {
         vertexColors: true,
         transparent: true,
         depthWrite: false,
+        fog: false,
         toneMapped: false,
       }),
     );
@@ -655,7 +796,7 @@ export class Renderer {
     }
     this.confetti = new THREE.InstancedMesh(
       new THREE.BoxGeometry(0.085, 0.018, 0.135),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(1.7, 1.64, 1.52), fog: false, toneMapped: false }),
       MAX_PARTICLES,
     );
     this.confetti.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -669,6 +810,33 @@ export class Renderer {
     this.confetti.instanceMatrix.needsUpdate = true;
     if (this.confetti.instanceColor) this.confetti.instanceColor.needsUpdate = true;
     this.scene.add(this.confetti);
+
+    // Soft contact disc under the player operative (fake AO, follows the feet).
+    this.playerShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.3, 1.3),
+      new THREE.MeshBasicMaterial({
+        map: this.arenaTextures.contactShadow,
+        color: 0x120c18,
+        transparent: true,
+        opacity: 0.6,
+        depthWrite: false,
+        fog: false,
+        toneMapped: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
+    );
+    this.playerShadow.rotation.x = -Math.PI / 2;
+    this.playerShadow.renderOrder = 1;
+    this.scene.add(this.playerShadow);
+
+    // Half-res bloom chain: MSAA half-float target -> RenderPass -> UnrealBloomPass -> ACES OutputPass.
+    const composerTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+    this.composer = new EffectComposer(this.renderer, composerTarget);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(1280, 720), BLOOM_STRENGTH, BLOOM_RADIUS, BLOOM_THRESHOLD));
+    this.composer.addPass(new OutputPass());
 
     this.reducedMotion =
       typeof window.matchMedia === "function" &&
@@ -701,6 +869,8 @@ export class Renderer {
           transparent: true,
           depthWrite: false,
           fog: false,
+          // Slightly below the bloom threshold so world labels stay crisp.
+          color: 0xe2d8c8,
         }),
       );
       sprite.position.set(place[0], place[1], place[2]);
@@ -783,31 +953,54 @@ export class Renderer {
 
   setQuality(quality: Quality): void {
     this.quality = quality;
+    this.applyQuality();
+  }
+
+  /** QA-only: hold bloom, shadows or fog off to measure each effect's cost. */
+  setDebugFx(flags: { bloom?: boolean; shadows?: boolean; fog?: boolean }): void {
+    this.fxOverride = { ...this.fxOverride, ...flags };
+    this.applyQuality();
+  }
+
+  private applyQuality(): void {
+    const spec = QUALITY_SPEC[this.quality];
     const native = window.devicePixelRatio || 1;
-    const pixelRatio = quality === "low" ? 1 : quality === "medium" ? Math.min(native, 1.5) : native;
+    // A cap of 0 means native pixel ratio.
+    const pixelRatio = spec.pixelRatioCap > 0 ? Math.min(native, spec.pixelRatioCap) : native;
     this.renderer.setPixelRatio(pixelRatio);
-    const shadows = quality !== "low";
+
+    const shadows = spec.shadows && this.fxOverride.shadows !== false;
     this.renderer.shadowMap.enabled = shadows;
     this.dirLight.castShadow = shadows;
-    const shadowSize = quality === "high" ? 2048 : 1024;
-    if (this.dirLight.shadow.mapSize.x !== shadowSize || this.dirLight.shadow.map) {
-      this.dirLight.shadow.mapSize.set(shadowSize, shadowSize);
+    if (spec.shadowMapSize > 0 && this.dirLight.shadow.mapSize.x !== spec.shadowMapSize) {
+      this.dirLight.shadow.mapSize.set(spec.shadowMapSize, spec.shadowMapSize);
       if (this.dirLight.shadow.map) {
         this.dirLight.shadow.map.dispose();
         this.dirLight.shadow.map = null;
       }
     }
-    this.scene.fog = quality === "high" ? this.fog : null;
+    // Exponential dusk fog on Medium and High (denser on High); street mist sheets are High only.
+    const fogOn = spec.fogDensity !== null && this.fxOverride.fog !== false;
+    this.fogActive = fogOn;
+    this.fog.density = spec.fogDensity ?? 0.0062;
+    this.scene.fog = fogOn ? this.fog : null;
+    if (this.mistMesh) this.mistMesh.visible = fogOn && spec.mist;
+    // Half-res bloom runs on Medium and High only.
+    this.bloomActive = spec.bloom && this.fxOverride.bloom !== false;
 
-    // Shadow and fog changes require materials to recompile.
-    this.scene.traverse((obj) => {
-      const mesh = obj as THREE.Mesh;
-      if (!mesh.material) return;
-      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-      for (const mat of materials) {
-        mat.needsUpdate = true;
-      }
-    });
+    // Only shadow or fog changes alter the shader program; bloom switches alone need no recompile.
+    if (shadows !== this.shadowsActive || fogOn !== this.fogActivePrev) {
+      this.scene.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.material) return;
+        const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const mat of materials) {
+          mat.needsUpdate = true;
+        }
+      });
+    }
+    this.shadowsActive = shadows;
+    this.fogActivePrev = fogOn;
     this.resize();
   }
 
@@ -815,6 +1008,8 @@ export class Renderer {
     const width = Math.max(1, this.canvas.clientWidth || window.innerWidth);
     const height = Math.max(1, this.canvas.clientHeight || window.innerHeight);
     this.renderer.setSize(width, height, false);
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    this.composer.setSize(width, height);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
   };
@@ -889,15 +1084,16 @@ export class Renderer {
   }
 
   private addBurst(event: BurstEvent): void {
+    // Saturated, bright palette so knockouts read from across the map.
     const palette = [
-      event.team === "red" ? "#b3232a" : "#1d4e9e",
-      this.team === "red" ? "#b3232a" : "#1d4e9e",
-      "#fff3dc",
-      "#f3b29a",
-      "#d77d71",
-      "#9fbfa8",
-      "#2b1b29",
-      "#e8d8bd",
+      event.team === "red" ? "#ff2d3a" : "#2f74ff",
+      this.team === "red" ? "#ff2d3a" : "#2f74ff",
+      "#ffd23f",
+      "#fff6e4",
+      "#ff8a3d",
+      "#ff5ba6",
+      "#36e0cf",
+      "#ffb52e",
     ];
     const floorY = event.y - 1.5 + 0.05;
     for (let i = 0; i < event.count; i++) {
@@ -1026,13 +1222,27 @@ export class Renderer {
     this.updateTracers(frameDt);
     this.updateConfetti(frameDt);
 
-    this.renderer.render(this.scene, this.camera);
+    // Blue TV flicker: slow drifting brightness with fast noise spikes.
+    const tvT = sim.time;
+    const flick = 0.95 + 0.34 * Math.sin(tvT * 11.3) * Math.sin(tvT * 5.9 + 1.1) + 0.22 * Math.sin(tvT * 27.7 + 0.4);
+    const fb = clamp(flick, 0.45, 1.7);
+    this.tvMaterial.color.setRGB(1.05 * fb, 1.2 * fb, 1.85 * fb);
+    this.playerShadow.position.set(px, py + 0.035, pz);
+
+    this.renderer.info.reset();
+    if (this.bloomActive) {
+      this.composer.render(frameDt);
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
     this.lastStats = {
       calls: this.renderer.info.render.calls,
       triangles: this.renderer.info.render.triangles,
       pixelRatio: this.renderer.getPixelRatio(),
       shadows: this.renderer.shadowMap.enabled,
-      fog: this.scene.fog !== null,
+      fog: this.fogActive,
+      bloom: this.bloomActive,
+      exposure: this.renderer.toneMappingExposure,
       quality: this.quality,
     };
   }
@@ -1110,12 +1320,13 @@ export class Renderer {
       pos[o + 3] = t.tx;
       pos[o + 4] = t.ty;
       pos[o + 5] = t.tz;
-      col[o] = t.r * fade;
-      col[o + 1] = t.g * fade;
-      col[o + 2] = t.b * fade;
-      col[o + 3] = t.r * fade * 0.3;
-      col[o + 4] = t.g * fade * 0.3;
-      col[o + 5] = t.b * fade * 0.3;
+      // Tracers are HDR so the bloom pass catches them.
+      col[o] = t.r * fade * 2.4;
+      col[o + 1] = t.g * fade * 2.4;
+      col[o + 2] = t.b * fade * 2.4;
+      col[o + 3] = t.r * fade * 0.72;
+      col[o + 4] = t.g * fade * 0.72;
+      col[o + 5] = t.b * fade * 0.72;
       count++;
     }
     this.tracerGeometry.setDrawRange(0, count * 2);
@@ -1201,6 +1412,7 @@ export class Renderer {
 
   dispose(): void {
     this.resizeObserver?.disconnect();
+    this.composer.dispose();
     this.arenaTextures.dispose();
     window.removeEventListener("resize", this.resize);
     this.scene.traverse((obj) => {

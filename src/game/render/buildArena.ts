@@ -2,10 +2,11 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { CANOPY_COLUMNS, CANOPY_HEIGHT, DECK, RAMPS, ZONES, type DistrictZone } from "../map";
 import { SIGN_ATLAS_COLS, SIGN_ATLAS_ROWS, type ArenaTextureKey } from "./arenaTextures";
+import { SUN_AZIMUTH } from "./sun";
 
 type ColorInput = THREE.ColorRepresentation;
 type Bucket = THREE.BufferGeometry[];
-type PaintKey = "opaque" | "glow" | "rings" | ArenaTextureKey;
+type PaintKey = "opaque" | "gloss" | "glow" | "tv" | "rings" | ArenaTextureKey;
 
 /**
  * Maple Heights arena geometry. Layout, footprints and cover volumes match the
@@ -80,6 +81,8 @@ const C = {
   chrome: "#c9c4bc",
   warmGlow: "#ffbe74",
   busCream: "#f1e6d2",
+  tvBlue: "#8fb8ff",
+  tvDeep: "#3d63c8",
 } as const;
 
 /** Metres covered by one repeat of each tile texture. */
@@ -111,13 +114,16 @@ const TEXTURED = new Set<PaintKey>([
 
 interface Buckets {
   opaque: Bucket;
+  gloss: Bucket;
   glow: Bucket;
+  tv: Bucket;
   rings: Bucket;
   tex: Record<ArenaTextureKey, Bucket>;
   signs: THREE.BufferGeometry[];
   pools: THREE.BufferGeometry[];
   cones: THREE.BufferGeometry[];
   decals: THREE.BufferGeometry[];
+  mists: THREE.BufferGeometry[];
 }
 
 let bk: Buckets;
@@ -125,7 +131,9 @@ let bk: Buckets;
 function resetBuckets(): void {
   bk = {
     opaque: [],
+    gloss: [],
     glow: [],
+    tv: [],
     rings: [],
     tex: {
       grass: [],
@@ -143,14 +151,35 @@ function resetBuckets(): void {
     pools: [],
     cones: [],
     decals: [],
+    mists: [],
   };
 }
 
 const tmpColor = new THREE.Color();
 
 function bucketFor(key: PaintKey): Bucket {
-  if (key === "opaque" || key === "glow" || key === "rings") return bk[key];
+  if (key === "opaque" || key === "gloss" || key === "glow" || key === "tv" || key === "rings") {
+    return bk[key];
+  }
   return bk.tex[key];
+}
+
+// Per-building UV jitter so the same tile never lines up wall to wall.
+let uvJ = { s: 1, ou: 0, ov: 0 };
+
+function setTileJitter(seed: number): void {
+  const a = Math.sin(seed * 12.9898) * 43758.5453;
+  const b = Math.sin(seed * 78.233 + 1.7) * 24634.6345;
+  const c = Math.sin(seed * 37.719 + 3.1) * 14375.854;
+  uvJ = {
+    s: 0.93 + (a - Math.floor(a)) * 0.14,
+    ou: b - Math.floor(b),
+    ov: c - Math.floor(c),
+  };
+}
+
+function resetTileJitter(): void {
+  uvJ = { s: 1, ou: 0, ov: 0 };
 }
 
 /** World-space box projection: consistent texel density, no stretched faces. */
@@ -158,6 +187,7 @@ function projectUV(geom: THREE.BufferGeometry, scale: number): void {
   const pos = geom.getAttribute("position");
   const nor = geom.getAttribute("normal");
   const uvs = new Float32Array(pos.count * 2);
+  const inv = 1 / (scale * uvJ.s);
   for (let i = 0; i < pos.count; i++) {
     const nx = Math.abs(nor.getX(i));
     const ny = Math.abs(nor.getY(i));
@@ -177,8 +207,8 @@ function projectUV(geom: THREE.BufferGeometry, scale: number): void {
       u = x;
       v = y;
     }
-    uvs[i * 2] = u / scale;
-    uvs[i * 2 + 1] = v / scale;
+    uvs[i * 2] = u * inv + uvJ.ou;
+    uvs[i * 2 + 1] = v * inv + uvJ.ov;
   }
   geom.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
 }
@@ -202,22 +232,32 @@ function paint(
   if (g.getAttribute("uv1")) g.deleteAttribute("uv1");
   if (!g.getAttribute("normal")) g.computeVertexNormals();
   const c = tmpColor.set(color);
-  const count = g.getAttribute("position").count;
+  const pos = g.getAttribute("position");
+  const nor = g.getAttribute("normal");
+  const count = pos.count;
   const colors = new Float32Array(count * 3);
-  if (shadeFn) {
-    const pos = g.getAttribute("position");
-    for (let i = 0; i < count; i++) {
-      const k = Math.max(0, shadeFn(pos.getX(i), pos.getY(i), pos.getZ(i)));
-      colors[i * 3] = c.r * k;
-      colors[i * 3 + 1] = c.g * k;
-      colors[i * 3 + 2] = c.b * k;
+  // Baked AO, skipped on unlit buckets: vertical faces darken toward the ground
+  // (wall bases, kerbs, trunks, vehicle sills), and downward-facing faces darken
+  // as soffits under awnings, eaves, porch roofs and canopies.
+  const aoOn = key !== "glow" && key !== "tv" && key !== "rings";
+  for (let i = 0; i < count; i++) {
+    let k = shadeFn ? Math.max(0, shadeFn(pos.getX(i), pos.getY(i), pos.getZ(i))) : 1;
+    if (aoOn) {
+      const nyRaw = nor.getY(i);
+      const y = pos.getY(i);
+      if (nyRaw < -0.35) {
+        k *= 1 - 0.26 * Math.min(1, (-nyRaw - 0.35) / 0.45);
+      } else if (y < 1.6) {
+        const ny = Math.abs(nyRaw);
+        const side = 1 - Math.min(1, Math.max(0, ny - 0.35) / 0.45);
+        const t = Math.min(1, Math.max(0, (y - 0.05) / 1.45));
+        const hf = t * t * (3 - 2 * t);
+        k *= 1 - 0.32 * side * (1 - hf);
+      }
     }
-  } else {
-    for (let i = 0; i < count; i++) {
-      colors[i * 3] = c.r;
-      colors[i * 3 + 1] = c.g;
-      colors[i * 3 + 2] = c.b;
-    }
+    colors[i * 3] = c.r * k;
+    colors[i * 3 + 1] = c.g * k;
+    colors[i * 3 + 2] = c.b * k;
   }
   g.setAttribute("color", new THREE.BufferAttribute(colors, 3));
   if (TEXTURED.has(key)) projectUV(g, uv ?? UV_SCALE[key as ArenaTextureKey]);
@@ -428,6 +468,8 @@ interface WindowStyle {
   panes?: 1 | 2 | 4;
   shutters?: ColorInput;
   bar?: ColorInput;
+  /** Flickering blue TV screen instead of a warm lamp-lit window. */
+  tv?: boolean;
 }
 
 const BAR = "#392f3f";
@@ -447,7 +489,7 @@ function windowZ(
   const bar = style.bar ?? BAR;
   const panes = style.panes ?? 2;
   box("opaque", w + 0.18, h + 0.18, 0.08, x, y, zFace + dir * 0.02, frame);
-  box("glow", w, h, 0.05, x, y, zFace + dir * 0.055, glass);
+  box(style.tv ? "tv" : "glow", w, h, 0.05, x, y, zFace + dir * 0.055, glass);
   box("opaque", w + 0.34, 0.1, 0.2, x, y - h / 2 - 0.1, zFace + dir * 0.08, frame);
   box("opaque", w + 0.3, 0.11, 0.13, x, y + h / 2 + 0.12, zFace + dir * 0.04, frame);
   if (panes >= 2) {
@@ -484,7 +526,7 @@ function windowX(
   const bar = style.bar ?? BAR;
   const panes = style.panes ?? 2;
   box("opaque", 0.08, h + 0.18, w + 0.18, xFace + dir * 0.02, y, z, frame);
-  box("glow", 0.05, h, w, xFace + dir * 0.055, y, z, glass);
+  box(style.tv ? "tv" : "glow", 0.05, h, w, xFace + dir * 0.055, y, z, glass);
   box("opaque", 0.2, 0.1, w + 0.34, xFace + dir * 0.08, y - h / 2 - 0.1, z, frame);
   box("opaque", 0.13, 0.11, w + 0.3, xFace + dir * 0.04, y + h / 2 + 0.12, z, frame);
   if (panes >= 2) {
@@ -683,7 +725,7 @@ function buildGround(): void {
 
   // District rings.
   for (const zone of ZONES) {
-    addDistrictRing(bk.rings, zone);
+    addDistrictRing(zone);
   }
 
   // Small green front yards for the mid blocks.
@@ -694,8 +736,11 @@ function buildGround(): void {
   flatBox("sidewalk", 13.5, 2.4, 0, 0.024, 6.5, C.sidewalk, 0.02);
 }
 
-function addDistrictRing(rings: Bucket, zone: DistrictZone): void {
-  const color = zone.team ? (zone.team === "red" ? C.red : C.blue) : C.cream;
+function addDistrictRing(zone: DistrictZone): void {
+  // Light team tints: the rings material multiplies these over the bloom threshold.
+  // Dashes and the inner ring only: a centre dot would sit under the operative at
+  // both HQ spawns, bloom, and cover the player's contact shadow.
+  const color = zone.team ? (zone.team === "red" ? "#ff9a90" : "#98b6ff") : "#fff0da";
   const dashes = 20;
   const radius = zone.radius;
   const thickness = zone.team ? 0.19 : 0.16;
@@ -708,15 +753,10 @@ function addDistrictRing(rings: Bucket, zone: DistrictZone): void {
     g.translate(zone.x, y, zone.z);
     paint(g, color, "rings");
   }
-  void rings;
   const inner = new THREE.RingGeometry(radius - 0.5, radius - 0.44, 48);
   inner.rotateX(-Math.PI / 2);
   inner.translate(zone.x, y, zone.z);
   paint(inner, color, "rings");
-  const dot = new THREE.CircleGeometry(0.22, 16);
-  dot.rotateX(-Math.PI / 2);
-  dot.translate(zone.x, y, zone.z);
-  paint(dot, color, "rings");
 }
 
 function clockFace(cx: number, cy: number, face: number, dir: 1 | -1, axis: "z" | "x"): void {
@@ -869,7 +909,8 @@ function buildTownHall(): void {
       windowX(z, 1.85, side * 7.5, side, 0.96, 0.92, C.windowSoft, { panes: 2 });
     }
     for (const z of [-2.6, 2.6]) {
-      windowX(z, 6.62, side * 7.5, side, 0.86, 0.86, C.window, { panes: 2 });
+      const tv = side > 0 && z < 0;
+      windowX(z, 6.62, side * 7.5, side, 0.86, 0.86, tv ? C.tvBlue : C.window, { panes: 2, tv });
     }
   }
 
@@ -1117,7 +1158,7 @@ function buildLibrary(): void {
 
   // Entrance and windows (front faces -Z).
   doorZ(cx, 0.61, 8.0, -1, 1.8, 2.6, C.wood, C.trim, C.window);
-  windowZ(-24.4, 3.05, 8.0, -1, 1.2, 2.45, C.window, { frame: C.wood, panes: 4, bar: C.ink });
+  windowZ(-24.4, 3.05, 8.0, -1, 1.2, 2.45, C.tvBlue, { frame: C.wood, panes: 4, bar: C.ink, tv: true });
   windowZ(-15.6, 3.05, 8.0, -1, 1.2, 2.45, C.windowSoft, { frame: C.wood, panes: 4, bar: C.ink });
   for (const x of [-23.8, -16.2]) {
     windowZ(x, 5.3, 8.0, -1, 1.02, 0.9, x < -20 ? C.windowCool : C.window, { frame: C.wood, panes: 2, bar: C.ink });
@@ -1156,7 +1197,9 @@ function buildDiner(): void {
   box("stucco", 12, 2.92, 7, cx, 3.55, cz, C.diner);
   box("opaque", 12.2, 0.12, 7.2, cx, 3.46, cz, C.trim);
   box("roof", 12.8, 0.34, 7.7, cx, 5.08, cz, C.roofTeal);
-  box("opaque", 12.96, 0.16, 7.86, cx, 5.31, cz, C.trim);
+  // Coping strips around the roof edge (the shingled roof stays visible from above).
+  for (const sz of [-1, 1]) box("opaque", 12.96, 0.16, 0.3, cx, 5.31, cz + sz * 3.78, C.trim);
+  for (const sx of [-1, 1]) box("opaque", 0.3, 0.16, 7.26, cx + sx * 6.33, 5.31, cz, C.trim);
   // Corner trim.
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
@@ -1195,7 +1238,7 @@ function buildDiner(): void {
   // Side windows.
   for (const z of [10.2, 12.8]) {
     windowX(z, 2.95, 14.0, -1, 1.2, 1.1, C.windowSoft, { frame: C.ink, panes: 2, bar: C.trim });
-    windowX(z, 2.95, 26.0, 1, 1.2, 1.1, C.window, { frame: C.ink, panes: 2, bar: C.trim });
+    windowX(z, 2.95, 26.0, 1, 1.2, 1.1, C.tvBlue, { frame: C.ink, panes: 2, bar: C.trim, tv: true });
   }
   // Rooftop vent.
   box("concrete", 1.7, 0.7, 1.3, 23.6, 5.78, 11.4, C.concrete);
@@ -1550,18 +1593,18 @@ function car(x: number, z: number, ry: number, body: string, roofColor?: string)
   for (const lx of [-1.3, 1.3]) {
     for (const lz of [-0.82, 0.82]) {
       fcyl("opaque", f, 0.33, 0.33, 0.24, 14, lx, 0.33, lz, C.tire, { rx: Math.PI / 2 });
-      fcyl("opaque", f, 0.17, 0.17, 0.26, 10, lx, 0.33, lz, C.chrome, { rx: Math.PI / 2 });
+      fcyl("gloss", f, 0.17, 0.17, 0.26, 10, lx, 0.33, lz, C.chrome, { rx: Math.PI / 2 });
     }
   }
-  fbox("opaque", f, 4.2, 0.56, 1.78, 0, 0.63, 0, body);
+  fbox("gloss", f, 4.2, 0.56, 1.78, 0, 0.63, 0, body);
   fbox("opaque", f, 4.24, 0.14, 1.82, 0, 0.36, 0, C.tire);
-  fbox("opaque", f, 1.25, 0.1, 1.66, 1.46, 0.9, 0, body);
-  fbox("opaque", f, 1.0, 0.1, 1.66, -1.56, 0.92, 0, body);
-  fbox("opaque", f, 2.05, 0.54, 1.56, -0.12, 1.2, 0, roofColor ?? body);
-  fbox("opaque", f, 0.06, 0.44, 1.42, 0.9, 1.2, 0, C.glassCar, { rz: -0.45 });
-  fbox("opaque", f, 0.06, 0.4, 1.4, -1.12, 1.21, 0, C.glassCar, { rz: 0.42 });
-  fbox("opaque", f, 1.62, 0.36, 0.04, -0.12, 1.24, 0.785, C.glassCar);
-  fbox("opaque", f, 1.62, 0.36, 0.04, -0.12, 1.24, -0.785, C.glassCar);
+  fbox("gloss", f, 1.25, 0.1, 1.66, 1.46, 0.9, 0, body);
+  fbox("gloss", f, 1.0, 0.1, 1.66, -1.56, 0.92, 0, body);
+  fbox("gloss", f, 2.05, 0.54, 1.56, -0.12, 1.2, 0, roofColor ?? body);
+  fbox("gloss", f, 0.06, 0.44, 1.42, 0.9, 1.2, 0, C.glassCar, { rz: -0.45 });
+  fbox("gloss", f, 0.06, 0.4, 1.4, -1.12, 1.21, 0, C.glassCar, { rz: 0.42 });
+  fbox("gloss", f, 1.62, 0.36, 0.04, -0.12, 1.24, 0.785, C.glassCar);
+  fbox("gloss", f, 1.62, 0.36, 0.04, -0.12, 1.24, -0.785, C.glassCar);
   fbox("opaque", f, 0.16, 0.18, 1.86, 2.12, 0.52, 0, C.tire);
   fbox("opaque", f, 0.16, 0.18, 1.86, -2.12, 0.52, 0, C.tire);
   for (const lz of [-0.56, 0.56]) {
@@ -1579,13 +1622,13 @@ function campaignBus(x: number, z: number, ry: number, team: "blue" | "red"): vo
   for (const lx of [-2.25, 2.25]) {
     for (const lz of [-1.02, 1.02]) {
       fcyl("opaque", f, 0.44, 0.44, 0.3, 16, lx, 0.44, lz, C.tire, { rx: Math.PI / 2 });
-      fcyl("opaque", f, 0.22, 0.22, 0.32, 10, lx, 0.44, lz, C.chrome, { rx: Math.PI / 2 });
+      fcyl("gloss", f, 0.22, 0.22, 0.32, 10, lx, 0.44, lz, C.chrome, { rx: Math.PI / 2 });
     }
   }
-  fbox("opaque", f, 7.2, 1.3, 2.26, 0, 1.05, 0, teamColor);
-  fbox("opaque", f, 7.24, 0.14, 2.3, 0, 0.42, 0, teamDark);
-  fbox("opaque", f, 7.1, 1.06, 2.24, 0, 2.23, 0, C.busCream);
-  fbox("opaque", f, 7.18, 0.14, 2.3, 0, 2.78, 0, C.trimShade);
+  fbox("gloss", f, 7.2, 1.3, 2.26, 0, 1.05, 0, teamColor);
+  fbox("gloss", f, 7.24, 0.14, 2.3, 0, 0.42, 0, teamDark);
+  fbox("gloss", f, 7.1, 1.06, 2.24, 0, 2.23, 0, C.busCream);
+  fbox("gloss", f, 7.18, 0.14, 2.3, 0, 2.78, 0, C.trimShade);
   fbox("opaque", f, 4.9, 0.08, 2.06, 0, 2.86, 0, C.busCream);
   fbox("opaque", f, 1.9, 0.22, 1.3, -0.9, 3.0, 0, C.concreteDark);
   fbox("opaque", f, 0.56, 0.12, 0.56, 2.1, 2.94, 0.3, C.concreteDark);
@@ -1600,9 +1643,9 @@ function campaignBus(x: number, z: number, ry: number, team: "blue" | "red"): vo
     signQuad(team === "red" ? 8 : 9, 2.5, 1.1, sx, sy, sz, side > 0 ? ry : ry + Math.PI);
   }
   // Cab door, windshield, rear glass, bumpers and lights.
-  fbox("opaque", f, 0.85, 1.85, 0.06, 2.7, 1.5, 1.145, C.glassCar);
-  fbox("opaque", f, 0.05, 0.86, 1.94, 3.59, 2.24, 0, C.glassCar, { rz: -0.05 });
-  fbox("opaque", f, 0.05, 0.68, 1.76, -3.58, 2.22, 0, C.glassCar);
+  fbox("gloss", f, 0.85, 1.85, 0.06, 2.7, 1.5, 1.145, C.glassCar);
+  fbox("gloss", f, 0.05, 0.86, 1.94, 3.59, 2.24, 0, C.glassCar, { rz: -0.05 });
+  fbox("gloss", f, 0.05, 0.68, 1.76, -3.58, 2.22, 0, C.glassCar);
   fbox("opaque", f, 0.16, 0.22, 2.28, 3.64, 0.6, 0, C.tire);
   fbox("opaque", f, 0.16, 0.22, 2.28, -3.64, 0.6, 0, C.tire);
   for (const lz of [-0.72, 0.72]) {
@@ -1618,24 +1661,24 @@ function newsVan(x: number, z: number, ry: number): void {
   for (const lx of [-1.55, 1.55]) {
     for (const lz of [-0.86, 0.86]) {
       fcyl("opaque", f, 0.37, 0.37, 0.26, 14, lx, 0.37, lz, C.tire, { rx: Math.PI / 2 });
-      fcyl("opaque", f, 0.19, 0.19, 0.28, 10, lx, 0.37, lz, C.chrome, { rx: Math.PI / 2 });
+      fcyl("gloss", f, 0.19, 0.19, 0.28, 10, lx, 0.37, lz, C.chrome, { rx: Math.PI / 2 });
     }
   }
-  fbox("opaque", f, 3.0, 1.36, 2.0, -0.95, 1.2, 0, C.plum);
+  fbox("gloss", f, 3.0, 1.36, 2.0, -0.95, 1.2, 0, C.plum);
   fbox("opaque", f, 3.04, 0.12, 2.04, -0.95, 0.5, 0, C.ink);
-  fbox("opaque", f, 1.75, 0.96, 1.94, 1.5, 1.02, 0, C.plum);
-  fbox("opaque", f, 1.72, 0.1, 1.9, 1.5, 1.54, 0, C.busCream);
-  fbox("opaque", f, 0.06, 0.6, 1.7, 2.24, 1.72, 0, C.glassCar, { rz: -0.42 });
-  fbox("opaque", f, 1.1, 0.44, 0.04, 1.42, 1.76, 0.975, C.windowCool);
-  fbox("opaque", f, 1.1, 0.44, 0.04, 1.42, 1.76, -0.975, C.windowCool);
-  fbox("opaque", f, 2.94, 0.1, 2.02, -0.95, 1.9, 0, C.busCream);
+  fbox("gloss", f, 1.75, 0.96, 1.94, 1.5, 1.02, 0, C.plum);
+  fbox("gloss", f, 1.72, 0.1, 1.9, 1.5, 1.54, 0, C.busCream);
+  fbox("gloss", f, 0.06, 0.6, 1.7, 2.24, 1.72, 0, C.glassCar, { rz: -0.42 });
+  fbox("gloss", f, 1.1, 0.44, 0.04, 1.42, 1.76, 0.975, C.windowCool);
+  fbox("gloss", f, 1.1, 0.44, 0.04, 1.42, 1.76, -0.975, C.windowCool);
+  fbox("gloss", f, 2.94, 0.1, 2.02, -0.95, 1.9, 0, C.busCream);
   for (const side of [-1, 1] as const) {
     const [sx, sy, sz] = framePoint(f, -0.95, 1.28, side * 1.02);
     signQuad(6, 2.5, 1.1, sx, sy, sz, side > 0 ? ry : ry + Math.PI);
   }
   // Satellite dish on a short mast.
-  fcyl("opaque", f, 0.04, 0.05, 0.42, 8, -1.5, 2.14, 0, C.chrome);
-  fcyl("opaque", f, 0.44, 0.44, 0.08, 14, -1.5, 2.46, 0, C.busCream, { rx: 0.95 });
+  fcyl("gloss", f, 0.04, 0.05, 0.42, 8, -1.5, 2.14, 0, C.chrome);
+  fcyl("gloss", f, 0.44, 0.44, 0.08, 14, -1.5, 2.46, 0, C.busCream, { rx: 0.95 });
   fcyl("opaque", f, 0.07, 0.07, 0.3, 8, -1.5, 2.56, -0.2, C.pole, { rx: 0.6 });
   fbox("opaque", f, 1.7, 0.12, 2.02, 2.24, 0.52, 0, C.tire);
   fbox("opaque", f, 1.7, 0.12, 2.02, -2.42, 0.52, 0, C.tire);
@@ -1833,6 +1876,129 @@ function streetLamp(x: number, z: number): void {
   lightPool(x, headZ, 5.6, 5.6, 0.07);
 }
 
+/** Utility poles and sagging wires along the back walls, silhouetted against the dusk sky. */
+function buildPowerLines(): void {
+  const runs: Array<{ z: number; from: number; to: number; step: number }> = [
+    { z: -29.3, from: -48, to: 48, step: 16 },
+    { z: 29.3, from: -32, to: 32, step: 16 },
+  ];
+  const poleH = 8.4;
+  const arms: Array<[number, number]> = [
+    [poleH - 0.55, 1.05],
+    [poleH - 1.35, 0.8],
+  ];
+  for (const run of runs) {
+    const xs: number[] = [];
+    for (let x = run.from; x <= run.to + 0.01; x += run.step) xs.push(x);
+    xs.forEach((x, xi) => {
+      cyl("opaque", 0.1, 0.15, poleH, 6, x, poleH / 2, run.z, C.pole);
+      for (const [ay, half] of arms) {
+        box("opaque", 0.09, 0.09, half * 2, x, ay, run.z, C.pole);
+        for (const s of [-1, 1]) {
+          cyl("opaque", 0.05, 0.06, 0.22, 6, x, ay + 0.14, run.z + s * half, C.stoneCap);
+        }
+      }
+      if (xi % 2 === 0) cyl("opaque", 0.26, 0.26, 0.72, 10, x + 0.32, poleH - 2.3, run.z, "#4d4658");
+    });
+    // Three wires on each arm, sagging in four segments between poles.
+    for (let i = 0; i < xs.length - 1; i++) {
+      const x0 = xs[i];
+      const x1 = xs[i + 1];
+      for (const [ay, half] of arms) {
+        const offsets = half > 1 ? [-half, 0, half] : [-half, half];
+        for (const oz of offsets) {
+          const segs = 4;
+          let prevX = x0;
+          let prevY = ay;
+          for (let si = 1; si <= segs; si++) {
+            const t = si / segs;
+            const nx = x0 + (x1 - x0) * t;
+            const ny = ay - 0.52 * (1 - (2 * t - 1) * (2 * t - 1));
+            const len = Math.hypot(nx - prevX, ny - prevY);
+            box(
+              "opaque",
+              len + 0.02,
+              0.034,
+              0.034,
+              (prevX + nx) / 2,
+              (prevY + ny) / 2,
+              run.z + oz,
+              C.ink,
+              { rz: Math.atan2(ny - prevY, nx - prevX) },
+            );
+            prevX = nx;
+            prevY = ny;
+          }
+        }
+      }
+    }
+  }
+}
+
+/** Distant hills and a treeline ring so the arena edge never falls into the sky void. */
+function buildBackdrop(): void {
+  let s = 7731;
+  const rand = (): number => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+  // Azimuth of the low sun (shared with the sun disc and key light in sun.ts): keep a gap there so the disc stays visible.
+  const sunAz = SUN_AZIMUTH;
+  const sunGap = (ang: number): number => {
+    let d = Math.abs(ang - sunAz) % (Math.PI * 2);
+    if (d > Math.PI) d = Math.PI * 2 - d;
+    return Math.min(1, d / 0.75);
+  };
+  const hillCols = ["#4f4266", "#5a4c73", "#463d5f", "#5f4f77"];
+  for (let i = 0; i < 28; i++) {
+    const ang = (i / 28) * Math.PI * 2 + (rand() - 0.5) * 0.12;
+    const r = 94 + rand() * 22;
+    const gap = sunGap(ang);
+    const w = 26 + rand() * 16;
+    const h = (6.5 + rand() * 6.5) * (0.35 + 0.65 * gap);
+    const g = new THREE.SphereGeometry(1, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2);
+    g.scale(w, h, 13 + rand() * 8);
+    g.rotateY(-ang + Math.PI / 2);
+    g.translate(Math.cos(ang) * r, -0.5, Math.sin(ang) * r);
+    paint(g, hillCols[i % hillCols.length], "opaque");
+  }
+  const treeCols = ["#33334e", "#3b3a58", "#2d3049", "#423e5d"];
+  for (let i = 0; i < 60; i++) {
+    const ang = (i / 60) * Math.PI * 2 + (rand() - 0.5) * 0.1;
+    if (sunGap(ang) < 0.32) continue;
+    const rx = 60 + rand() * 6;
+    const rz = 37 + rand() * 5;
+    const h = 3.6 + rand() * 3.4;
+    const rad = 2.0 + rand() * 2.0;
+    const g = new THREE.IcosahedronGeometry(rad, 1);
+    g.scale(1, h / (rad * 1.5), 1);
+    g.translate(Math.cos(ang) * rx, h * 0.42, Math.sin(ang) * rz);
+    paint(g, treeCols[i % treeCols.length], "opaque");
+  }
+}
+
+/** Additive street-level mist sheets that catch the low sun and distant lamps. */
+function mistPlane(x: number, z: number, y: number, sx: number, sz: number, ry = 0): void {
+  const g = new THREE.PlaneGeometry(sx, sz);
+  g.rotateX(-Math.PI / 2);
+  if (ry) g.rotateY(ry);
+  g.translate(x, y, z);
+  bk.mists.push(g);
+}
+
+function buildMist(): void {
+  mistPlane(-22, 0, 0.8, 30, 10);
+  mistPlane(22, 0, 0.85, 25, 10);
+  mistPlane(0, -19, 0.85, 34, 9);
+  mistPlane(28, -19, 1.5, 20, 8);
+  mistPlane(-14, 19, 0.85, 24, 9);
+  mistPlane(19, 19, 1.3, 20, 8);
+  mistPlane(0, 11.5, 0.9, 22, 9);
+  mistPlane(0, 5.5, 2.4, 15, 6);
+  mistPlane(-36, 8, 0.9, 16, 8);
+  mistPlane(36, -8, 0.9, 16, 8);
+}
+
 function buildPerimeter(): void {
   // Boundary wall with brick piers and stone caps.
   for (const z of [-30.2, 30.2]) {
@@ -1873,8 +2039,9 @@ function buildPerimeter(): void {
     [50, 41, 12, 8, 9, "#473f52"],
   ];
   for (const [x, z, w, d, h, c] of skyline) {
-    box("opaque", w, h, d, x, h / 2, z, c);
-    box("opaque", w * 0.72, 0.4, d * 0.72, x, h + 0.2, z, "#3a3446");
+    // Textured stucco keeps the far blocks from reading as flat colour cards.
+    box("stucco", w, h, d, x, h / 2, z, c);
+    box("stucco", w * 0.72, 0.4, d * 0.72, x, h + 0.2, z, "#3a3446");
     const face = z < 0 ? z + d / 2 + 0.03 : z - d / 2 - 0.03;
     const cols = Math.max(2, Math.floor(w / 2.4));
     const rows = Math.max(2, Math.floor(h / 2.8));
@@ -1911,6 +2078,7 @@ function buildPerimeter(): void {
     [43.8, 26.6, 6.6, "round"],
   ];
   trees.forEach(([x, z, h, type], i) => {
+    contactShadow(x, z, h * 0.66, h * 0.66);
     if (type === "pine") treePine(x, z, h, i * 1.7 + 0.4);
     else treeRound(x, z, h, i * 1.3 + 0.8);
   });
@@ -1948,6 +2116,7 @@ function buildPerimeter(): void {
     [41.5, -29.0, 1.0],
   ];
   for (const [x, z, s] of bushes) {
+    contactShadow(x, z, 2.1 * s, 1.7 * s);
     const g = new THREE.IcosahedronGeometry(0.62 * s, 1);
     g.scale(1.3, 0.8, 0.95);
     g.translate(x, 0.46 * s, z);
@@ -1961,13 +2130,16 @@ function buildPerimeter(): void {
 
 export interface ArenaGeometrySet {
   opaque: THREE.BufferGeometry;
+  gloss: THREE.BufferGeometry | null;
   glow: THREE.BufferGeometry;
+  tv: THREE.BufferGeometry | null;
   rings: THREE.BufferGeometry;
   textured: Partial<Record<ArenaTextureKey, THREE.BufferGeometry>>;
   signs: THREE.BufferGeometry | null;
   pools: THREE.BufferGeometry | null;
   cones: THREE.BufferGeometry | null;
   decals: THREE.BufferGeometry | null;
+  mists: THREE.BufferGeometry | null;
 }
 
 function mergeBucket(list: Bucket, label: string): THREE.BufferGeometry | null {
@@ -1981,16 +2153,31 @@ function mergeBucket(list: Bucket, label: string): THREE.BufferGeometry | null {
 
 export function buildArenaGeometries(): ArenaGeometrySet {
   resetBuckets();
+  resetTileJitter();
   buildGround();
+  // One UV scale/offset variant per building so tiles never line up wall to wall.
+  setTileJitter(1);
   buildTownHall();
+  setTileJitter(2);
   buildAnnex();
+  setTileJitter(3);
   buildLibrary();
+  setTileJitter(4);
   buildDiner();
+  setTileJitter(5);
   buildHQ("blue");
+  setTileJitter(6);
   buildHQ("red");
+  setTileJitter(7);
   buildHouses();
+  setTileJitter(8);
   buildCover();
+  setTileJitter(9);
   buildPerimeter();
+  resetTileJitter();
+  buildPowerLines();
+  buildBackdrop();
+  buildMist();
   buildProps();
 
   const textured: Partial<Record<ArenaTextureKey, THREE.BufferGeometry>> = {};
@@ -2006,12 +2193,15 @@ export function buildArenaGeometries(): ArenaGeometrySet {
   }
   return {
     opaque,
+    gloss: mergeBucket(bk.gloss, "gloss"),
     glow,
+    tv: mergeBucket(bk.tv, "tv screens"),
     rings,
     textured,
     signs: mergeBucket(bk.signs, "signs"),
     pools: mergeBucket(bk.pools, "light pools"),
     cones: mergeBucket(bk.cones, "light cones"),
     decals: mergeBucket(bk.decals, "contact shadows"),
+    mists: mergeBucket(bk.mists, "mist planes"),
   };
 }

@@ -288,6 +288,26 @@ function buildScattergun(teamHex: number): ScattergunRig {
   };
 }
 
+/**
+ * Presentation-only fresnel rim: adds a team-tinted edge glow in the fragment shader so the
+ * president pops from dark backgrounds. Does not change geometry, rig or animation.
+ */
+function applyFresnelRim(material: THREE.Material, color: THREE.Color): void {
+  const standard = material as THREE.MeshStandardMaterial;
+  if (!standard.isMeshStandardMaterial) return;
+  standard.onBeforeCompile = (shader) => {
+    shader.uniforms.uRimColor = { value: color };
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nuniform vec3 uRimColor;")
+      .replace(
+        "#include <emissivemap_fragment>",
+        "#include <emissivemap_fragment>\n{\n  float rimF = 1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0);\n  totalEmissiveRadiance += uRimColor * pow(rimF, 2.6);\n}",
+      );
+  };
+  standard.customProgramCacheKey = () => "presidential-royale-rim";
+  standard.needsUpdate = true;
+}
+
 /* ------------------------------------------------------------------ */
 /* GLB operative                                                       */
 /* ------------------------------------------------------------------ */
@@ -608,6 +628,9 @@ export class GlbOperative {
     });
     for (const material of this.scatterMats) mats.add(material);
     this.bodyMats.push(...mats);
+    // Fresnel rim in a warm team tint so the operative reads against dark lanes.
+    const rimColor = new THREE.Color(this.teamHex).lerp(new THREE.Color(0xffc89a), 0.55).multiplyScalar(0.5);
+    for (const material of mats) applyFresnelRim(material, rimColor);
 
     const track = <T extends THREE.BufferGeometry>(geometry: T): T => {
       this.ownGeometries.push(geometry);

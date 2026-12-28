@@ -64,8 +64,28 @@ export const QUALITY_LABEL: Record<Quality, string> = {
   high: "High",
 };
 
+/** One preset table for the renderer and the pause-card copy, so they cannot drift. */
+export interface QualitySpec {
+  /** Pixel ratio cap; 0 means native device pixel ratio. */
+  pixelRatioCap: number;
+  shadows: boolean;
+  /** Shadow map edge in pixels; 0 when shadows are off. */
+  shadowMapSize: number;
+  bloom: boolean;
+  /** FogExp2 density; null when fog is off. */
+  fogDensity: number | null;
+  /** Street-level mist sheets (drawn only with fog). */
+  mist: boolean;
+}
+
+export const QUALITY_SPEC: Record<Quality, QualitySpec> = {
+  low: { pixelRatioCap: 1, shadows: false, shadowMapSize: 0, bloom: false, fogDensity: null, mist: false },
+  medium: { pixelRatioCap: 1.5, shadows: true, shadowMapSize: 1024, bloom: true, fogDensity: 0.0036, mist: false },
+  high: { pixelRatioCap: 0, shadows: true, shadowMapSize: 2048, bloom: true, fogDensity: 0.0062, mist: true },
+};
+
 export const QUALITY_DETAIL: Record<Quality, string> = {
-  low: "Pixel ratio 1 · shadows off",
-  medium: "Pixel ratio up to 1.5 · shadows on",
-  high: "Native pixel ratio · shadows and fog",
+  low: "Pixel ratio 1 · no shadows, bloom or fog",
+  medium: "Up to 1.5× · shadows, bloom, fog",
+  high: "Native · 2048 shadows, bloom, fog, mist",
 };
