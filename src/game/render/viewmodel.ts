@@ -79,9 +79,6 @@ interface GunViewSpec {
   grip: Vec3;
   /** Left (support) hand anchor in gun-local space (fore-end). */
   fore: Vec3;
-  /** Hand-to-elbow direction in gun-local space. Optional: defaults to RIGHT_ARM / LEFT_ARM. */
-  rightDir?: Vec3;
-  leftDir?: Vec3;
   /** Exit Poll scope: the gun hides behind the reticle overlay at full ADS. */
   adsHide?: boolean;
 }
@@ -166,7 +163,6 @@ interface VmGun {
   readonly tapeRoll: THREE.Object3D | null;
   readonly tapeRestRotX: number;
   readonly barrelLoad: THREE.Object3D | null;
-  readonly materials: THREE.Material[];
 }
 
 interface MeleeViewSpec {
@@ -416,7 +412,6 @@ export class FirstPersonViewModel {
       tapeRoll: rig.tapeRoll,
       tapeRestRotX: rig.tapeRestRotX,
       barrelLoad: rig.barrelLoad,
-      materials: rig.materials,
     };
   }
 
@@ -490,7 +485,6 @@ export class FirstPersonViewModel {
       tapeRoll: null,
       tapeRestRotX: 0,
       barrelLoad: null,
-      materials,
     };
     // Cloned rifle materials are owned by this viewmodel and freed in dispose().
     this.rigMaterials.push(...materials);
@@ -790,13 +784,13 @@ export class FirstPersonViewModel {
       const magFollow = gun.magStyle === "drop" ? -0.3 * reloadE : 0;
       const magFollowX = gun.magStyle === "pull" ? 0.22 * reloadE : 0;
       this.armRight.group.position.set(grip[0], grip[1], grip[2]);
-      this.orientArm(this.armRight.group, spec.rightDir ?? RIGHT_ARM);
+      this.orientArm(this.armRight.group, RIGHT_ARM);
       this.armLeft.group.position.set(
         fore[0] + magFollowX + 0.02 * reloadW,
         fore[1] + magFollow + 0.035 * reloadW,
         fore[2] + 0.03 * reloadW,
       );
-      this.orientArm(this.armLeft.group, spec.leftDir ?? LEFT_ARM);
+      this.orientArm(this.armLeft.group, LEFT_ARM);
     }
 
     // Melee pose: procedural wind-up and sweep, scissor blades open and snap shut at the hit frame.
