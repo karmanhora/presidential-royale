@@ -3,12 +3,18 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
 import type { Politician } from "../../data/roster";
+import grumpModelUrl from "../../assets/models/operative-grump.glb?url";
+import shrubModelUrl from "../../assets/models/operative-shrub.glb?url";
+import bydenModelUrl from "../../assets/models/operative-byden.glb?url";
+import obamaModelUrl from "../../assets/models/operative-obama.glb?url";
 
 /**
- * GLB operative loader. Each president ships as a static asset in `public/models`
- * (meshopt-compressed, no textures). Only the selected president's GLB is fetched;
- * other candidates load lazily when the loadout selection changes. Templates stay
- * cached for the session so switching back does not fetch again.
+ * GLB operative loader. Each president ships as a source asset in `src/assets/models`
+ * (meshopt-compressed, no textures). Vite emits each one with a content hash in its
+ * file name (`assets/operative-<key>-<hash>.glb`), so a replaced model gets a new URL
+ * and the year-long immutable cache header never keeps an old file. Only the selected
+ * president's GLB is fetched; other candidates load lazily when the loadout selection
+ * changes. Templates stay cached for the session so switching back does not fetch again.
  */
 
 export type OperativeKey = "grump" | "shrub" | "byden" | "obama";
@@ -18,6 +24,14 @@ const KEY_BY_ID: Record<string, OperativeKey> = {
   "george-shrub": "shrub",
   "joel-byden": "byden",
   "barry-obama": "obama",
+};
+
+/** Content-hashed URLs emitted by Vite; a changed GLB hashes to a different name. */
+const URL_BY_KEY: Record<OperativeKey, string> = {
+  grump: grumpModelUrl,
+  shrub: shrubModelUrl,
+  byden: bydenModelUrl,
+  obama: obamaModelUrl,
 };
 
 export function operativeKeyFor(politician: Politician): OperativeKey {
@@ -49,7 +63,7 @@ let loader: GLTFLoader | null = null;
 function gltfLoader(): GLTFLoader {
   if (!loader) {
     loader = new GLTFLoader();
-    // The public GLBs use EXT_meshopt_compression + KHR_mesh_quantization.
+    // The GLBs use EXT_meshopt_compression + KHR_mesh_quantization.
     loader.setMeshoptDecoder(MeshoptDecoder);
   }
   return loader;
@@ -57,7 +71,7 @@ function gltfLoader(): GLTFLoader {
 
 async function fetchTemplate(politician: Politician): Promise<OperativeTemplate> {
   const key = operativeKeyFor(politician);
-  const url = `${import.meta.env.BASE_URL}models/operative-${key}.glb`;
+  const url = URL_BY_KEY[key];
   const started = performance.now();
   try {
     const response = await fetch(url);
