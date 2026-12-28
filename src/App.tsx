@@ -128,7 +128,7 @@ export default function App() {
               aria-live="polite"
             >
               <div className="deploy-wipe-inner">
-                <p className="deploy-wipe-kicker">FIELD TEST / M0</p>
+                <p className="deploy-wipe-kicker">PRESIDENTIAL ROYALE</p>
                 <p className="deploy-wipe-title">Maple Heights</p>
               </div>
             </div>

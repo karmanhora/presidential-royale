@@ -1,6 +1,6 @@
-# Republicans vs Democrats — M0 Field Test
+# Presidential Royale — M0 Field Test
 
-A satirical, fan-made third-person arcade shooter that runs in the browser. You pick a parody candidate, drop into a suburban arena called Maple Heights, and shoot it out with target dummies. It is a work of parody: any resemblance to actual presidents is purely coincidental and extremely funny.
+**First to 270.** Presidential Royale is a satirical, fan-made third-person arcade shooter that runs in the browser. You pick a parody candidate, drop into a suburban arena called Maple Heights, and shoot it out with target dummies. It is a work of parody: any resemblance to actual presidents is purely coincidental and extremely funny.
 
 M0 is a **field test** for the Run 1.5 art pass: environment, weapons and lighting built from primitives and canvas textures, a fully synthesized sound layer, a meme pickup layer, and the **GLB operative integration** — four rigged, animated president models that now replace the earlier primitive operative. It checks movement, aiming, weapons, camera, character, HUD, sound and the meme items. It is not a finished game yet.
 
@@ -16,8 +16,10 @@ M0 is a **field test** for the Run 1.5 art pass: environment, weapons and lighti
 | *Debate Mic: giant mic prop, starburst and the MIC DROP banner.* | *Redacted Files: ghosted operative, redacted nameplate and paper burst.* |
 | <img src="screenshots/meme-banner-split-1366.png" alt="Split-screen knockout gag: AT THE RALLY against AT THE RALLY (derogatory)" width="440"> | <img src="screenshots/taunt-read-bill-1366.png" alt="Deadpan reading taunt: operative with a tiny book and a speech bubble reading I will read the bill now. It is very long." width="440"> |
 | *Knockout gag: the split-screen comparison banner.* | *Taunt: deadpan reading of the bill.* |
+| <img src="screenshots/loadout-800x450.png" alt="Loadout screen at 800×450 with the compact landscape layout" width="440"> | <img src="screenshots/arena-800x450.png" alt="Arena HUD at 800×450" width="440"> |
+| *800×450 portal size: the whole loadout fits the viewport.* | *800×450 arena HUD.* |
 
-All 46 captures are in [`screenshots/`](screenshots): 30 refreshed captures with the GLB operatives (the loadout inspect stage for Grump, Byden, Shrub and O'Bama at 1366×768 and 1920×1080; four identities aiming and from the front; fire, hit, reload mid-swap, swap, sprint, slide, crouch; HUD, pause, settings, how-to-play; the knockout hold; and 1920×1080 arena and pause views) plus 16 meme-layer captures (pickup pads, held item, each of the six meme items, the three knockout banners, the knockout feed and the four taunts).
+All 50 captures are in [`screenshots/`](screenshots): 30 refreshed captures with the GLB operatives (the loadout inspect stage for Grump, Byden, Shrub and O'Bama at 1366×768 and 1920×1080; four identities aiming and from the front; fire, hit, reload mid-swap, swap, sprint, slide, crouch; HUD, pause, settings, how-to-play; the knockout hold; and 1920×1080 arena and pause views), 4 captures at the 800×450 portal size (loadout, arena HUD, pause, how-to-play) and 16 meme-layer captures (pickup pads, held item, each of the six meme items, the three knockout banners, the knockout feed and the four taunts).
 
 ## Install and run
 
@@ -92,7 +94,8 @@ The pause card includes **How to play**, mouse sensitivity, field of view (65°�
 - **HUD:** approval meter, location card, score and match clock, district pills, knockout feed, weapon and ammo panel, and campaign event pips. The cream/serif system is kept, with tighter card padding so the arena breathes. The crosshair and hit markers are minimal. The new meme layer adds a held-item card (item name, effect line and F keycap), effect chips with countdowns, a knockout banner slot above the crosshair, and a feed that lists your three most recent knockouts.
 - **Pause and settings:** resume, how to play, quit to loadout, sensitivity, FOV, quality, a working master volume slider and a mute control (all saved).
 - **Q ability visual:** the Stump Speech rally ring.
-- **Tested sizes:** 1366×768 and 1920×1080.
+- **Tested sizes:** 1366×768, 1920×1080 and 800×450. In landscape viewports at least 800 px wide and at most 640 px tall (800×450, 960×540, 1024×600, 1366×500 and the like) a compact landscape layout keeps the whole loadout — logo, tagline, candidates, class, weapon, inspect stage, controls, disclaimer and Deploy — inside the viewport with no scrolling; the pause card and the how-to-play card also fit without scrolling in that range. The smallest text in those views is 10 px, apart from the single-letter party and slot chips (8–9 px glyphs inside badges). Layout was checked at 26 viewport sizes from 390×844 to 1920×1080 with no clipped or overlapping text; narrow and portrait windows use the stacked layout, which scrolls.
+- **Portal gates:** no fullscreen button anywhere (the portal supplies it), no external links, social handles or follow prompts in the UI, and no web fonts, scripts or images loaded from other hosts. All in-game text is profanity-free (a scan of the runtime DOM at every screen and 2,461 source string literals found no profanity or slurs).
 
 ### Not in M0
 
@@ -147,6 +150,7 @@ Measured at Medium quality, device pixel ratio 1, in Chrome with ANGLE Metal on 
 - Meme effects are pooled; the scripted item, taunt and knockout-banner QA run stayed at 47–59 draw calls, 76,016–77,334 triangles and 60 fps at 1366×768.
 - Medium preset here: pixel ratio 1 (cap 1.5), 1024 shadow map, shadows on, fog off.
 - History at 1366×768: M0 before Run 1.5: 60.2 fps / 44 draw calls / 23,057 triangles. Run 1.5 with the sound and meme layer and the primitive operative: 60.1 fps / 79 draw calls / 98,735 triangles. With the GLB operatives: 60.2 fps / 56 draw calls / 75,898 triangles — the pack meshes are fewer and lighter than the primitive operative's.
+- **Frame-rate independence.** The simulation runs on a fixed 1/60 s step (`FIXED_DT = 1/60`). `GameEngine.frame()` adds real frame time to an accumulator and calls `stepSimulation(sim, input.buildStepInput(), FIXED_DT)` zero to five times per rendered frame; rendering interpolates with the leftover fraction. `InputController.buildStepInput()` snapshots held keys, one-shot presses and accumulated mouse look once per fixed step. The simulation never calls `Math.random`, `Date.now` or `performance.now`; its random rolls come from the seeded `sim.rng`. Test (production build in Chrome; synthetic `requestAnimationFrame` timestamps fed into the real `GameEngine.frame()`; the same 34-event input script — sprint, jump, slide, mouse look, aim, automatic fire, strafe, backpedal, reload, weapon swap, three scattergun shots, ability, item, swap back, jump — applied at fixed-step boundaries): after 440 steps (7.33 s of game time, 6 hits, 1 knockout) the complete simulation state (player, dummies, camera, pads, RNG, feed) is identical at 30, 60, 75, 120 and 144 Hz. At 60 Hz the accumulator delivered the 440 steps unevenly (79 frames with no step and 79 with two), and 144 Hz rendered 1,057 frames for the same 440 steps; the outcome did not change. When more than 5 catch-up steps are owed in one frame (below about 12 fps) the engine drops the leftover time on purpose, so the game slows down instead of spiralling. There are no bots in M0, so bot decisions are not part of this test. Presentation systems (animation mixer, camera smoothing, audio) read real frame time; they do not feed back into the simulation.
 
 Quality presets (unchanged):
 
@@ -160,15 +164,17 @@ The arena and the Three.js scene load after **Deploy**, while the loadout stays 
 
 | Asset | M0 | Run 1.5 (primitive operative) | Now (GLB operative) |
 |---|---|---|---|
-| Initial JS (`index-*.js`) | 1,001.42 kB | 398.54 kB (gzip 125.00 kB) | 398.54 kB (gzip 125.00 kB) |
+| Initial JS (`index-*.js`) | 1,001.42 kB | 398.54 kB (gzip 125.00 kB) | 398.61 kB (gzip 125.02 kB) |
 | Three.js (`three-*.js`, async) | — | 548.94 kB (gzip 141.92 kB) | 671.71 kB (gzip 175.87 kB) |
-| Arena scene (`Arena-*.js`, async) | — | 130.38 kB (gzip 42.90 kB) | 130.81 kB (gzip 43.02 kB) |
+| Arena scene (`Arena-*.js`, async) | — | 130.38 kB (gzip 42.90 kB) | 130.83 kB (gzip 43.04 kB) |
 | Operative (`operative-*.js`, async) | — | 44.17 kB (gzip 14.73 kB) | 73.70 kB (gzip 22.59 kB) |
 | Inspect preview (`inspectScene-*.js`, lazy) | — | 3.21 kB (gzip 1.59 kB) | 3.30 kB (gzip 1.65 kB) |
-| CSS (`index-*.css`) | 44.54 kB | 47.64 kB (gzip 9.02 kB) | 47.64 kB (gzip 9.02 kB) |
+| CSS (`index-*.css`) | 44.54 kB | 47.64 kB (gzip 9.02 kB) | 53.03 kB (gzip 10.04 kB) |
 | Operative GLBs (`assets/operative-<key>-<hash>.glb`, static) | — | — | 4 files, 464–467 KB each (1.86 MB total; 1.66–1.69 MB each raw) |
 
-The initial JS chunk is unchanged at 398.54 kB. The async `three` chunk grew by 122.77 kB because GLTFLoader, SkeletonUtils and the meshopt decoder now ship with it; the loadout shell still paints without it and the inspect stage fills in when the chunk and the selected GLB arrive. The async operative chunk grew by 29.53 kB for the GLB rig and loader; the geometry, material and FX builders both rigs share now live once in `operativeFx.ts` (−4.82 kB). The four GLBs are not JS: Vite emits them as content-hashed files under `assets/` (for example `assets/operative-grump-<hash>.glb`), so `vercel.json` gives them the immutable header and a new model file always gets a new name. Vite still prints its usual size warning for the async `three` chunk only; it does not block loadout paint.
+The initial JS chunk is unchanged at 398.54 kB (398.61 kB after the rename). The CSS chunk grew by 5.39 kB (1.02 kB gzip) for the compact short-landscape layouts in `loadout.css` and `pause.css`. The async `three` chunk grew by 122.77 kB because GLTFLoader, SkeletonUtils and the meshopt decoder now ship with it; the loadout shell still paints without it and the inspect stage fills in when the chunk and the selected GLB arrive. The async operative chunk grew by 29.53 kB for the GLB rig and loader; the geometry, material and FX builders both rigs share now live once in `operativeFx.ts` (−4.82 kB). The four GLBs are not JS: Vite emits them as content-hashed files under `assets/` (for example `assets/operative-grump-<hash>.glb`), so `vercel.json` gives them the immutable header and a new model file always gets a new name. Vite still prints its usual size warning for the async `three` chunk only; it does not block loadout paint.
+
+**Load time and initial download** (production build behind a local gzip server, cold cache, headless Chrome on an Apple M6, 1366×768, median of 3 cold runs): the loadout screen is interactive — shell rendered, Deploy enabled, web fonts loaded — **55 ms** after navigation start (runs: 55, 55, 54 ms). At that point **243 kB** has been transferred over 7 requests: the HTML (0.9 kB), the initial JS (125 kB gzip), the CSS (10 kB gzip), three font subsets (105 kB: Instrument Sans, Playfair Display 700 italic, Caveat) and the small inspect-preview chunk (1.9 kB). About one second later the loadout has settled at **952 kB over 11 requests**: the rest is the selected candidate's GLB (467 kB, binary and not gzipped), Three.js (176 kB gzip), the operative rig chunk (23 kB gzip) and the arena chunk (43 kB gzip), which the loadout prefetches after 900 ms of idle time. Lazy loading in place: the arena (Three.js, engine, audio, arena scene) is a separate chunk fetched only on Deploy or during that idle window; the inspect preview is its own chunk; only the selected candidate's GLB is fetched for the stage or the arena, and the other three load only when picked. These numbers are loopback-only and exclude real-network latency.
 
 ## Project layout
 
@@ -210,7 +216,8 @@ Built with TypeScript, React 19, Three.js and Vite.
 - **No distance fog on Low or Medium** (High only, as before).
 - **Audio was checked by measurement, not by ear.** The offline probe and the live play log prove every sound renders with usable level and that the controls work; they cannot judge whether the mix sounds good. World sounds are positional by distance only (no stereo panning). Music is deliberately absent.
 - **Meme effects are bounded but simple.** Speech bubbles are a single instanced pool; the sleepy cloud affects dummies only; the laser eyes and shield are visual (the mic cone and filibuster push move dummies; the sleepy grenade makes them nap). Held items are single-use and the slot starts empty.
-- **Tested on desktop Chrome on macOS only.**
+- **Tested on desktop Chrome on macOS only.** The 800×450 layout was checked in a normal tab, not inside the CrazyGames iframe. No bots, difficulty select, results screen, district pressure, respawn waves or bot abilities exist in this build (M0 is a field test against target dummies).
+- **Tiny viewports.** The arena HUD keeps its desktop size at every resolution, so below 800×450 it covers more of the view. Menus use the compact layout in landscape from 800 px wide and up to 640 px tall; narrower windows and portrait screens use the stacked layout, which scrolls, and windows taller than 640 px use the full-size layout. At 800×450 the loadout has only 8 px of vertical slack, so heights below 450 px in the compact range are not supported (the 450 px minimum matches the portal size).
 
 ## License
 

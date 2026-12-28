@@ -231,7 +231,7 @@ export function Hud() {
   const partyLetter = hud.team === "red" ? "R" : "D";
 
   return (
-    <div className="hud" role="region" aria-label="Match HUD">
+    <div className="hud" role="region" aria-label="Presidential Royale match HUD">
       <div className="hud-topleft">
         <div className="hud-panel hud-location">
           <p className="hud-loc-head">

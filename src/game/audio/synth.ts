@@ -1,5 +1,5 @@
 /**
- * Synthesized sound library for Republicans vs Democrats.
+ * Synthesized sound library for Presidential Royale.
  *
  * Every sound is built in code from oscillators, filtered noise buffers and envelopes.
  * No samples, no music, no voice imitation and no words. Each `play` function schedules

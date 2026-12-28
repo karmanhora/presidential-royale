@@ -48,16 +48,31 @@
   color: var(--red);
 }
 
+.logo-red + .logo-blue {
+  margin-left: 0.2em;
+}
+
 .logo-blue {
   color: var(--blue);
 }
 
-.logo-vs {
-  margin: 0 0.2em 0 0.16em;
+.masthead-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  min-width: 0;
+}
+
+.logo-tagline {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 600;
+  font-size: clamp(16px, 1.3vw, 20px);
+  line-height: 1;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
   color: var(--label-ink);
-  font-size: 0.48em;
-  font-weight: 500;
-  letter-spacing: 0;
 }
 
 .mode-tabs {
@@ -1129,5 +1144,397 @@
 
   .loadout-footer {
     flex-wrap: wrap;
+  }
+}
+
+/* ---------- Compact landscape layout for short viewports (portal size 800×450 up to 640 px tall) ---------- */
+
+@media (orientation: landscape) and (min-width: 800px) and (max-height: 640px) {
+  .loadout-shell {
+    gap: 4px;
+    height: 100dvh;
+    padding: 6px 12px;
+    overflow: hidden;
+  }
+
+  .loadout-header {
+    align-items: center;
+    gap: 12px;
+  }
+
+  .masthead {
+    gap: 3px;
+  }
+
+  .logo {
+    font-size: 24px;
+  }
+
+  .masthead-row {
+    gap: 6px 10px;
+  }
+
+  .logo-tagline {
+    font-size: 13px;
+  }
+
+  .mode-tabs {
+    gap: 5px;
+  }
+
+  .mode-tab {
+    gap: 5px;
+    height: 24px;
+    padding: 0 10px;
+    font-size: 10px;
+    letter-spacing: 0.1em;
+  }
+
+  .mode-tab.is-locked svg {
+    width: 10px;
+    height: 10px;
+  }
+
+  .mode-later {
+    padding-left: 5px;
+    font-size: 10px;
+  }
+
+  .representing {
+    gap: 8px;
+  }
+
+  .representing-copy {
+    gap: 0;
+  }
+
+  .representing .micro-label {
+    font-size: 10px;
+  }
+
+  .representing-name {
+    font-size: 17px;
+  }
+
+  .representing-meta {
+    gap: 2px 4px;
+    font-size: 10px;
+    line-height: 1.2;
+  }
+
+  .representing-meta .party-chip {
+    width: 15px;
+    height: 15px;
+    font-size: 8.5px;
+  }
+
+  .representing-note {
+    display: none;
+  }
+
+  .badge-pin {
+    width: 40px;
+    height: 40px;
+    margin: 1px 1px 1px 0;
+    box-shadow:
+      0 0 0 2px var(--card),
+      0 0 0 3.5px var(--team-deep);
+  }
+
+  .badge-pin span {
+    font-size: 18px;
+  }
+
+  .loadout-body {
+    grid-template-columns: minmax(0, 0.4fr) minmax(0, 0.6fr);
+    gap: 12px;
+  }
+
+  .loadout-column {
+    justify-content: flex-start;
+    gap: 4px;
+  }
+
+  .loadout-section {
+    gap: 1px;
+  }
+
+  .section-head {
+    gap: 6px;
+  }
+
+  .section-no {
+    font-size: 13px;
+  }
+
+  .section-head h2 {
+    font-size: 16px;
+  }
+
+  .president-grid {
+    gap: 4px;
+  }
+
+  .president-card {
+    min-height: 42px;
+    padding: 2px 8px 2px 10px;
+    border-radius: 6px;
+  }
+
+  .president-card-top {
+    margin-bottom: 0;
+  }
+
+  .president-card .party-chip {
+    width: 14px;
+    height: 14px;
+    font-size: 8px;
+  }
+
+  .president-check {
+    width: 13px;
+    height: 13px;
+  }
+
+  .president-check svg {
+    width: 9px;
+    height: 9px;
+  }
+
+  .president-name {
+    font-size: 14.5px;
+    line-height: 1.05;
+  }
+
+  .president-slogan {
+    font-size: 10px;
+    letter-spacing: 0.02em;
+    line-height: 1.15;
+  }
+
+  .class-tab {
+    padding: 4px 2px;
+    font-size: 10.5px;
+    letter-spacing: 0.06em;
+  }
+
+  .class-note {
+    font-size: 10.5px;
+    line-height: 1.2;
+  }
+
+  .weapon-card {
+    gap: 3px;
+    padding: 4px 10px;
+    border-radius: 6px;
+  }
+
+  .weapon-name {
+    margin-top: 0;
+    font-size: 16px;
+    line-height: 1.05;
+  }
+
+  .weapon-kicker {
+    margin-top: 0;
+    font-size: 10.5px;
+    line-height: 1.2;
+  }
+
+  .stat-bars--compact {
+    gap: 2px 6px;
+    padding-top: 3px;
+  }
+
+  .stat-row {
+    gap: 4px;
+  }
+
+  .stat-row dt,
+  .stat-value {
+    font-size: 10px;
+  }
+
+  .stat-value {
+    min-width: 20px;
+  }
+
+  .stat-dashes {
+    gap: 1px;
+    transform: none;
+  }
+
+  .stat-dash {
+    width: 4px;
+    height: 6px;
+  }
+
+  .weapon-secondary {
+    gap: 6px;
+    padding-top: 3px;
+    font-size: 10.5px;
+    line-height: 1.2;
+  }
+
+  .weapon-secondary strong {
+    font-size: 13px;
+    line-height: 1.15;
+  }
+
+  .secondary-detail {
+    font-size: 10px;
+    letter-spacing: 0.02em;
+  }
+
+  .slot-chip {
+    width: 16px;
+    height: 16px;
+    font-size: 9px;
+  }
+
+  .inspect-stage {
+    order: 0;
+    min-height: 0;
+    border-radius: 8px;
+  }
+
+  .stage-watermark {
+    top: 12px;
+    font-size: 76px;
+  }
+
+  .stage-disc {
+    top: 50%;
+    width: min(68%, 230px);
+  }
+
+  .stage-ring {
+    top: 50%;
+    width: min(80%, 268px);
+  }
+
+  .stage-topline {
+    top: 8px;
+    right: 12px;
+    left: 12px;
+    gap: 8px;
+  }
+
+  .stage-class {
+    gap: 5px;
+    font-size: 14px;
+  }
+
+  .stage-class span {
+    font-size: 10px;
+    letter-spacing: 0.1em;
+  }
+
+  .stage-party {
+    gap: 5px;
+    font-size: 10px;
+    letter-spacing: 0.05em;
+  }
+
+  .stage-party .party-chip {
+    width: 14px;
+    height: 14px;
+    font-size: 8px;
+  }
+
+  .stage-nameplate {
+    right: 12px;
+    bottom: 28px;
+    left: 12px;
+  }
+
+  .stage-name {
+    font-size: 22px;
+  }
+
+  .stage-slogan {
+    margin-top: 1px;
+    font-size: 10px;
+    letter-spacing: 0.06em;
+    line-height: 1.25;
+  }
+
+  .stage-note {
+    margin-top: 1px;
+    max-width: 64ch;
+    font-size: 10.5px;
+    line-height: 1.25;
+  }
+
+  .stage-inspect-hint {
+    bottom: 7px;
+    gap: 5px;
+    font-size: 10px;
+    letter-spacing: 0.08em;
+  }
+
+  .stage-inspect-hint svg {
+    width: 12px;
+    height: 12px;
+  }
+
+  .stage-keys .keycap {
+    min-width: 18px;
+    height: 16px;
+    padding: 0 3px;
+    border-radius: 4px;
+    font-size: 10px;
+  }
+
+  .loadout-footer {
+    align-items: flex-end;
+    flex-wrap: nowrap;
+    gap: 12px;
+    padding-top: 4px;
+  }
+
+  .footer-left {
+    gap: 3px;
+  }
+
+  .control-legend {
+    gap: 2px 8px;
+  }
+
+  .legend-item {
+    gap: 3px;
+    font-size: 10px;
+  }
+
+  .legend-item .keycap {
+    height: 16px;
+    min-width: 16px;
+    padding: 0 3px;
+    border-radius: 4px;
+    font-size: 10px;
+  }
+
+  .parody-disclaimer {
+    font-size: 10px;
+    line-height: 1.25;
+  }
+
+  .deploy-button {
+    gap: 12px;
+    min-width: 172px;
+    height: 46px;
+    padding: 0 5px 0 16px;
+    box-shadow: 3px 3px 0 var(--ink);
+  }
+
+  .deploy-button-label {
+    font-size: 23px;
+  }
+
+  .deploy-enter {
+    height: 28px;
+    padding: 0 8px;
+    border-radius: 6px;
+    font-size: 10px;
   }
 }

@@ -244,35 +244,37 @@ export function LoadoutScreen({
     <div className={shellClass}>
       <header className="loadout-header">
         <div className="masthead">
-          <h1 className="logo" aria-label="Republicans vs Democrats">
-            <span className="logo-red">Republicans</span>
-            <span className="logo-vs">vs</span>
-            <span className="logo-blue">Democrats</span>
+          <h1 className="logo" aria-label="Presidential Royale">
+            <span className="logo-red">Presidential</span>
+            <span className="logo-blue">Royale</span>
           </h1>
-          <div className="mode-tabs" role="tablist" aria-label="Game mode">
-            <button
-              type="button"
-              role="tab"
-              aria-selected="true"
-              className="mode-tab is-selected"
-              onClick={() => undefined}
-            >
-              Skirmish
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected="false"
-              aria-disabled="true"
-              tabIndex={-1}
-              className="mode-tab is-locked"
-              title="Campaign mode is not part of M0"
-              onClick={(event) => event.preventDefault()}
-            >
-              <LockIcon />
-              Campaign
-              <span className="mode-later">Later</span>
-            </button>
+          <div className="masthead-row">
+            <p className="logo-tagline">First to 270.</p>
+            <div className="mode-tabs" role="tablist" aria-label="Game mode">
+              <button
+                type="button"
+                role="tab"
+                aria-selected="true"
+                className="mode-tab is-selected"
+                onClick={() => undefined}
+              >
+                Skirmish
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected="false"
+                aria-disabled="true"
+                tabIndex={-1}
+                className="mode-tab is-locked"
+                title="Campaign mode is not part of M0"
+                onClick={(event) => event.preventDefault()}
+              >
+                <LockIcon />
+                Campaign
+                <span className="mode-later">Later</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -496,7 +498,7 @@ export function LoadoutScreen({
       {deploying && (
         <div className="deploy-wipe" aria-hidden="true">
           <div className="deploy-wipe-inner">
-            <p className="deploy-wipe-kicker">FIELD TEST / M0</p>
+            <p className="deploy-wipe-kicker">PRESIDENTIAL ROYALE</p>
             <p className="deploy-wipe-title">Maple Heights</p>
           </div>
         </div>
