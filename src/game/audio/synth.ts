@@ -83,7 +83,16 @@ export type SfxName =
   | "railClatter"
   | "specialOrator"
   | "crowdOoh"
-  | "powerPickup";
+  | "powerPickup"
+  // Phase 3: emote wheel, shop and campaign economy.
+  | "emotePop"
+  | "capture"
+  | "uiBuy"
+  | "uiStamp"
+  | "uiDeny"
+  | "uiEquip"
+  | "uiLegendary"
+  | "levelUp";
 
 export const SOUND_NAMES: readonly SfxName[] = [
   "rifle",
@@ -153,6 +162,14 @@ export const SOUND_NAMES: readonly SfxName[] = [
   "specialOrator",
   "crowdOoh",
   "powerPickup",
+  "emotePop",
+  "capture",
+  "uiBuy",
+  "uiStamp",
+  "uiDeny",
+  "uiEquip",
+  "uiLegendary",
+  "levelUp",
 ];
 
 export interface SfxOptions {
@@ -1351,6 +1368,122 @@ export const SOUND_DEFS: Record<SfxName, SoundDef> = {
       // Short collective "oooh" from the ring: one falling formant swell, no words.
       crowd(ctx, dest, at, 0.32 * g, 0.78, 310, 0.95);
       noise(ctx, dest, at, { dur: 0.5, gain: 0.08 * g, attack: 0.08, hold: 0.1, filter: { type: "bandpass", f0: 620, f1: 420, q: 2.8 } });
+    },
+  },
+
+  // --- Phase 3: emote wheel, district capture, shop and levels -----------------
+
+  emotePop: {
+    throttleMs: 40,
+    play(ctx, dest, at, opts) {
+      const g = (opts.gain ?? 1) * (opts.pitch ?? 1);
+      // Wheel pick: a soft rubber pop with a small upward blip.
+      tone(ctx, dest, at, { type: "triangle", f0: 410, f1: 760, dur: 0.09, gain: 0.14 * g, attack: 0.004 });
+      noise(ctx, dest, at, { dur: 0.03, gain: 0.05 * g, filter: { type: "bandpass", f0: 1700, q: 1.2 } });
+      bell(ctx, dest, at + 0.05, 880 * (0.9 + 0.2 * (opts.pitch ?? 1)), 0.06 * g, 0.22, 0.8);
+    },
+  },
+
+  capture: {
+    throttleMs: 500,
+    play(ctx, dest, at, opts) {
+      const g = (opts.gain ?? 1) * 0.9;
+      // Two-note brass call, a stamp thud and a quick crowd swell: district flips to you.
+      brass(ctx, dest, at, 392, 0.16, 0.17 * g, 1500);
+      brass(ctx, dest, at + 0.14, 523.25, 0.34, 0.19 * g, 1800);
+      bell(ctx, dest, at + 0.14, 1046.5, 0.07 * g, 0.5);
+      kick(ctx, dest, at + 0.14, 0.34 * g, 130, 52, 0.16);
+      crowd(ctx, dest, at + 0.16, 0.16 * g, 0.7, 320, 1.05);
+    },
+  },
+
+  uiBuy: {
+    throttleMs: 120,
+    play(ctx, dest, at, opts) {
+      const g = (opts.gain ?? 1) * 0.9;
+      // Cash register: two bright dings, a drawer rattle and a few coin ticks.
+      bell(ctx, dest, at, 1568, 0.16 * g, 0.34, 1.2);
+      bell(ctx, dest, at + 0.085, 2093, 0.15 * g, 0.42, 1.3);
+      noise(ctx, dest, at + 0.02, { dur: 0.12, gain: 0.08 * g, attack: 0.004, filter: { type: "bandpass", f0: 900, f1: 2400, q: 0.9 } });
+      kick(ctx, dest, at + 0.1, 0.22 * g, 150, 70, 0.1);
+      for (let i = 0; i < 4; i++) {
+        const f = 3100 + i * 420;
+        tone(ctx, dest, at + 0.16 + i * 0.035, { f0: f, f1: f * 1.06, dur: 0.08, gain: 0.045 * g, attack: 0.002 });
+      }
+    },
+  },
+
+  uiStamp: {
+    throttleMs: 80,
+    play(ctx, dest, at, opts) {
+      const g = (opts.gain ?? 1) * 0.9;
+      // Rubber stamp on paper: a papery slap first, then a low desk thud.
+      noise(ctx, dest, at, { dur: 0.07, gain: 0.16 * g, filter: { type: "bandpass", f0: 1900, f1: 700, q: 0.8 } });
+      kick(ctx, dest, at + 0.012, 0.42 * g, 110, 46, 0.16);
+      tone(ctx, dest, at + 0.01, { type: "triangle", f0: 150, f1: 84, dur: 0.13, gain: 0.16 * g, attack: 0.003 });
+    },
+  },
+
+  uiDeny: {
+    throttleMs: 160,
+    play(ctx, dest, at, opts) {
+      const g = (opts.gain ?? 1) * 0.8;
+      // Not enough Campaign Cash: two dull low buzzes.
+      for (let i = 0; i < 2; i++) {
+        tone(ctx, dest, at + i * 0.13, {
+          type: "square",
+          f0: 131 + i * 8,
+          dur: 0.1,
+          gain: 0.085 * g,
+          attack: 0.006,
+          hold: 0.05,
+          filter: { type: "lowpass", f0: 700, q: 0.8 },
+        });
+      }
+    },
+  },
+
+  uiEquip: {
+    throttleMs: 60,
+    play(ctx, dest, at, opts) {
+      const g = (opts.gain ?? 1) * 0.9;
+      // Pin-back snap: two tiny mechanical clicks and a settled tick.
+      noise(ctx, dest, at, { dur: 0.028, gain: 0.14 * g, filter: { type: "bandpass", f0: 2600, q: 1.4 } });
+      noise(ctx, dest, at + 0.045, { dur: 0.03, gain: 0.1 * g, filter: { type: "bandpass", f0: 1700, q: 1.6 } });
+      tone(ctx, dest, at + 0.045, { type: "triangle", f0: 700, f1: 560, dur: 0.06, gain: 0.06 * g });
+    },
+  },
+
+  uiLegendary: {
+    throttleMs: 400,
+    play(ctx, dest, at, opts) {
+      const g = (opts.gain ?? 1) * 0.9;
+      // Legendary pull: a bright bell flourish over a rising crowd cheer.
+      const notes = [72, 76, 79, 84];
+      notes.forEach((m, i) => bell(ctx, dest, at + i * 0.075, 440 * Math.pow(2, (m - 69) / 12), 0.09 * g, 0.5, 1.2));
+      crowd(ctx, dest, at + 0.05, 0.46 * g, 1.25, 340, 1.15);
+      noise(ctx, dest, at + 0.1, { dur: 1.0, gain: 0.1 * g, attack: 0.12, hold: 0.3, filter: { type: "highpass", f0: 3000, q: 0.6 } });
+    },
+  },
+
+  levelUp: {
+    throttleMs: 500,
+    play(ctx, dest, at, opts) {
+      const g = (opts.gain ?? 1) * 0.9;
+      // Approval jumps: a rising brass fanfare, sparkle bells and a confetti pop.
+      const call: Array<[number, number, number]> = [
+        [392.0, 0, 0.16],
+        [493.88, 0.13, 0.16],
+        [587.33, 0.26, 0.18],
+        [783.99, 0.42, 0.5],
+      ];
+      for (const [f, dt, dur] of call) {
+        brass(ctx, dest, at + dt, f, dur, 0.17 * g, 1800);
+        brass(ctx, dest, at + dt, f * 1.5, dur, 0.065 * g, 2200);
+      }
+      [84, 88, 91, 96].forEach((m, i) => bell(ctx, dest, at + 0.44 + i * 0.06, 440 * Math.pow(2, (m - 69) / 12), 0.06 * g, 0.5, 1.1));
+      noise(ctx, dest, at + 0.42, { dur: 0.3, gain: 0.1 * g, filter: { type: "bandpass", f0: 2200, f1: 700, q: 0.7 } });
+      crowd(ctx, dest, at + 0.46, 0.3 * g, 1.0, 330, 1.1);
     },
   },
 };

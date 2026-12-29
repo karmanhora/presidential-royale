@@ -12,10 +12,23 @@ import {
   playSfx,
   playWorldSfx,
   startAmbience,
+  startEmoteMusic,
   stopAmbience,
+  stopEmoteMusic,
   updateAmbienceListener,
   type AudioDebug,
 } from "./audio/audio";
+import { emoteById, emoteBySlot, type EmoteId } from "../data/emotes";
+import { levelFromXp } from "../data/economy";
+import { equipItem, getLastMatch, getProfile, ownsItem, recordMatch, type MatchSummary } from "../state/profile";
+import {
+  consumeWheelPickRequest,
+  getEmoteWheel,
+  resetEmoteWheel,
+  setEmoteWheel,
+  wheelSlotForVector,
+} from "../state/emoteWheel";
+import { pushLevelUp } from "../state/levelUp";
 import type { GameMap } from "./maps/types";
 import type { BannerKind, MemeItemId, TauntId } from "./meme";
 import type { BotMode, FeedEntry, SimulationInput } from "./types";
@@ -29,6 +42,8 @@ import {
   FIXED_DT,
   createSimulation,
   currentWeapon,
+  debugDamageBot,
+  debugDamagePlayer,
   setBaseFov,
   stepSimulation,
 } from "./simulation";
@@ -120,6 +135,14 @@ export interface EngineDebugStats {
   bannerTimer: number;
   feed: FeedEntry[];
   knockoutCount: number;
+  /** Emote wheel, district captures and match payout diagnostics. */
+  emote: { id: EmoteId | null; timer: number; cooldown: number; serial: number; clip: string };
+  captures: number;
+  memeKos: number;
+  captureFlash: { district: string; timer: number; serial: number } | null;
+  botReact: { text: string; timer: number } | null;
+  wheel: { open: boolean; highlight: number };
+  lastMatch: MatchSummary | null;
   /** Run 2.0 1v1 match state: scores, winner and the player's knockout / respawn state. */
   match: {
     redScore: number;
@@ -189,6 +212,10 @@ export class GameEngine {
   private readonly renderer: Renderer;
   private readonly callbacks: EngineCallbacks;
   private wasMatchOver = false;
+  /** Emote picked on the wheel; handed to the next fixed simulation step. */
+  private queuedEmote: EmoteId | null = null;
+  /** Serial of the emote whose beat is playing through the emote music channel (-1 = silent). */
+  private emoteMusicSerial = -1;
 
   private paused = false;
   private raf = 0;
@@ -222,7 +249,12 @@ export class GameEngine {
     this.input = new InputController(canvas);
     // The arena starts unpaused, so input must start enabled before the first setPaused() call.
     this.input.setEnabled(true);
-    this.renderer = new Renderer(canvas, loadout.politician, settings.quality, map);
+    // Equipped cosmetics ride into the arena: suit, tie, weapon skin, banner, level title.
+    const profileNow = getProfile();
+    this.renderer = new Renderer(canvas, loadout.politician, settings.quality, map, {
+      equipped: profileNow.equipped,
+      title: levelFromXp(profileNow.xp).title,
+    });
     this.renderStats = this.renderer.getStats();
 
     this.applySettings(settings);
@@ -337,10 +369,17 @@ export class GameEngine {
     // and only starts hitscan rays at the operative's eye (see SimulationState.aimFromEye).
     this.sim.aimFromEye = this.renderer.isFirstPerson();
 
+    // Emote wheel: T toggles it, number keys or a click pick a wedge, movement closes it.
+    this.handleEmoteWheel();
+
     this.accumulator += realDt;
     let steps = 0;
     while (this.accumulator >= FIXED_DT && steps < 5) {
       const stepInput = this.input.buildStepInput();
+      if (this.queuedEmote !== null) {
+        stepInput.emotePressed = this.queuedEmote;
+        this.queuedEmote = null;
+      }
       stepSimulation(this.sim, stepInput, FIXED_DT);
       for (const event of this.sim.events) {
         if (event.type === "hitmarker") {
@@ -348,6 +387,16 @@ export class GameEngine {
           pulseHit(event.kind);
           playSfx("hitTick", { gain: event.kind === "knockout" ? 1.3 : 1 });
           this.callbacks.onHit?.(event.kind);
+        } else if (event.type === "emote") {
+          // Paired beat for the clip: bots and spectators near the player hear it too.
+          const def = emoteById(event.id);
+          if (def) {
+            const pl = this.sim.player;
+            startEmoteMusic(def.bpm, def.groove, def.duration, event.x, event.z, pl.x, pl.z);
+            this.emoteMusicSerial = pl.emoteSerial;
+            if (def.rarity === "legendary") playSfx("uiLegendary");
+          }
+          this.renderer.onSimEvent(event);
         } else if (event.type === "sfx") {
           // World cues fade with distance from the player; player cues stay centred.
           if (event.x !== undefined && event.z !== undefined) {
@@ -367,6 +416,15 @@ export class GameEngine {
       this.accumulator = 0;
     }
 
+    // The emote beat stops the moment the emote ends, is cancelled, or the round is over.
+    if (this.emoteMusicSerial !== -1) {
+      const pl = this.sim.player;
+      if (pl.emote === null || pl.dead || this.sim.matchOver) {
+        stopEmoteMusic();
+        this.emoteMusicSerial = -1;
+      }
+    }
+
     // B toggles first-person / third-person. Presentation only: the simulation never sees it.
     if (this.input.consumeViewToggle()) {
       this.renderer.toggleView();
@@ -375,9 +433,17 @@ export class GameEngine {
       this.needsRender = true;
     }
 
-    // Run 2.0: when the match ends, release the mouse once so the win/lose screen is clickable.
+    // Run 2.0: when the match ends, pay out Campaign Cash + XP + pass progress and release the
+    // mouse once so the win/lose screen is clickable.
     if (this.sim.matchOver && !this.wasMatchOver) {
       this.wasMatchOver = true;
+      this.settleMatch();
+      if (this.input.isWheelOpen()) this.input.setWheelOpen(false);
+      resetEmoteWheel();
+      if (this.emoteMusicSerial !== -1) {
+        stopEmoteMusic();
+        this.emoteMusicSerial = -1;
+      }
       if (document.pointerLockElement === this.canvas) {
         try {
           document.exitPointerLock();
@@ -405,8 +471,98 @@ export class GameEngine {
     }
   };
 
+  /**
+   * Emote wheel (T). The wheel state lives in the emoteWheel store so the HUD can draw it every
+   * frame; picks are owned emotes only (locked wedges buzz), then queued for the next sim step.
+   */
+  private handleEmoteWheel(): void {
+    const input = this.input;
+    if (input.consumeWheelToggle()) {
+      const wantOpen = !input.isWheelOpen();
+      if (wantOpen && (this.sim.matchOver || this.sim.player.dead)) {
+        input.setWheelOpen(false);
+        resetEmoteWheel();
+      } else {
+        input.setWheelOpen(wantOpen);
+        if (wantOpen) {
+          const equipped = getProfile().equipped.emote;
+          let highlight = 2;
+          for (let slot = 1; slot <= 8; slot++) {
+            if (emoteBySlot(slot)?.id === equipped) {
+              highlight = slot;
+              break;
+            }
+          }
+          setEmoteWheel({ open: true, highlight });
+          playSfx("emotePop");
+        } else {
+          resetEmoteWheel();
+        }
+      }
+    }
+    if (!input.isWheelOpen()) {
+      // Drop stale picks/closes while the wheel is shut (including DOM wedge clicks).
+      input.consumeWheelPick();
+      input.consumeWheelMotion();
+      consumeWheelPickRequest();
+      return;
+    }
+    const motion = input.consumeWheelMotion();
+    if (motion.dx !== 0 || motion.dy !== 0) {
+      const slot = wheelSlotForVector(motion.dx, motion.dy);
+      if (slot !== null && slot !== getEmoteWheel().highlight) {
+        setEmoteWheel({ highlight: slot });
+        playSfx("uiHover");
+      }
+    }
+    const pick = input.consumeWheelPick();
+    const requested = consumeWheelPickRequest();
+    const pickedSlot = pick.slot ?? requested;
+    if (pickedSlot !== null || pick.click) {
+      const slot = pickedSlot ?? getEmoteWheel().highlight;
+      const def = emoteBySlot(slot);
+      input.setWheelOpen(false);
+      resetEmoteWheel();
+      if (def) {
+        if (ownsItem(getProfile(), def.id)) {
+          this.queuedEmote = def.id;
+          // Picking a wedge also equips it, so the next T press starts from that wedge.
+          if (getProfile().equipped.emote !== def.id) equipItem(def.id);
+        } else {
+          playSfx("uiDeny");
+        }
+      }
+    } else if (pick.close) {
+      input.setWheelOpen(false);
+      resetEmoteWheel();
+    }
+  }
+
+  /** One payout per finished match: Campaign Cash, XP, level-ups and Campaign Trail Pass tiers. */
+  private settleMatch(): void {
+    const me = this.sim.team;
+    const summary = recordMatch({
+      won: this.sim.winner === me,
+      kos: this.sim.score[me],
+      memeKos: this.sim.memeKos,
+      captures: this.sim.captures,
+      dailyFirst: true,
+    });
+    if (summary.levelAfter > summary.levelBefore) {
+      pushLevelUp(summary.levelAfter, summary.titleAfter, summary.titleUnlocked);
+      playSfx("levelUp");
+    }
+  }
+
   /** Run 2.0 Play Again: a fresh simulation (0-0, full timers, both back at HQ) and a re-lock. */
   restartMatch(): void {
+    this.queuedEmote = null;
+    if (this.emoteMusicSerial !== -1) {
+      stopEmoteMusic();
+      this.emoteMusicSerial = -1;
+    }
+    if (this.input.isWheelOpen()) this.input.setWheelOpen(false);
+    resetEmoteWheel();
     this.sim = createSimulation(this.loadout, this.sim.baseFov, this.map);
     this.sim.aimFromEye = this.renderer.isFirstPerson();
     this.wasMatchOver = false;
@@ -519,6 +675,27 @@ export class GameEngine {
       bannerTimer: this.sim.banner ? Number(this.sim.banner.timer.toFixed(2)) : 0,
       feed: this.sim.feed,
       knockoutCount: this.sim.knockoutCount,
+      emote: {
+        id: p.emote,
+        timer: Number(p.emoteTimer.toFixed(2)),
+        cooldown: Number(p.emoteCooldown.toFixed(2)),
+        serial: p.emoteSerial,
+        clip: this.renderer.getCharacterDebugStats().emote,
+      },
+      captures: this.sim.captures,
+      memeKos: this.sim.memeKos,
+      captureFlash: this.sim.captureFlash
+        ? {
+            district: this.sim.captureFlash.label,
+            timer: Number(this.sim.captureFlash.timer.toFixed(2)),
+            serial: this.sim.captureFlash.serial,
+          }
+        : null,
+      botReact: this.sim.botReact
+        ? { text: this.sim.botReact.text, timer: Number(this.sim.botReact.timer.toFixed(2)) }
+        : null,
+      wheel: { open: getEmoteWheel().open, highlight: getEmoteWheel().highlight },
+      lastMatch: getLastMatch(),
       match: {
         redScore: this.sim.score.red,
         blueScore: this.sim.score.blue,
@@ -581,6 +758,18 @@ export class GameEngine {
     };
   }
 
+  /** QA hook: apply damage to the player (checks that damage never cancels an emote). */
+  debugHurtPlayer(amount: number): void {
+    debugDamagePlayer(this.sim, amount);
+    this.needsRender = true;
+  }
+
+  /** QA hook: damage the bot through the regular damage path (meme KO bookkeeping). */
+  debugHurtBot(amount: number): void {
+    debugDamageBot(this.sim, amount);
+    this.needsRender = true;
+  }
+
   /** Presentation-only knockout preview (QA and M1 hook). Plays the clip once and holds it. */
   debugPlayKnockout(): boolean {
     return this.renderer.debugPlayKnockout();
@@ -627,6 +816,8 @@ export class GameEngine {
       }
     }
     stopAmbience();
+    stopEmoteMusic();
+    resetEmoteWheel();
     this.renderer.dispose();
   }
 }

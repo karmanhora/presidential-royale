@@ -1,5 +1,8 @@
 import * as THREE from "three";
 import type { Politician, Team } from "../../data/roster";
+import { emoteById } from "../../data/emotes";
+import { applyOperativeCosmetics, skinGunRig, type AppliedCosmetics } from "../cosmetics/apply";
+import { attachEmoteProps, emoteClip, loadEmoteAssets, type EmoteAssets } from "./emoteClips";
 import { clamp } from "../math";
 import { slotWeaponId } from "../simulation";
 import type { PlayerState, SimulationState } from "../types";
@@ -241,7 +244,12 @@ function maskClip(clip: THREE.AnimationClip, keep: ReadonlySet<string>): THREE.A
 function applyFresnelRim(material: THREE.Material, color: THREE.Color): void {
   const standard = material as THREE.MeshStandardMaterial;
   if (!standard.isMeshStandardMaterial) return;
-  standard.onBeforeCompile = (shader) => {
+  // Chain, never replace: cosmetics (suit / tie / weapon) already hook onBeforeCompile on these
+  // materials, and overwriting the hook would drop their shader patch.
+  const previousBefore = standard.onBeforeCompile;
+  const previousKey = standard.customProgramCacheKey.call(standard);
+  standard.onBeforeCompile = (shader, renderer) => {
+    previousBefore.call(standard, shader, renderer);
     shader.uniforms.uRimColor = { value: color };
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", "#include <common>\nuniform vec3 uRimColor;")
@@ -250,7 +258,7 @@ function applyFresnelRim(material: THREE.Material, color: THREE.Color): void {
         "#include <emissivemap_fragment>\n{\n  float rimF = 1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0);\n  totalEmissiveRadiance += uRimColor * pow(rimF, 2.6);\n}",
       );
   };
-  standard.customProgramCacheKey = () => "presidential-royale-rim";
+  standard.customProgramCacheKey = () => `${previousKey}|rim`;
   standard.needsUpdate = true;
 }
 
@@ -339,6 +347,22 @@ export class GlbOperative {
   /** Presentation fade during the first-person camera dolly (1 = solid, 0 = gone). */
   private dollyFade = 1;
 
+  // Emote wheel: clips from operative-emotes.glb, hand props and the weight of the active clip.
+  private readonly cosmetics: AppliedCosmetics | null;
+  private emoteAssets: EmoteAssets | null = null;
+  private emoteClipsReady = false;
+  private readonly emoteActions = new Map<string, THREE.AnimationAction>();
+  private readonly emoteProps: THREE.Object3D[] = [];
+  private readonly emotePropMats: THREE.Material[] = [];
+  private emoteClipNow: string | null = null;
+  private emoteW = 0;
+  private emoteHideWeapon = false;
+  /** Callout bubble above the head: the emote name for the player, a reaction line for the bot. */
+  private calloutSprite!: THREE.Sprite;
+  private calloutCanvas!: HTMLCanvasElement;
+  private calloutTex!: THREE.CanvasTexture;
+  private calloutShown: string | null = null;
+
   // Presentation state.
   private bodyYaw = 0;
   private yawInit = false;
@@ -385,8 +409,14 @@ export class GlbOperative {
   private readonly boxPart = new THREE.Box3();
   private readonly projVec = new THREE.Vector3();
 
-  constructor(politician: Politician, template: OperativeTemplate, nameplate: NameplateHandle) {
+  constructor(
+    politician: Politician,
+    template: OperativeTemplate,
+    nameplate: NameplateHandle,
+    cosmetics: AppliedCosmetics | null = null,
+  ) {
     this.politician = politician;
+    this.cosmetics = cosmetics;
     this.teamWord = politician.team === "red" ? "Red" : "Blue";
     this.teamHex = TEAM_HEX[politician.team];
     this.nameplate = nameplate.sprite;
@@ -479,6 +509,7 @@ export class GlbOperative {
           if (this.disposed) return;
           const rig = buildGunRigFromTemplate(template, this.politician.team);
           rig.root.visible = false;
+          skinGunRig(rig, this.cosmetics?.weaponSkin ?? null);
           this.gunRigs.set(id, rig);
           this.weaponSocket.add(rig.root);
           this.registerRigMaterials(rig.materials);
@@ -511,10 +542,24 @@ export class GlbOperative {
     this.rifleMuzzle.add(this.flashMesh);
     this.flashMesh.visible = false;
 
+    // Equipped cosmetics (suit, tie) go on before the FX layer collects the body materials.
+    applyOperativeCosmetics(this.model, this.cosmetics, this.politician.team);
     // Meme layer props, then team colour and weapon-slot visibility.
     this.flashAnchor = this.rifleMuzzle;
     this.buildMemeFx();
     this.applyWeaponVisibility();
+
+    // Emote clips and hand props arrive from operative-emotes.glb (shared, cached fetch).
+    void loadEmoteAssets()
+      .then((assets) => {
+        if (this.disposed) return;
+        this.emoteAssets = assets;
+        const props = attachEmoteProps(assets, this.bones.RightHand, this.bones.LeftHand);
+        this.emoteProps.push(...props.objects);
+        this.emotePropMats.push(...props.materials);
+        this.emoteClipsReady = true;
+      })
+      .catch((error) => console.warn("Emote clips failed to load; the wheel falls back to the base poses.", error));
 
     // Start on the idle pose so the first rendered frame is never a bind-pose frame.
     this.enterPose("idle", 0.001);
@@ -625,6 +670,23 @@ export class GlbOperative {
     this.speechBubble.position.set(0, BUBBLE_Y, 0);
     this.fx.add(this.speechBubble);
 
+    // Callout pill above the nameplate: "♪ RALLY DANCE" on the player, a deadpan line on the bot.
+    this.calloutCanvas = document.createElement("canvas");
+    this.calloutCanvas.width = 512;
+    this.calloutCanvas.height = 96;
+    this.calloutTex = new THREE.CanvasTexture(this.calloutCanvas);
+    this.calloutTex.colorSpace = THREE.SRGBColorSpace;
+    this.ownTextures.push(this.calloutTex);
+    this.calloutSprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: this.calloutTex, transparent: true, depthWrite: false, toneMapped: false }),
+    );
+    this.calloutSprite.scale.set(1.56, 0.293, 1);
+    this.calloutSprite.position.set(0, BUBBLE_Y + 0.05, 0);
+    this.calloutSprite.renderOrder = 6;
+    this.calloutSprite.visible = false;
+    this.ownMaterials.push(this.calloutSprite.material as THREE.Material);
+    this.fx.add(this.calloutSprite);
+
     // --- Alter-Ego Laser Eyes: additive eye glows, forward beams and a soft head halo. ---
     this.laserMat = trackMat(createLaserMaterial(this.teamHex));
     this.laserHaloMat = trackMat(createLaserHaloMaterial(this.teamHex));
@@ -725,17 +787,19 @@ export class GlbOperative {
     const def = weaponById(weaponId);
     const gunId: GunModelId = def.model;
     const swinging = !this.inspectMode && this.meleeSwingOn;
+    // Two-hand emotes put the weapon away for the clip (the hand props need the hands free).
+    const emoteHidden = !this.inspectMode && this.emoteHideWeapon;
     const rig = this.gunRigs.get(gunId);
     const useBlaster = !swinging && gunId === "talking-point" && !rig;
 
     this.accentRed.visible = mine === "Red";
     this.accentBlue.visible = mine === "Blue";
-    for (const part of this.blasterParts) part.visible = useBlaster;
-    this.stripeRed.visible = mine === "Red" && useBlaster;
-    this.stripeBlue.visible = mine === "Blue" && useBlaster;
-    for (const [id, other] of this.gunRigs) other.root.visible = !swinging && id === gunId;
+    for (const part of this.blasterParts) part.visible = useBlaster && !emoteHidden;
+    this.stripeRed.visible = mine === "Red" && useBlaster && !emoteHidden;
+    this.stripeBlue.visible = mine === "Blue" && useBlaster && !emoteHidden;
+    for (const [id, other] of this.gunRigs) other.root.visible = !swinging && !emoteHidden && id === gunId;
     const skin: MeleeSkinId | null = this.inspectMode ? null : this.meleeSkinNow;
-    for (const [id, other] of this.meleeRigs) other.root.visible = swinging && id === skin;
+    for (const [id, other] of this.meleeRigs) other.root.visible = swinging && !emoteHidden && id === skin;
 
     const anchor = swinging || !rig || !rig.muzzle ? this.rifleMuzzle : rig.muzzle;
     if (this.flashMesh.parent !== anchor) anchor.add(this.flashMesh);
@@ -774,6 +838,7 @@ export class GlbOperative {
   /* --------------------------- pose machine -------------------------- */
 
   private choosePose(p: PlayerState, speed: number, aiming: boolean): PoseName {
+    if (p.emote) return "idle";
     if (p.sliding) return "slide";
     if (!p.grounded) return "jump";
     if (this.landTimer > 0 && speed < AIM_WALK_MAX_SPEED) return "land";
@@ -836,6 +901,16 @@ export class GlbOperative {
   playKnockout(): boolean {
     const acts = this.baseActions.knockout;
     this.knockout = true;
+    // A knockout interrupts any emote: clear the clip, the weight and the hand props at once.
+    for (const action of this.emoteActions.values()) action.stop();
+    this.emoteClipNow = null;
+    this.emoteW = 0;
+    for (const prop of this.emoteProps) prop.visible = false;
+    if (this.emoteHideWeapon) {
+      this.emoteHideWeapon = false;
+      this.applyWeaponVisibility();
+    }
+    this.setCallout(null);
     this.state.prev = null;
     this.state.cur = "knockout";
     this.state.blend = 1;
@@ -874,6 +949,8 @@ export class GlbOperative {
     const s = this.state;
     const ov = this.overlay;
     const ow = ov.cur ? ov.w : 0;
+    // Emote clip weight owns the whole body while it fades in and out.
+    const base = 1 - this.emoteW;
     let wCur = 0;
     let wPrev = 0;
     if (s.cur) {
@@ -887,13 +964,66 @@ export class GlbOperative {
     }
     for (const name of POSE_NAMES) {
       const acts = this.baseActions[name];
-      const w = name === s.cur ? wCur : name === s.prev ? wPrev : 0;
+      const w = (name === s.cur ? wCur : name === s.prev ? wPrev : 0) * base;
       acts.lower.setEffectiveWeight(w);
       acts.upper.setEffectiveWeight(w * (1 - ow));
     }
     for (const name of ["fire", "reload", "aim"] as const) {
-      this.overlayActions[name].setEffectiveWeight(name === ov.cur ? ow : 0);
+      this.overlayActions[name].setEffectiveWeight(name === ov.cur ? ow * base : 0);
     }
+    for (const [name, action] of this.emoteActions) {
+      action.setEffectiveWeight(name === this.emoteClipNow ? this.emoteW : 0);
+    }
+  }
+
+  /**
+   * Callout pill above the head. The player's own rig shows the active emote name ("♪ RALLY DANCE");
+   * the renderer uses the same hook on the bot rig for its deadpan reaction to a seen emote.
+   */
+  setCallout(text: string | null): void {
+    if (text === this.calloutShown) return;
+    this.calloutShown = text;
+    if (!text) {
+      this.calloutSprite.visible = false;
+      return;
+    }
+    const ctx = this.calloutCanvas.getContext("2d");
+    if (ctx) {
+      const w = this.calloutCanvas.width;
+      const h = this.calloutCanvas.height;
+      ctx.clearRect(0, 0, w, h);
+      ctx.font = '800 34px "Instrument Sans", Arial, sans-serif';
+      let size = 34;
+      const label = text;
+      while (ctx.measureText(label).width > w - 76 && size > 18) {
+        size -= 2;
+        ctx.font = `800 ${size}px "Instrument Sans", Arial, sans-serif`;
+      }
+      const textW = ctx.measureText(label).width;
+      const boxW = Math.min(w - 8, Math.max(180, textW + 68));
+      const x0 = (w - boxW) / 2;
+      ctx.beginPath();
+      const r = (h - 14) / 2;
+      ctx.moveTo(x0 + r, 7);
+      ctx.lineTo(x0 + boxW - r, 7);
+      ctx.arc(x0 + boxW - r, 7 + r, r, -Math.PI / 2, Math.PI / 2);
+      ctx.lineTo(x0 + r, h - 7);
+      ctx.arc(x0 + r, 7 + r, r, Math.PI / 2, (Math.PI * 3) / 2);
+      ctx.closePath();
+      ctx.fillStyle = "rgba(255, 253, 248, 0.96)";
+      ctx.fill();
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = "rgba(36, 20, 35, 0.35)";
+      ctx.stroke();
+      ctx.fillStyle = "#241423";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, w / 2, h / 2 + 2);
+    }
+    this.calloutTex.needsUpdate = true;
+    const aspect = Math.min(2.1, Math.max(0.9, (text.length * 0.125) + 0.5));
+    this.calloutSprite.scale.set(aspect, aspect * 0.1875, 1);
+    this.calloutSprite.visible = true;
   }
 
   /** Root-space rotation applied on top of the current clip pose (used by the prop-only taunts). */
@@ -1151,6 +1281,56 @@ export class GlbOperative {
         this.tauntKind = 0;
       }
 
+      // Emote wheel clip: start the clip once the assets arrived, fade it over the base pose,
+      // fade it out when the sim clears p.emote (timer, cancel or knockout).
+      const def = !this.knockout ? emoteById(p.emote ?? "") : undefined;
+      const clipName = def ? def.clip : null;
+      let clipReady = false;
+      if (def && clipName && this.emoteClipsReady) {
+        if (!this.emoteActions.has(clipName)) {
+          const clip = emoteClip(this.emoteAssets, def.clip);
+          if (clip) {
+            const action = this.mixer.clipAction(clip);
+            action.setLoop(THREE.LoopOnce, 1);
+            action.clampWhenFinished = true;
+            action.setEffectiveWeight(0);
+            this.emoteActions.set(clipName, action);
+          }
+        }
+        clipReady = this.emoteActions.has(clipName);
+      }
+      if (clipReady && clipName) {
+        if (this.emoteClipNow !== clipName) {
+          const prev = this.emoteClipNow ? this.emoteActions.get(this.emoteClipNow) : null;
+          if (prev) prev.stop();
+          const action = this.emoteActions.get(clipName);
+          if (action) {
+            action.reset();
+            action.paused = false;
+            action.play();
+          }
+          this.emoteClipNow = clipName;
+        }
+        this.emoteW = approach(this.emoteW, 1, 9, frameDt);
+      } else {
+        this.emoteW = approach(this.emoteW, 0, 7, frameDt);
+        if (this.emoteW < 0.01) {
+          this.emoteW = 0;
+          if (this.emoteClipNow) {
+            this.emoteActions.get(this.emoteClipNow)?.stop();
+            this.emoteClipNow = null;
+          }
+        }
+      }
+      const emoteLive = this.emoteClipNow !== null && (clipReady || this.emoteW > 0.001);
+      // Hand props (mic, book) only show while their clip is up; the clips scale them in.
+      for (const prop of this.emoteProps) prop.visible = emoteLive;
+      const hideWeapon = clipReady && !!def?.twoHand;
+      if (hideWeapon !== this.emoteHideWeapon) {
+        this.emoteHideWeapon = hideWeapon;
+        this.applyWeaponVisibility();
+      }
+
       // Jump / land edges.
       if (!p.grounded) this.wasAir = true;
       else if (this.wasAir) {
@@ -1181,6 +1361,8 @@ export class GlbOperative {
       if (p.reloading) targetOverlay = "reload";
       else if (this.fireHold > 0) targetOverlay = "fire";
       else if (aimMasked) targetOverlay = "aim";
+      // The emote clip owns the whole body: no upper-body overlay on top of it.
+      if (p.emote || this.emoteW > 0.05) targetOverlay = null;
     }
     const ov = this.overlay;
     if (advancing) {
@@ -1310,8 +1492,15 @@ export class GlbOperative {
     this.nameplate.position.set(px, py + NAMEPLATE_Y, pz);
     this.updateMemeFx(sim, this.tauntW, this.tauntW > 0.001 ? this.tauntKind : 0);
 
+    // --- Emote name above the nameplate while the clip is up (brief, self-clearing).
+    {
+      const def = !this.knockout ? emoteById(p.emote ?? "") : undefined;
+      this.setCallout(def && (this.emoteClipNow !== null || this.emoteW > 0.02) ? `♪ ${def.name.toUpperCase()}` : null);
+    }
+
     // --- Debug pose label.
     if (this.knockout) this.lastPose = "knockout";
+    else if (this.emoteClipNow !== null && this.emoteW > 0.05) this.lastPose = "emote";
     else if (s.cur === "slide" || this.slideW > 0.55) this.lastPose = "slide";
     else if (s.cur === "jump" || this.airW > 0.55) this.lastPose = "air";
     else if (s.cur === "aim_idle" || s.cur === "aim_walk" || (aiming && this.aimW > 0.6)) this.lastPose = "aim";
@@ -1338,7 +1527,9 @@ export class GlbOperative {
     this.redactBars.visible = redacted;
     this.nameplateRedacted.visible = redacted;
 
-    const alterEgo = p.laserTimer > 0;
+    // Laser Eyes emote reuses the Alter-Ego eye glow and speed lines for its clip.
+    const emoteNow = p.emote ? emoteById(p.emote) : undefined;
+    const alterEgo = p.laserTimer > 0 || (!!emoteNow?.laser && this.emoteW > 0.02 && this.emoteClipNow !== null);
     this.lastAlterEgo = alterEgo;
     this.laserEyes.visible = alterEgo;
     this.speedLines.visible = alterEgo;
@@ -1386,6 +1577,12 @@ export class GlbOperative {
     this.speechBubble.visible = false;
     (this.speechBubble.material as THREE.SpriteMaterial).opacity = 0;
     this.flashMesh.visible = false;
+    this.setCallout(null);
+    for (const action of this.emoteActions.values()) action.stop();
+    this.emoteClipNow = null;
+    this.emoteW = 0;
+    for (const prop of this.emoteProps) prop.visible = false;
+    this.emoteHideWeapon = false;
     this.tauntW = 0;
     this.tauntKind = 0;
     this.lastTaunt = 0;
@@ -1505,6 +1702,13 @@ export class GlbOperative {
     }
     const id = this.politician.id;
     const tie = TIE_HEX[id] ?? TEAM_HEX[this.politician.team];
+    // Report the equipped cosmetics actually patched onto the rig (suit variant by team, tie base).
+    const team = this.politician.team;
+    const suitColors = this.cosmetics?.suit
+      ? { ...this.cosmetics.suit.colors, ...(this.cosmetics.suit.teamVariants?.[team] ?? {}) }
+      : null;
+    const suitHexNow = suitColors?.SUIT ?? "#262b3b";
+    const tieHexNow = this.cosmetics?.tieBase ?? hex(tie);
     return {
       pose: this.lastPose,
       height: round(box.max.y - box.min.y, 2),
@@ -1526,8 +1730,8 @@ export class GlbOperative {
       slideBlend: round(this.slideW, 2),
       airBlend: round(this.airW, 2),
       armReachError: 0,
-      suitHex: "#262b3b",
-      tieHex: hex(tie),
+      suitHex: suitHexNow,
+      tieHex: tieHexNow,
       armbandHex: hex(this.teamHex),
       hairStyle: HAIR_STYLE[id] ?? "crop",
       skinHex: hex(SKIN_HEX[id] ?? 0xe4b696),
@@ -1535,6 +1739,7 @@ export class GlbOperative {
       taunt: this.lastTaunt,
       redacted: this.lastRedacted,
       alterEgo: this.lastAlterEgo,
+      emote: this.emoteClipNow !== null && this.emoteW > 0.02 ? this.emoteClipNow : "",
     };
   }
 
@@ -1552,6 +1757,7 @@ export class GlbOperative {
     this.disposed = true;
     // Materials are cloned per rig; geometries and clips stay shared with the cached template.
     for (const material of this.bodyMats) material.dispose();
+    for (const material of this.emotePropMats) material.dispose();
     for (const rig of this.gunRigs.values()) disposeRigMaterials(rig.materials);
     for (const rig of this.meleeRigs.values()) disposeRigMaterials(rig.materials);
     for (const geometry of this.ownGeometries) geometry.dispose();

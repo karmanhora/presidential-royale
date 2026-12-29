@@ -12,6 +12,7 @@ import {
   subscribeHud,
   type HudSnapshot,
 } from "../state/hudStore";
+import { EmoteWheel, LevelUpOverlay, MatchPayout } from "./MetaHud";
 
 interface HudProps {
   /** Run 2.0: Play Again on the win/lose screen. */
@@ -149,6 +150,7 @@ function MemeStatus({ hud }: { hud: HudSnapshot }) {
   if (hud.laserTimer > 0) effects.push({ key: "laser", label: "Laser eyes", seconds: hud.laserTimer });
   if (hud.filibusterTimer > 0) effects.push({ key: "filibuster", label: "Filibuster", seconds: hud.filibusterTimer });
   if (hud.taunt > 0 && hud.tauntName) effects.push({ key: "taunt", label: `Taunt · ${hud.tauntName}` });
+  if (hud.emote && hud.emoteName) effects.push({ key: "emote", label: `Emote · ${hud.emoteName}`, seconds: hud.emoteTimer });
 
   if (!hud.heldItem && effects.length === 0) return null;
 
@@ -374,6 +376,13 @@ export function Hud({ onPlayAgain }: HudProps) {
 
       <KnockoutBanner hud={hud} />
       <SpecialBanner hud={hud} />
+      {hud.captureTimer > 0 && hud.captureDistrict && (
+        <div className="hud-capture" key={hud.captureSerial} role="status" aria-live="polite">
+          <span>District captured</span>
+          <strong>{hud.captureDistrict}</strong>
+          <span className="hud-capture-reward">+25 CC · +50 XP</span>
+        </div>
+      )}
 
       <div className="hud-topright">
         <aside className="hud-panel hud-feed" aria-label="Knockout feed">
@@ -397,7 +406,7 @@ export function Hud({ onPlayAgain }: HudProps) {
         sliding={hud.sliding}
         firstPerson={hud.firstPerson}
         gap={hud.crosshairGap}
-        hidden={hud.scoped || hud.dead}
+        hidden={hud.scoped || hud.dead || hud.emote !== null}
       />
       {hud.scoped && <ScopeOverlay />}
       {hud.firstPerson && !hud.dead && hud.redactedTimer > 0 && <FpRedactionBars />}
@@ -550,12 +559,16 @@ export function Hud({ onPlayAgain }: HudProps) {
                 ? `${hud.mapName} is yours. The other candidate is drafting a concession speech.`
                 : `The other candidate took ${hud.mapName}. Call for a recount and run it back.`}
             </p>
+            <MatchPayout />
             <button type="button" className="match-over-btn" onClick={onPlayAgain}>
               Play Again
             </button>
           </div>
         </div>
       )}
+
+      <EmoteWheel />
+      <LevelUpOverlay />
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import type { Team } from "../data/roster";
+import { emoteById, type EmoteId } from "../data/emotes";
 import type { DistrictZone } from "../game/map";
 import {
   MEME_ITEMS,
@@ -88,6 +89,16 @@ export interface HudSnapshot {
   hurtTimer: number;
   /** Screen-relative direction toward the attacker in degrees, 0 = ahead, +90 = right. */
   hurtAngle: number;
+  /** Emote wheel layer: active emote, district capture flash and the bot's reaction bubble. */
+  emote: EmoteId | null;
+  emoteName: string;
+  emoteTimer: number;
+  emoteCooldown: number;
+  captureSerial: number;
+  captureDistrict: string;
+  captureTimer: number;
+  botReactText: string;
+  botReactTimer: number;
 }
 
 export type HitKind = "hit" | "knockout";
@@ -165,6 +176,15 @@ const INITIAL_HUD: HudSnapshot = {
   respawnTimer: 0,
   hurtTimer: 0,
   hurtAngle: 0,
+  emote: null,
+  emoteName: "",
+  emoteTimer: 0,
+  emoteCooldown: 0,
+  captureSerial: 0,
+  captureDistrict: "",
+  captureTimer: 0,
+  botReactText: "",
+  botReactTimer: 0,
 };
 
 const INITIAL_HIT: HitSnapshot = { id: 0, kind: "hit" };
@@ -288,6 +308,15 @@ export function snapshotFromSimulation(sim: SimulationState, view?: ViewSnapshot
     respawnTimer: p.dead ? tenths(p.respawnTimer) : 0,
     hurtTimer: p.dead || sim.matchOver ? 0 : Math.round(p.hurtTimer * 20) / 20,
     hurtAngle,
+    emote: p.emote,
+    emoteName: p.emote ? emoteById(p.emote)?.name ?? "" : "",
+    emoteTimer: p.emote ? tenths(p.emoteTimer) : 0,
+    emoteCooldown: tenths(p.emoteCooldown),
+    captureSerial: sim.captureFlash ? sim.captureFlash.serial : 0,
+    captureDistrict: sim.captureFlash ? sim.captureFlash.label : "",
+    captureTimer: sim.captureFlash ? tenths(sim.captureFlash.timer) : 0,
+    botReactText: sim.botReact ? sim.botReact.text : "",
+    botReactTimer: sim.botReact ? tenths(sim.botReact.timer) : 0,
   };
 }
 
@@ -351,6 +380,15 @@ function hudEqual(a: HudSnapshot, b: HudSnapshot): boolean {
     a.respawnTimer === b.respawnTimer &&
     a.hurtTimer === b.hurtTimer &&
     a.hurtAngle === b.hurtAngle &&
+    a.emote === b.emote &&
+    a.emoteName === b.emoteName &&
+    a.emoteTimer === b.emoteTimer &&
+    a.emoteCooldown === b.emoteCooldown &&
+    a.captureSerial === b.captureSerial &&
+    a.captureDistrict === b.captureDistrict &&
+    a.captureTimer === b.captureTimer &&
+    a.botReactText === b.botReactText &&
+    a.botReactTimer === b.botReactTimer &&
     feedEqual(a.feed, b.feed)
   );
 }

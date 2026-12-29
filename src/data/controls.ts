@@ -17,7 +17,7 @@ export const CONTROL_LEGEND: readonly ControlLegendItem[] = [
   { keys: "B", action: "View", detail: "Switch third-person and first-person view." },
   { keys: "X", action: "Special", detail: "Spend a full Public Opinion meter." },
   { keys: "F", action: "Use item", detail: "Use the meme item from a glowing pad." },
-  { keys: "T", action: "Taunt", detail: "Point, wave, rally dance or read the bill." },
+  { keys: "T", action: "Emote wheel", detail: "Open the wheel, then press 1-8 or click a wedge." },
   { keys: "Q", action: "Stump Speech", detail: "Rally ring visual only; no gameplay effect." },
   { keys: "Esc", action: "Pause", detail: "Freeze the match and open this card." },
 ];

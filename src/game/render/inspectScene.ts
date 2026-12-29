@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import type { Politician } from "../../data/roster";
+import { DEFAULT_COSMETICS, type AppliedCosmetics } from "../cosmetics/apply";
 import type { MeleeSkinId, WeaponId } from "../weapons";
 import { OperativeRig } from "./operative";
 import { preloadWeaponModels, setWeaponEnvironment } from "./weaponModels";
@@ -16,6 +17,8 @@ export interface InspectSceneHandle {
   setPolitician(politician: Politician): void;
   /** Show the chosen primary gun (and remember the melee skin) on the turntable figure. */
   setLoadout(primary: WeaponId, melee: MeleeSkinId): void;
+  /** Equipped suit, tie and weapon skin from the profile (reloads the figure when they change). */
+  setCosmetics(cosmetics: AppliedCosmetics): void;
   /** Target rotation in degrees. The scene eases toward it. */
   setRotation(yawDeg: number, pitchDeg: number): void;
   /** Freeze the idle loop and render only on change. */
@@ -69,6 +72,7 @@ function makeContactShadowTexture(): THREE.CanvasTexture {
 export function createInspectScene(
   canvas: HTMLCanvasElement,
   politician: Politician,
+  initialCosmetics: AppliedCosmetics | null = null,
 ): InspectSceneHandle {
   const renderer = new THREE.WebGLRenderer({
     canvas,
@@ -131,6 +135,8 @@ export function createInspectScene(
   let serial = 0;
   let inspectPrimary: WeaponId = "rifle";
   let inspectMelee: MeleeSkinId = "letter-opener";
+  let currentPolitician: Politician = politician;
+  let cosmetics: AppliedCosmetics = { ...DEFAULT_COSMETICS, ...(initialCosmetics ?? {}) };
 
   let targetYaw = 0;
   let targetPitch = 0;
@@ -208,8 +214,9 @@ export function createInspectScene(
   // GLB only on this stage: the figure is empty for the few frames a new candidate's GLB is in flight.
   const showPolitician = (next: Politician): void => {
     if (disposed) return;
+    currentPolitician = next;
     const mine = ++serial;
-    const candidate = new OperativeRig(next, { fallback: false });
+    const candidate = new OperativeRig(next, { fallback: false, cosmetics });
     void candidate.ready.then((status) => {
       if (disposed || mine !== serial) {
         candidate.dispose();
@@ -242,6 +249,18 @@ export function createInspectScene(
       rig?.setInspectArsenal(primary, melee);
       if (reduced) renderFrame();
       else requestFrame();
+    },
+    setCosmetics(next: AppliedCosmetics): void {
+      if (disposed) return;
+      const same =
+        cosmetics.weaponSkin?.id === next.weaponSkin?.id &&
+        cosmetics.suit?.id === next.suit?.id &&
+        cosmetics.tie === next.tie &&
+        cosmetics.tieBase === next.tieBase;
+      if (same) return;
+      cosmetics = next;
+      // Materials are patched per rig, so a changed look rebuilds the figure on the turntable.
+      showPolitician(currentPolitician);
     },
     setRotation(yawDeg: number, pitchDeg: number): void {
       targetYaw = yawDeg * DEG;

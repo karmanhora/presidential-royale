@@ -1,0 +1,355 @@
+import cosmeticsRaw from "../game/cosmetics/cosmetics.json";
+import type {
+  CosmeticsData,
+  SuitDef,
+  TiePattern,
+  WeaponSkinDef,
+} from "../game/cosmetics/cosmetics";
+import { EMOTES, emoteById, type EmoteDef, type EmoteId } from "./emotes";
+import type { Rarity } from "./rarity";
+import { rarityFromName } from "./rarity";
+
+export const COSMETICS = cosmeticsRaw as unknown as CosmeticsData;
+
+export type ShopCategory = "emotes" | "weapon-skins" | "suits" | "ties" | "banners";
+
+export interface CategoryDef {
+  id: ShopCategory;
+  label: string;
+  kicker: string;
+}
+
+export const SHOP_CATEGORIES: readonly CategoryDef[] = [
+  { id: "emotes", label: "Emotes", kicker: "Taunt wheel · T + number" },
+  { id: "weapon-skins", label: "Weapon Skins", kicker: "Finish only · no stat change" },
+  { id: "suits", label: "Suits", kicker: "Wardrobe · team trim stays" },
+  { id: "ties", label: "Ties", kicker: "Pattern on the centre line" },
+  { id: "banners", label: "Banners", kicker: "Nameplate · KO feed flair" },
+];
+
+export interface BannerDef {
+  slug: string;
+  file: string;
+}
+
+export const BANNERS: Record<string, BannerDef> = {
+  "banner-ballot-paper": { slug: "ballot_paper", file: "cosmetics/banners/ballot_paper.svg" },
+  "banner-breaking-news": { slug: "breaking_news", file: "cosmetics/banners/breaking_news.svg" },
+  "banner-rally-poster": { slug: "rally_poster", file: "cosmetics/banners/rally_poster.svg" },
+  "banner-redacted-file": { slug: "redacted_file", file: "cosmetics/banners/redacted_file.svg" },
+  "banner-confetti-burst": { slug: "confetti_burst", file: "cosmetics/banners/confetti_burst.svg" },
+  "banner-marble-plaque": { slug: "marble_plaque", file: "cosmetics/banners/marble_plaque.svg" },
+};
+
+export type WeaponSkinKey = "newsprint" | "camo" | "glitter-confetti" | "gold-standard";
+
+export interface ShopItem {
+  id: string;
+  category: ShopCategory;
+  name: string;
+  rarity: Rarity;
+  /** Campaign Cash price. Starter emotes are 0 and owned from the first launch. */
+  price: number;
+  blurb: string;
+  /** Short note printed on the placard. */
+  note: string;
+  /** Emote items. */
+  emote?: EmoteDef;
+  /** Weapon-skin items. Camo resolves to the wearer's team variant. */
+  skinKey?: WeaponSkinKey;
+  /** Suit items (an entry of cosmetics.json suits). */
+  suit?: SuitDef;
+  /** Tie items. */
+  tie?: TiePattern;
+  /** Banner items. */
+  banner?: BannerDef;
+  /** Campaign Trail Pass premium preview only; never purchasable. */
+  premiumOnly?: boolean;
+}
+
+function skinDef(id: string): WeaponSkinDef {
+  const def = COSMETICS.weaponSkins.find((s) => s.id === id);
+  if (!def) throw new Error(`cosmetics.json is missing weapon skin ${id}`);
+  return def;
+}
+
+function suitDef(id: string): SuitDef {
+  const def = COSMETICS.suits.find((s) => s.id === id);
+  if (!def) throw new Error(`cosmetics.json is missing suit ${id}`);
+  return def;
+}
+
+/** Shop copy and Campaign Cash prices for the wardrobe suits (keyed by cosmetics.json suit id).
+ * Prices sit in the 200-600 band the shop spec asks for, independent of the source prices. */
+const SUIT_COPY: Record<string, { blurb: string; note: string; price: number }> = {
+  debate_night: { blurb: "Charcoal worsted for the podium lights.", note: "Team tie · no stat change", price: 250 },
+  cream_linen: { blurb: "A summer on the trail, pressed.", note: "Team tie · no stat change", price: 300 },
+  golf_club: { blurb: "Green jacket, khaki trousers, zero lobbyists.", note: "Team tie · no stat change", price: 350 },
+  pinstripe_boss: { blurb: "Thin chalk stripes. Thick skin.", note: "Pinstripe · team tie", price: 450 },
+  midnight_tux: { blurb: "For the inaugural ball, or a filibuster.", note: "Bow tie · team trim", price: 550 },
+  velvet_rally: { blurb: "The lights go down. The velvet goes on.", note: "Legendary cut · bright tie", price: 600 },
+};
+
+const items: ShopItem[] = [];
+
+for (const emote of EMOTES) {
+  items.push({
+    id: emote.id,
+    category: "emotes",
+    name: emote.name,
+    rarity: emote.rarity,
+    price: emote.price,
+    blurb: emote.blurb,
+    note: `${emote.duration.toFixed(1)} s · ${emote.twoHand ? "two hands, weapon away" : "one hand"}`,
+    emote,
+  });
+}
+
+items.push(
+  {
+    id: "skin-newsprint",
+    category: "weapon-skins",
+    name: "Newsprint",
+    rarity: rarityFromName(skinDef("newsprint").rarity),
+    price: 500,
+    blurb: "Extra, extra: your rifle reads like the morning edition.",
+    note: "Finish only · no stat change",
+    skinKey: "newsprint",
+  },
+  {
+    id: "skin-camo",
+    category: "weapon-skins",
+    name: "Campaign Camo",
+    rarity: rarityFromName(skinDef("camo_red").rarity),
+    price: 600,
+    blurb: "Camo in your party's colours. Forced to match your ticket.",
+    note: "Team-colour camo · finish only",
+    skinKey: "camo",
+  },
+  {
+    id: "skin-glitter-confetti",
+    category: "weapon-skins",
+    name: "Glitter Confetti",
+    rarity: rarityFromName(skinDef("glitter_confetti").rarity),
+    price: 800,
+    blurb: "Every shot leaves a little sparkle on the barrel.",
+    note: "Finish only · no stat change",
+    skinKey: "glitter-confetti",
+  },
+  {
+    id: "skin-gold-standard",
+    category: "weapon-skins",
+    name: "Gold Standard",
+    rarity: rarityFromName(skinDef("gold_standard").rarity),
+    price: 1200,
+    blurb: "Solid gold, like the standard you promised to return to.",
+    note: "Legendary finish · no stat change",
+    skinKey: "gold-standard",
+  },
+);
+
+for (const suit of COSMETICS.suits) {
+  const copy = SUIT_COPY[suit.id];
+  if (!copy) continue; // suits without shop copy stay out of the table (Golden Era is Pass preview)
+  items.push({
+    id: `suit-${suit.id.replace(/_/g, "-")}`,
+    category: "suits",
+    name: suit.name,
+    rarity: rarityFromName(suit.rarity),
+    price: copy.price,
+    blurb: copy.blurb,
+    note: copy.note,
+    suit: suitDef(suit.id),
+  });
+}
+
+const TIE_ITEMS: Array<{ pattern: TiePattern; id: string; name: string; price: number; blurb: string }> = [
+  { pattern: "stripes", id: "tie-stripes", name: "Striped Tie", price: 200, blurb: "Diagonal stripes in campaign cream." },
+  { pattern: "stars", id: "tie-stars", name: "Star Tie", price: 250, blurb: "A five-point star in every square." },
+  { pattern: "polka", id: "tie-polka", name: "Polka Tie", price: 300, blurb: "Polka dots for the press scrum." },
+];
+for (const tie of TIE_ITEMS) {
+  items.push({
+    id: tie.id,
+    category: "ties",
+    name: tie.name,
+    rarity: "common",
+    price: tie.price,
+    blurb: tie.blurb,
+    note: "Centre-line pattern · armband stays team",
+    tie: tie.pattern,
+  });
+}
+
+const BANNER_ITEMS: Array<{
+  id: string;
+  name: string;
+  price: number;
+  rarity: Rarity;
+  blurb: string;
+}> = [
+  { id: "banner-ballot-paper", name: "Ballot Paper", price: 250, rarity: "common", blurb: "Hanging-chad chic, printed on real paper stock." },
+  { id: "banner-breaking-news", name: "Breaking News", price: 350, rarity: "common", blurb: "A lower-third ticker that follows you around." },
+  { id: "banner-rally-poster", name: "Rally Poster", price: 450, rarity: "rare", blurb: "Plum and cream, with a sunburst for the faithful." },
+  { id: "banner-redacted-file", name: "Redacted File", price: 500, rarity: "rare", blurb: "Black bars where the scandals would be." },
+  { id: "banner-confetti-burst", name: "Confetti Burst", price: 550, rarity: "rare", blurb: "A rally's worth of confetti on one plate." },
+  { id: "banner-marble-plaque", name: "Marble Plaque", price: 750, rarity: "legendary", blurb: "Carved by the finest lobbyists in marble." },
+];
+for (const b of BANNER_ITEMS) {
+  items.push({
+    id: b.id,
+    category: "banners",
+    name: b.name,
+    rarity: b.rarity,
+    price: b.price,
+    blurb: b.blurb,
+    note: "Nameplate banner · KO feed flair",
+    banner: BANNERS[b.id],
+  });
+}
+
+export const SHOP_ITEMS: readonly ShopItem[] = items;
+
+/** Items that are only previewed on the locked premium pass lane. */
+export const PREMIUM_PREVIEW_ITEMS: Record<string, ShopItem> = {
+  "premium-golden-era": {
+    id: "premium-golden-era",
+    category: "suits",
+    name: "Golden Era",
+    rarity: "legendary",
+    price: 0,
+    blurb: "Head to toe in campaign gold. Premium pass preview.",
+    note: "Premium tier 12 reward",
+    suit: suitDef("golden_era"),
+    premiumOnly: true,
+  },
+  "premium-telephone": {
+    id: "premium-telephone",
+    category: "emotes",
+    name: "Telephone Town Hall",
+    rarity: "legendary",
+    price: 0,
+    blurb: "A rotary handset and a very long town hall. Premium pass exclusive.",
+    note: "Premium tier 24 reward · clip emote_telephone",
+    premiumOnly: true,
+  },
+};
+
+const ITEM_BY_ID = new Map<string, ShopItem>(
+  [...SHOP_ITEMS, ...Object.values(PREMIUM_PREVIEW_ITEMS)].map((item) => [item.id, item]),
+);
+
+export function shopItem(id: string): ShopItem | undefined {
+  return ITEM_BY_ID.get(id);
+}
+
+/** Display name for a premium preview or shop item id (falls back to the raw id). */
+export function premiumItemLabel(itemId: string): string {
+  return ITEM_BY_ID.get(itemId)?.name ?? itemId;
+}
+
+export function itemsInCategory(category: ShopCategory): readonly ShopItem[] {
+  return SHOP_ITEMS.filter((item) => item.category === category);
+}
+
+/** Resolve a weapon-skin item to the cosmetics.json skin for the wearer's team (camo is forced). */
+export function resolveWeaponSkin(itemId: string | null | undefined, team: "red" | "blue"): WeaponSkinDef | null {
+  if (!itemId) return null;
+  const item = shopItem(itemId);
+  switch (item?.skinKey) {
+    case "newsprint":
+      return skinDef("newsprint");
+    case "camo":
+      return skinDef(team === "red" ? "camo_red" : "camo_blue");
+    case "glitter-confetti":
+      return skinDef("glitter_confetti");
+    case "gold-standard":
+      return skinDef("gold_standard");
+    default:
+      return null;
+  }
+}
+
+export function resolveSuit(itemId: string | null | undefined): SuitDef | null {
+  if (!itemId) return null;
+  return shopItem(itemId)?.suit ?? null;
+}
+
+export function resolveTie(itemId: string | null | undefined): TiePattern | null {
+  if (!itemId) return null;
+  return shopItem(itemId)?.tie ?? null;
+}
+
+export function resolveBanner(itemId: string | null | undefined): BannerDef | null {
+  if (!itemId) return null;
+  return shopItem(itemId)?.banner ?? null;
+}
+
+export function tieBaseFor(suit: SuitDef | null, team: "red" | "blue"): string | null {
+  return suit?.tieBase?.[team] ?? null;
+}
+
+export function emoteItem(id: EmoteId): ShopItem {
+  const item = ITEM_BY_ID.get(id);
+  if (!item) throw new Error(`Missing emote item ${id}`);
+  return item;
+}
+
+export { emoteById };
+
+/** Public URL for a delivered asset under public/. */
+export function publicAsset(path: string): string {
+  const base = (import.meta.env.BASE_URL || "/") as string;
+  return `${base.endsWith("/") ? base : `${base}/`}${path.replace(/^\/+/, "")}`;
+}
+
+// ---------------------------------------------------------------------------
+// Banner SVG text: replace {PLAYER} / {TITLE}, escaped
+// ---------------------------------------------------------------------------
+
+export function escapeXml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+const svgCache = new Map<string, Promise<string>>();
+
+export function loadBannerSvg(banner: BannerDef): Promise<string> {
+  let pending = svgCache.get(banner.slug);
+  if (!pending) {
+    pending = fetch(publicAsset(banner.file))
+      .then((res) => {
+        if (!res.ok) throw new Error(`banner ${banner.slug}: HTTP ${res.status}`);
+        return res.text();
+      })
+      .catch((error) => {
+        svgCache.delete(banner.slug);
+        throw error;
+      });
+    svgCache.set(banner.slug, pending);
+  }
+  return pending;
+}
+
+export function fillBannerSvg(svg: string, player: string, title: string): string {
+  return svg.replace(/\{PLAYER\}/g, escapeXml(player)).replace(/\{TITLE\}/g, escapeXml(title));
+}
+
+const bannerUrlCache = new Map<string, Promise<string>>();
+
+/** SVG data URL with the player name and title filled in (for <img> and canvas drawing). */
+export function bannerDataUrl(banner: BannerDef, player: string, title: string): Promise<string> {
+  const key = `${banner.slug}|${player}|${title}`;
+  let pending = bannerUrlCache.get(key);
+  if (!pending) {
+    pending = loadBannerSvg(banner)
+      .then((svg) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(fillBannerSvg(svg, player, title))}`)
+      .catch(() => "");
+    bannerUrlCache.set(key, pending);
+  }
+  return pending;
+}

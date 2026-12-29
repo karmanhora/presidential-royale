@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import type { Politician } from "../data/roster";
+import type { AppliedCosmetics } from "../game/cosmetics/apply";
 import type { InspectSceneHandle } from "../game/render/inspectScene";
 import type { MeleeSkinId, WeaponId } from "../game/weapons";
 
@@ -16,6 +17,8 @@ interface InspectStageProps {
   politician: Politician;
   primary: WeaponId;
   melee: MeleeSkinId;
+  /** Equipped shop cosmetics (suit, tie, weapon skin) for the selected candidate's team. */
+  cosmetics?: AppliedCosmetics | null;
   controllerRef: MutableRefObject<InspectController | null>;
 }
 
@@ -23,7 +26,7 @@ interface InspectStageProps {
  * 3D inspect canvas for the loadout stage. The scene module (Three.js) is loaded
  * with a dynamic import so the first paint never waits for it.
  */
-export function InspectStage({ politician, primary, melee, controllerRef }: InspectStageProps) {
+export function InspectStage({ politician, primary, melee, cosmetics = null, controllerRef }: InspectStageProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const handleRef = useRef<InspectSceneHandle | null>(null);
   const politicianRef = useRef(politician);
@@ -32,6 +35,8 @@ export function InspectStage({ politician, primary, melee, controllerRef }: Insp
   primaryRef.current = primary;
   const meleeRef = useRef(melee);
   meleeRef.current = melee;
+  const cosmeticsRef = useRef(cosmetics);
+  cosmeticsRef.current = cosmetics;
   const reducedRef = useRef(
     typeof window !== "undefined" &&
       typeof window.matchMedia === "function" &&
@@ -59,7 +64,7 @@ export function InspectStage({ politician, primary, melee, controllerRef }: Insp
         if (cancelled) return;
         const canvas = canvasRef.current;
         if (!canvas) return;
-        const handle = createInspectScene(canvas, politicianRef.current);
+        const handle = createInspectScene(canvas, politicianRef.current, cosmeticsRef.current);
         handleRef.current = handle;
         handle.setLoadout(primaryRef.current, meleeRef.current);
         handle.setReducedMotion(reducedRef.current);
@@ -102,6 +107,11 @@ export function InspectStage({ politician, primary, melee, controllerRef }: Insp
   useEffect(() => {
     handleRef.current?.setLoadout(primary, melee);
   }, [primary, melee]);
+
+  // Equipped suit, tie and weapon skin (reloads the figure when they change).
+  useEffect(() => {
+    if (cosmetics) handleRef.current?.setCosmetics(cosmetics);
+  }, [cosmetics]);
 
   if (failed) {
     return (

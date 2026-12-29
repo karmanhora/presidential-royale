@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { Politician } from "../../data/roster";
+import type { AppliedCosmetics } from "../cosmetics/apply";
 import type { SimulationState } from "../types";
 import type { MeleeSkinId, WeaponId } from "../weapons";
 import { GlbOperative } from "./glbOperative";
@@ -16,6 +17,8 @@ export interface OperativeOptions {
    * is in. The inspect stage sets this false so it never shows the primitive figure.
    */
   fallback?: boolean;
+  /** Equipped suit, tie and weapon skin applied when the GLB rig is built. */
+  cosmetics?: AppliedCosmetics | null;
 }
 
 export type OperativeReadyState = "glb" | "fallback" | "failed";
@@ -50,6 +53,7 @@ const EMPTY_DEBUG: CharacterDebugStats = {
   taunt: 0,
   redacted: false,
   alterEgo: false,
+  emote: "",
   model: "primitive-fallback",
   clip: "",
   overlay: "",
@@ -93,7 +97,7 @@ export class OperativeRig {
           }
           let rig: GlbOperative;
           try {
-            rig = new GlbOperative(politician, template, this.plate);
+            rig = new GlbOperative(politician, template, this.plate, options.cosmetics ?? null);
           } catch (error) {
             console.warn("Operative GLB rig could not start; keeping the fallback.", error);
             resolve(this.fallback ? "fallback" : "failed");
@@ -180,6 +184,16 @@ export class OperativeRig {
     if (!this.glb) return false;
     this.glb.getMuzzleWorld(target);
     return true;
+  }
+
+  /** Player: active emote name above the nameplate. Bot: a deadpan reaction line. */
+  setCallout(text: string | null): void {
+    this.glb?.setCallout(text);
+  }
+
+  /** Nameplate banner (SVG data URL from the item shop), or null for the classic plate. */
+  setBanner(url: string | null): void {
+    this.plate.setBanner(url);
   }
 
   /** Presentation-only knockout preview (QA and M1 hook): plays the knockout clip once and holds it. */

@@ -1,4 +1,5 @@
 import type { CampaignClass, Politician, Team } from "../data/roster";
+import type { EmoteId } from "../data/emotes";
 import type { SfxName } from "./audio/synth";
 import type { GameMap } from "./maps/types";
 import type { BannerKind, MemeItemId, PadId, TauntId } from "./meme";
@@ -102,6 +103,25 @@ export interface SpecialEvent {
   z: number;
 }
 
+/** An emote started on the taunt wheel. Audio plays the paired beat at (x, z). */
+export interface EmoteEvent {
+  type: "emote";
+  id: EmoteId;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** A neutral district finished its hold timer and flipped to the player's campaign. */
+export interface CaptureEvent {
+  type: "capture";
+  district: string;
+  x: number;
+  z: number;
+  serial: number;
+}
+
 export type SimEvent =
   | TracerEvent
   | BurstEvent
@@ -110,7 +130,9 @@ export type SimEvent =
   | SfxEvent
   | MeleeEvent
   | ExplosionEvent
-  | SpecialEvent;
+  | SpecialEvent
+  | EmoteEvent
+  | CaptureEvent;
 
 export interface PlayerState {
   x: number;
@@ -178,6 +200,11 @@ export interface PlayerState {
   laserTimer: number;
   filibusterTimer: number;
   micFlash: number;
+  /** Emote wheel: active emote, seconds left, cooldown after it ends, and a start counter. */
+  emote: EmoteId | null;
+  emoteTimer: number;
+  emoteCooldown: number;
+  emoteSerial: number;
   /** Run 2.0 match: knocked out, respawn countdown (3 s) and short spawn protection. */
   dead: boolean;
   respawnTimer: number;
@@ -344,6 +371,30 @@ export interface GrenadeState {
   cloudZ: number;
 }
 
+/** Hold timer for one neutral district (captured once per match). */
+export interface DistrictHold {
+  id: string;
+  label: string;
+  hold: number;
+  captured: boolean;
+}
+
+/** HUD flash when a district finishes its hold (campaign payout line: district capture). */
+export interface CaptureFlash {
+  serial: number;
+  label: string;
+  timer: number;
+  maxTimer: number;
+}
+
+/** The rival bot noticed the player's emote: short deadpan bubble above its head. */
+export interface BotReact {
+  serial: number;
+  text: string;
+  timer: number;
+  maxTimer: number;
+}
+
 export interface SimulationState {
   time: number;
   matchTimer: number;
@@ -397,6 +448,13 @@ export interface SimulationState {
   specialSerial: number;
   specialX: number;
   specialZ: number;
+  /** Phase 3 economy: district captures and meme-rule knockouts this match, plus HUD flashes. */
+  captures: number;
+  memeKos: number;
+  captureSerial: number;
+  captureFlash: CaptureFlash | null;
+  captureHold: DistrictHold[];
+  botReact: BotReact | null;
   stepAccum: number;
   stepFoot: 0 | 1;
 }
@@ -417,6 +475,8 @@ export interface SimulationInput {
   abilityPressed: boolean;
   useItemPressed: boolean;
   tauntPressed: boolean;
+  /** Emote wheel pick this step (owned emote id), or null. */
+  emotePressed: EmoteId | null;
   meleePressed: boolean;
   specialPressed: boolean;
   lookDX: number;

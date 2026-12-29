@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import type { Politician, Team } from "../../data/roster";
+import type { WeaponSkinDef } from "../cosmetics/cosmetics";
+import { skinGunRig } from "../cosmetics/apply";
 import { clamp } from "../math";
 import { slotWeaponId } from "../simulation";
 import type { SimulationState } from "../types";
@@ -508,6 +510,7 @@ export class FirstPersonViewModel {
   private readonly meleeRoot = new THREE.Group();
   private readonly micGroup = new THREE.Group();
 
+  private readonly weaponSkin: WeaponSkinDef | null;
   private readonly guns = new Map<GunModelId, VmGun>();
   private readonly meleeRigs = new Map<MeleeSkinId, MeleeRig>();
   private readonly armRight: ArmRig;
@@ -546,8 +549,9 @@ export class FirstPersonViewModel {
   private lastPitch = 0;
   private yawReady = false;
 
-  constructor(politician: Politician) {
+  constructor(politician: Politician, weaponSkin: WeaponSkinDef | null = null) {
     this.team = politician.team;
+    this.weaponSkin = weaponSkin;
     this.teamHex = TEAM_HEX[politician.team];
     this.camera = new THREE.PerspectiveCamera(VIEW_FOV, 16 / 9, VIEW_NEAR, 12);
     this.camera.position.set(0, 0, 0);
@@ -601,6 +605,8 @@ export class FirstPersonViewModel {
               }
             }
           }
+          // Equipped weapon skin (item shop): recolours the same GLB, no new geometry.
+          skinGunRig(rig, this.weaponSkin);
           const gun = this.wrapGunRig(rig);
           this.guns.set(id, gun);
           this.weaponPivot.add(gun.root);

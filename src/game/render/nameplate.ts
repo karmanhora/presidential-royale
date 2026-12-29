@@ -34,12 +34,18 @@ export interface NameplateHandle {
   readonly canvas: HTMLCanvasElement;
   readonly texture: THREE.CanvasTexture;
   draw(): void;
+  /** Show an SVG banner (data URL) as the plate, or null to return to the classic pill. */
+  setBanner(url: string | null): void;
+  /** True while a banner image is the active plate (probes read this). */
+  hasBanner(): boolean;
   dispose(): void;
 }
 
 /**
  * Team nameplate billboard shared by both character backends (GLB and primitive fallback)
- * so the swap to the GLB keeps the same single sprite in the scene.
+ * so the swap to the GLB keeps the same single sprite in the scene. An equipped nameplate
+ * banner (item shop) replaces the pill with the delivered SVG artwork, drawn with the player
+ * name and level title filled in.
  */
 export function createNameplate(politician: Politician): NameplateHandle {
   const canvas = document.createElement("canvas");
@@ -61,7 +67,32 @@ export function createNameplate(politician: Politician): NameplateHandle {
   sprite.renderOrder = 5;
 
   const teamColor = hex(TEAM_HEX[politician.team]);
+  let bannerUrl: string | null = null;
+  let bannerImage: HTMLImageElement | null = null;
+  let bannerSerial = 0;
+
+  const drawBanner = (): void => {
+    const ctx = canvas.getContext("2d");
+    if (!ctx || !bannerImage) return;
+    ctx.clearRect(0, 0, 512, 128);
+    // Fit the 5:1 artwork into the 512 x 128 plate (keeps its aspect, centred vertically).
+    const w = 512;
+    const h = (w * bannerImage.height) / Math.max(1, bannerImage.width);
+    const y = (128 - h) / 2;
+    ctx.drawImage(bannerImage, 0, y, w, h);
+    // Thin ink keyline so a pale banner still reads on bright backdrops.
+    roundedRectPath(ctx, 2, y + 2, w - 4, h - 4, 12);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(36, 20, 35, 0.35)";
+    ctx.stroke();
+    texture.needsUpdate = true;
+  };
+
   const draw = (): void => {
+    if (bannerImage) {
+      drawBanner();
+      return;
+    }
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.clearRect(0, 0, 512, 128);
@@ -93,6 +124,29 @@ export function createNameplate(politician: Politician): NameplateHandle {
     canvas,
     texture,
     draw,
+    setBanner(url: string | null): void {
+      const serial = ++bannerSerial;
+      bannerUrl = url;
+      if (!url) {
+        bannerImage = null;
+        draw();
+        return;
+      }
+      const image = new Image();
+      image.decoding = "async";
+      image.onload = () => {
+        if (serial !== bannerSerial) return;
+        bannerImage = image;
+        drawBanner();
+      };
+      image.onerror = () => {
+        if (serial === bannerSerial) bannerImage = null;
+      };
+      image.src = url;
+    },
+    hasBanner(): boolean {
+      return bannerUrl !== null && bannerImage !== null;
+    },
     dispose(): void {
       (sprite.material as THREE.SpriteMaterial).dispose();
       texture.dispose();

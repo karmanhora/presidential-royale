@@ -51,6 +51,14 @@ export class InputController {
   private pendingAbility = false;
   private pendingUseItem = false;
   private pendingTaunt = false;
+  /** Taunt wheel (T): toggle, number/click picks, mouse gesture, right-click/Esc/move close. */
+  private wheelOpen = false;
+  private pendingWheelToggle = false;
+  private pendingWheelClose = false;
+  private pendingWheelPick: number | null = null;
+  private pendingWheelClick = false;
+  private wheelDX = 0;
+  private wheelDY = 0;
   private pendingMelee = false;
   private pendingSpecial = false;
   private pendingViewToggle = false;
@@ -130,6 +138,12 @@ export class InputController {
     this.pendingAbility = false;
     this.pendingUseItem = false;
     this.pendingTaunt = false;
+    this.pendingWheelToggle = false;
+    this.pendingWheelClose = false;
+    this.pendingWheelPick = null;
+    this.pendingWheelClick = false;
+    this.wheelDX = 0;
+    this.wheelDY = 0;
     this.pendingMelee = false;
     this.pendingSpecial = false;
     this.pendingViewToggle = false;
@@ -144,6 +158,48 @@ export class InputController {
     return pending;
   }
 
+  /** Engine tells the input layer whether the taunt wheel is open (digits and clicks are picks then). */
+  setWheelOpen(open: boolean): void {
+    if (this.wheelOpen === open) return;
+    this.wheelOpen = open;
+    this.pendingWheelPick = null;
+    this.pendingWheelClick = false;
+    this.pendingWheelClose = false;
+    this.wheelDX = 0;
+    this.wheelDY = 0;
+    if (open) {
+      // Opening the wheel never fires a shot or leaks a queued slot press.
+      this.pendingFire = false;
+      this.mouseLeft = false;
+      this.pendingSlot = null;
+    }
+  }
+
+  isWheelOpen(): boolean {
+    return this.wheelOpen;
+  }
+
+  consumeWheelToggle(): boolean {
+    const pending = this.pendingWheelToggle;
+    this.pendingWheelToggle = false;
+    return pending;
+  }
+
+  consumeWheelPick(): { slot: number | null; click: boolean; close: boolean } {
+    const result = { slot: this.pendingWheelPick, click: this.pendingWheelClick, close: this.pendingWheelClose };
+    this.pendingWheelPick = null;
+    this.pendingWheelClick = false;
+    this.pendingWheelClose = false;
+    return result;
+  }
+
+  consumeWheelMotion(): { dx: number; dy: number } {
+    const result = { dx: this.wheelDX, dy: this.wheelDY };
+    this.wheelDX = 0;
+    this.wheelDY = 0;
+    return result;
+  }
+
   private onKeyDown = (event: KeyboardEvent): void => {
     if (!this.enabled) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
@@ -152,6 +208,34 @@ export class InputController {
     if (event.repeat) return;
 
     this.keys.add(event.code);
+    if (this.wheelOpen) {
+      if (event.code === "Escape") {
+        event.preventDefault();
+        this.pendingWheelClose = true;
+        return;
+      }
+      const digit = /^Digit([1-8])$/.exec(event.code);
+      if (digit) {
+        this.pendingWheelPick = Number(digit[1]);
+        return;
+      }
+      if (event.code === "KeyT") {
+        this.pendingWheelToggle = true;
+        return;
+      }
+      if (
+        event.code === "KeyW" ||
+        event.code === "KeyA" ||
+        event.code === "KeyS" ||
+        event.code === "KeyD" ||
+        event.code === "Space" ||
+        event.code === "ShiftLeft" ||
+        event.code === "ShiftRight"
+      ) {
+        // Moving closes the wheel and plays on with the normal input below.
+        this.pendingWheelClose = true;
+      }
+    }
     switch (event.code) {
       case "Space":
         this.pendingJump = true;
@@ -169,7 +253,7 @@ export class InputController {
         this.pendingUseItem = true;
         break;
       case "KeyT":
-        this.pendingTaunt = true;
+        this.pendingWheelToggle = true;
         break;
       case "KeyV":
         this.pendingMelee = true;
@@ -201,6 +285,13 @@ export class InputController {
     if (performance.now() < this.ignoreMouseUntil) return;
     if (performance.now() - this.lockAcquiredAt < 160) return;
 
+    if (this.wheelOpen) {
+      // Wheel open: left click picks the highlighted wedge, right click closes. Never fires.
+      event.preventDefault();
+      if (event.button === 0) this.pendingWheelClick = true;
+      else if (event.button === 2) this.pendingWheelClose = true;
+      return;
+    }
     if (event.button === 0) {
       event.preventDefault();
       this.mouseLeft = true;
@@ -225,6 +316,12 @@ export class InputController {
     if (performance.now() < this.ignoreMouseUntil) return;
     const mx = Math.max(-140, Math.min(140, event.movementX || 0));
     const my = Math.max(-140, Math.min(140, event.movementY || 0));
+    if (this.wheelOpen) {
+      // Wheel open: mouse movement sweeps the highlight instead of the camera.
+      this.wheelDX += mx;
+      this.wheelDY += my;
+      return;
+    }
     this.lookDX += mx * LOOK_RADIANS_PER_PIXEL * this.sensitivity;
     this.lookDY += my * LOOK_RADIANS_PER_PIXEL * this.sensitivity;
   };
@@ -259,7 +356,10 @@ export class InputController {
       slotPressed: this.pendingSlot,
       abilityPressed: this.pendingAbility,
       useItemPressed: this.pendingUseItem,
+      // T opens the taunt wheel now (picks arrive as emotePressed from the engine), so the old
+      // cycling taunt never fires from real input.
       tauntPressed: this.pendingTaunt,
+      emotePressed: null,
       meleePressed: this.pendingMelee,
       specialPressed: this.pendingSpecial,
       lookDX: this.lookDX,

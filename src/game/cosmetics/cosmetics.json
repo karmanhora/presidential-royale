@@ -1,0 +1,779 @@
+{
+ "sourceVertexColors": {
+  "SUIT": "#252d44",
+  "SUIT2": "#2e3854",
+  "LAPEL": "#323d5c",
+  "SHIRT": "#f3e9cf",
+  "BELT": "#171312",
+  "GOLD": "#c9a44c",
+  "SHOE": "#0e0c0d"
+ },
+ "weaponSkins": [
+  {
+   "id": "gold_standard",
+   "name": "Gold Standard",
+   "rarity": "Legendary",
+   "price": 1200,
+   "materials": {
+    "M_Steel": {
+     "dark": "#b98a1e",
+     "light": "#f1dfae",
+     "metalness": 1,
+     "roughness": 0.2
+    },
+    "M_Polymer": {
+     "dark": "#b98a1e",
+     "light": "#f1dfae",
+     "metalness": 0.8,
+     "roughness": 0.4
+    },
+    "M_Matte": {
+     "dark": "#b98a1e",
+     "light": "#f1dfae",
+     "metalness": 0.8,
+     "roughness": 0.4
+    },
+    "M_Gloss": {
+     "dark": "#b98a1e",
+     "light": "#f1dfae",
+     "metalness": 0.9,
+     "roughness": 0.08
+    }
+   },
+   "pattern": {
+    "type": "none",
+    "typeId": 0,
+    "colors": [
+     "#000000",
+     "#000000",
+     "#000000"
+    ],
+    "scale": 1.0,
+    "on": "light"
+   }
+  },
+  {
+   "id": "newsprint",
+   "name": "Newsprint",
+   "rarity": "Common",
+   "price": 500,
+   "materials": {
+    "M_Steel": {
+     "dark": "#3a3a3c",
+     "light": "#eeeade",
+     "metalness": 0.15,
+     "roughness": 0.8
+    },
+    "M_Polymer": {
+     "dark": "#3a3a3c",
+     "light": "#eeeade",
+     "metalness": 0,
+     "roughness": 1
+    },
+    "M_Matte": {
+     "dark": "#3a3a3c",
+     "light": "#eeeade",
+     "metalness": 0,
+     "roughness": 1
+    },
+    "M_Gloss": {
+     "dark": "#3a3a3c",
+     "light": "#eeeade",
+     "metalness": 0,
+     "roughness": 0.65
+    }
+   },
+   "pattern": {
+    "type": "headline",
+    "typeId": 1,
+    "colors": [
+     "#141414",
+     "#77736a",
+     "#000000"
+    ],
+    "scale": 1.0,
+    "on": "light"
+   }
+  },
+  {
+   "id": "camo_red",
+   "name": "Campaign Camo (Red)",
+   "rarity": "Common",
+   "price": 600,
+   "materials": {
+    "M_Steel": {
+     "dark": "#3a1a20",
+     "light": "#c9333f",
+     "metalness": 0.25,
+     "roughness": 0.65
+    },
+    "M_Polymer": {
+     "dark": "#3a1a20",
+     "light": "#c9333f",
+     "metalness": 0,
+     "roughness": 0.85
+    },
+    "M_Matte": {
+     "dark": "#3a1a20",
+     "light": "#c9333f",
+     "metalness": 0,
+     "roughness": 0.85
+    },
+    "M_Gloss": {
+     "dark": "#3a1a20",
+     "light": "#c9333f",
+     "metalness": 0.1,
+     "roughness": 0.5
+    }
+   },
+   "pattern": {
+    "type": "camo",
+    "typeId": 2,
+    "colors": [
+     "#7d1524",
+     "#ead9c0",
+     "#3b0d17"
+    ],
+    "scale": 1.0,
+    "on": "all"
+   }
+  },
+  {
+   "id": "camo_blue",
+   "name": "Campaign Camo (Blue)",
+   "rarity": "Common",
+   "price": 600,
+   "materials": {
+    "M_Steel": {
+     "dark": "#17233c",
+     "light": "#3668c4",
+     "metalness": 0.25,
+     "roughness": 0.65
+    },
+    "M_Polymer": {
+     "dark": "#17233c",
+     "light": "#3668c4",
+     "metalness": 0,
+     "roughness": 0.85
+    },
+    "M_Matte": {
+     "dark": "#17233c",
+     "light": "#3668c4",
+     "metalness": 0,
+     "roughness": 0.85
+    },
+    "M_Gloss": {
+     "dark": "#17233c",
+     "light": "#3668c4",
+     "metalness": 0.1,
+     "roughness": 0.5
+    }
+   },
+   "pattern": {
+    "type": "camo",
+    "typeId": 2,
+    "colors": [
+     "#163a80",
+     "#d9e2ee",
+     "#0b1a3d"
+    ],
+    "scale": 1.0,
+    "on": "all"
+   }
+  },
+  {
+   "id": "glitter_confetti",
+   "name": "Glitter Confetti",
+   "rarity": "Rare",
+   "price": 800,
+   "materials": {
+    "M_Steel": {
+     "dark": "#17151f",
+     "light": "#2a2638",
+     "metalness": 0.5,
+     "roughness": 0.3
+    },
+    "M_Polymer": {
+     "dark": "#17151f",
+     "light": "#2a2638",
+     "metalness": 0.25,
+     "roughness": 0.5
+    },
+    "M_Matte": {
+     "dark": "#17151f",
+     "light": "#2a2638",
+     "metalness": 0.25,
+     "roughness": 0.5
+    },
+    "M_Gloss": {
+     "dark": "#17151f",
+     "light": "#2a2638",
+     "metalness": 0.35,
+     "roughness": 0.15
+    }
+   },
+   "pattern": {
+    "type": "confetti",
+    "typeId": 3,
+    "colors": [
+     "#ffd23f",
+     "#ff4d8d",
+     "#3ddcc4"
+    ],
+    "scale": 1.0,
+    "on": "all"
+   }
+  },
+  {
+   "id": "marble_monument",
+   "name": "Marble Monument",
+   "rarity": "Legendary",
+   "price": 1100,
+   "materials": {
+    "M_Steel": {
+     "dark": "#b99434",
+     "light": "#f4f1ea",
+     "metalness": 0.4,
+     "roughness": 0.17
+    },
+    "M_Polymer": {
+     "dark": "#b99434",
+     "light": "#f4f1ea",
+     "metalness": 0.15,
+     "roughness": 0.37
+    },
+    "M_Matte": {
+     "dark": "#b99434",
+     "light": "#f4f1ea",
+     "metalness": 0.15,
+     "roughness": 0.37
+    },
+    "M_Gloss": {
+     "dark": "#b99434",
+     "light": "#f4f1ea",
+     "metalness": 0.25,
+     "roughness": 0.08
+    }
+   },
+   "pattern": {
+    "type": "marble",
+    "typeId": 4,
+    "colors": [
+     "#6d7280",
+     "#b4b7bf",
+     "#000000"
+    ],
+    "scale": 1.0,
+    "on": "light"
+   }
+  },
+  {
+   "id": "rose_garden",
+   "name": "Rose Garden",
+   "rarity": "Rare",
+   "price": 750,
+   "materials": {
+    "M_Steel": {
+     "dark": "#8c3b5c",
+     "light": "#f6e3d6",
+     "metalness": 0.25,
+     "roughness": 0.5
+    },
+    "M_Polymer": {
+     "dark": "#8c3b5c",
+     "light": "#f6e3d6",
+     "metalness": 0,
+     "roughness": 0.7
+    },
+    "M_Matte": {
+     "dark": "#8c3b5c",
+     "light": "#f6e3d6",
+     "metalness": 0,
+     "roughness": 0.7
+    },
+    "M_Gloss": {
+     "dark": "#8c3b5c",
+     "light": "#f6e3d6",
+     "metalness": 0.1,
+     "roughness": 0.35
+    }
+   },
+   "pattern": {
+    "type": "floral",
+    "typeId": 5,
+    "colors": [
+     "#e2708f",
+     "#c9a44c",
+     "#6d8f5a"
+    ],
+    "scale": 1.0,
+    "on": "light"
+   }
+  },
+  {
+   "id": "secret_service",
+   "name": "Secret Service",
+   "rarity": "Rare",
+   "price": 850,
+   "materials": {
+    "M_Steel": {
+     "dark": "#0b0c0e",
+     "light": "#1c1f24",
+     "metalness": 0.5,
+     "roughness": 0.55
+    },
+    "M_Polymer": {
+     "dark": "#0b0c0e",
+     "light": "#1c1f24",
+     "metalness": 0.25,
+     "roughness": 0.75
+    },
+    "M_Matte": {
+     "dark": "#0b0c0e",
+     "light": "#1c1f24",
+     "metalness": 0.25,
+     "roughness": 0.75
+    },
+    "M_Gloss": {
+     "dark": "#0b0c0e",
+     "light": "#1c1f24",
+     "metalness": 0.35,
+     "roughness": 0.4
+    }
+   },
+   "pattern": {
+    "type": "earpiece",
+    "typeId": 9,
+    "colors": [
+     "#49c7e8",
+     "#000000",
+     "#000000"
+    ],
+    "scale": 1.0,
+    "on": "all"
+   }
+  },
+  {
+   "id": "fourth_of_july",
+   "name": "Fourth of July",
+   "rarity": "Rare",
+   "price": 800,
+   "materials": {
+    "M_Steel": {
+     "dark": "#1d2f66",
+     "light": "#f1ece0",
+     "metalness": 0.35,
+     "roughness": 0.45
+    },
+    "M_Polymer": {
+     "dark": "#1d2f66",
+     "light": "#f1ece0",
+     "metalness": 0.1,
+     "roughness": 0.65
+    },
+    "M_Matte": {
+     "dark": "#1d2f66",
+     "light": "#f1ece0",
+     "metalness": 0.1,
+     "roughness": 0.65
+    },
+    "M_Gloss": {
+     "dark": "#1d2f66",
+     "light": "#f1ece0",
+     "metalness": 0.2,
+     "roughness": 0.3
+    }
+   },
+   "pattern": {
+    "type": "stars",
+    "typeId": 6,
+    "colors": [
+     "#c92f3b",
+     "#ffffff",
+     "#1d2f66"
+    ],
+    "scale": 1.0,
+    "on": "all"
+   }
+  },
+  {
+   "id": "diamond_donor",
+   "name": "Diamond Donor",
+   "rarity": "Legendary",
+   "price": 1200,
+   "materials": {
+    "M_Steel": {
+     "dark": "#c9a44c",
+     "light": "#f7f7fb",
+     "metalness": 0.9,
+     "roughness": 0.11
+    },
+    "M_Polymer": {
+     "dark": "#c9a44c",
+     "light": "#f7f7fb",
+     "metalness": 0.65,
+     "roughness": 0.31
+    },
+    "M_Matte": {
+     "dark": "#c9a44c",
+     "light": "#f7f7fb",
+     "metalness": 0.65,
+     "roughness": 0.31
+    },
+    "M_Gloss": {
+     "dark": "#c9a44c",
+     "light": "#f7f7fb",
+     "metalness": 0.75,
+     "roughness": 0.08
+    }
+   },
+   "pattern": {
+    "type": "sparkle",
+    "typeId": 7,
+    "colors": [
+     "#ffffff",
+     "#bfe4ff",
+     "#000000"
+    ],
+    "scale": 1.0,
+    "on": "all"
+   }
+  },
+  {
+   "id": "cardboard_campaign",
+   "name": "Cardboard Campaign",
+   "rarity": "Common",
+   "price": 500,
+   "materials": {
+    "M_Steel": {
+     "dark": "#6e4a2a",
+     "light": "#b58a58",
+     "metalness": 0.15,
+     "roughness": 0.9
+    },
+    "M_Polymer": {
+     "dark": "#6e4a2a",
+     "light": "#b58a58",
+     "metalness": 0,
+     "roughness": 1
+    },
+    "M_Matte": {
+     "dark": "#6e4a2a",
+     "light": "#b58a58",
+     "metalness": 0,
+     "roughness": 1
+    },
+    "M_Gloss": {
+     "dark": "#6e4a2a",
+     "light": "#b58a58",
+     "metalness": 0,
+     "roughness": 0.75
+    }
+   },
+   "pattern": {
+    "type": "cardboard",
+    "typeId": 8,
+    "colors": [
+     "#2a1b10",
+     "#98714a",
+     "#000000"
+    ],
+    "scale": 1.0,
+    "on": "all"
+   }
+  },
+  {
+   "id": "neon_rally",
+   "name": "Neon Rally",
+   "rarity": "Legendary",
+   "price": 1000,
+   "materials": {
+    "M_Steel": {
+     "dark": "#0a0a14",
+     "light": "#181826",
+     "metalness": 0.55,
+     "roughness": 0.25
+    },
+    "M_Polymer": {
+     "dark": "#0a0a14",
+     "light": "#181826",
+     "metalness": 0.3,
+     "roughness": 0.45
+    },
+    "M_Matte": {
+     "dark": "#0a0a14",
+     "light": "#181826",
+     "metalness": 0.3,
+     "roughness": 0.45
+    },
+    "M_Gloss": {
+     "dark": "#0a0a14",
+     "light": "#181826",
+     "metalness": 0.4,
+     "roughness": 0.1
+    }
+   },
+   "pattern": {
+    "type": "ribbons",
+    "typeId": 10,
+    "colors": [
+     "#ff2b55",
+     "#1ec8ff",
+     "#000000"
+    ],
+    "scale": 1.0,
+    "on": "all"
+   },
+   "teamEmissiveIntensity": 2.2
+  }
+ ],
+ "suits": [
+  {
+   "id": "midnight_tux",
+   "name": "Midnight Tux",
+   "rarity": "Rare",
+   "price": 850,
+   "roughness": 0.55,
+   "metalness": 0.0,
+   "colors": {
+    "SUIT": "#0d0e14",
+    "SUIT2": "#24242e",
+    "LAPEL": "#24242e",
+    "SHIRT": "#f7f5ee",
+    "BELT": "#171312",
+    "SHOE": "#0e0c0d",
+    "LEGS": "#0d0e14"
+   },
+   "pattern": "none",
+   "stripeColor": null,
+   "extras": [
+    "bowtie"
+   ]
+  },
+  {
+   "id": "cream_linen",
+   "name": "Cream Linen",
+   "rarity": "Common",
+   "price": 600,
+   "roughness": 0.92,
+   "metalness": 0.0,
+   "colors": {
+    "SUIT": "#d9caa4",
+    "SUIT2": "#e9ddbd",
+    "LAPEL": "#e9ddbd",
+    "SHIRT": "#fbf7ea",
+    "BELT": "#5a3b22",
+    "SHOE": "#5a3b22",
+    "LEGS": "#d0c098"
+   },
+   "pattern": "none",
+   "stripeColor": null,
+   "extras": []
+  },
+  {
+   "id": "pinstripe_boss",
+   "name": "Pinstripe Boss",
+   "rarity": "Rare",
+   "price": 800,
+   "roughness": 0.75,
+   "metalness": 0.0,
+   "colors": {
+    "SUIT": "#2a2c34",
+    "SUIT2": "#3a3d48",
+    "LAPEL": "#3a3d48",
+    "SHIRT": "#f1ead6",
+    "BELT": "#171312",
+    "SHOE": "#0e0c0d",
+    "LEGS": "#2a2c34"
+   },
+   "pattern": "pinstripe",
+   "stripeColor": "#aeb0ba",
+   "extras": []
+  },
+  {
+   "id": "velvet_rally",
+   "name": "Velvet Rally",
+   "rarity": "Legendary",
+   "price": 1000,
+   "roughness": 0.98,
+   "metalness": 0.0,
+   "colors": {
+    "SUIT": "#4a0f1c",
+    "SUIT2": "#1e0a10",
+    "LAPEL": "#1e0a10",
+    "SHIRT": "#f3e9cf",
+    "BELT": "#171312",
+    "SHOE": "#0e0c0d",
+    "LEGS": "#4a0f1c"
+   },
+   "pattern": "none",
+   "stripeColor": null,
+   "extras": [],
+   "teamVariants": {
+    "red": {
+     "SUIT": "#4a0f1c",
+     "SUIT2": "#1e0a10",
+     "LAPEL": "#1e0a10",
+     "LEGS": "#4a0f1c"
+    },
+    "blue": {
+     "SUIT": "#101f55",
+     "SUIT2": "#080d26",
+     "LAPEL": "#080d26",
+     "LEGS": "#101f55"
+    }
+   },
+   "tieBase": {
+    "red": "#ff8a8a",
+    "blue": "#a9c4ff"
+   }
+  },
+  {
+   "id": "golf_club",
+   "name": "Golf Club",
+   "rarity": "Common",
+   "price": 600,
+   "roughness": 0.75,
+   "metalness": 0.0,
+   "colors": {
+    "SUIT": "#2f7d5a",
+    "SUIT2": "#f1ecdd",
+    "LAPEL": "#f1ecdd",
+    "SHIRT": "#f1ecdd",
+    "BELT": "#3b2a1c",
+    "SHOE": "#f4f1e8",
+    "LEGS": "#c6b58a"
+   },
+   "pattern": "none",
+   "stripeColor": null,
+   "extras": []
+  },
+  {
+   "id": "debate_night",
+   "name": "Debate Night",
+   "rarity": "Common",
+   "price": 650,
+   "roughness": 0.75,
+   "metalness": 0.0,
+   "colors": {
+    "SUIT": "#34363d",
+    "SUIT2": "#44474f",
+    "LAPEL": "#44474f",
+    "SHIRT": "#dfe6ee",
+    "BELT": "#171312",
+    "SHOE": "#0e0c0d",
+    "LEGS": "#34363d"
+   },
+   "pattern": "none",
+   "stripeColor": null,
+   "extras": [
+    "pocket_square"
+   ]
+  },
+  {
+   "id": "inauguration",
+   "name": "Inauguration",
+   "rarity": "Legendary",
+   "price": 1000,
+   "roughness": 0.5,
+   "metalness": 0.0,
+   "colors": {
+    "SUIT": "#08080a",
+    "SUIT2": "#1d1d22",
+    "LAPEL": "#1d1d22",
+    "SHIRT": "#ffffff",
+    "BELT": "#171312",
+    "SHOE": "#0e0c0d",
+    "LEGS": "#3a3b40"
+   },
+   "pattern": "none",
+   "stripeColor": null,
+   "extras": [
+    "tails",
+    "bowtie"
+   ]
+  },
+  {
+   "id": "casual_friday",
+   "name": "Casual Friday",
+   "rarity": "Common",
+   "price": 600,
+   "roughness": 0.9,
+   "metalness": 0.0,
+   "colors": {
+    "SUIT": "#5a4a3c",
+    "SUIT2": "#6c5a49",
+    "LAPEL": "#6c5a49",
+    "SHIRT": "#cfdcea",
+    "BELT": "#6b4525",
+    "SHOE": "#8a6238",
+    "LEGS": "#3d5b85"
+   },
+   "pattern": "none",
+   "stripeColor": null,
+   "extras": []
+  },
+  {
+   "id": "golden_era",
+   "name": "Golden Era",
+   "rarity": "Legendary",
+   "price": 1000,
+   "roughness": 0.35,
+   "metalness": 0.6,
+   "colors": {
+    "SUIT": "#c6a043",
+    "SUIT2": "#f1e2b4",
+    "LAPEL": "#f1e2b4",
+    "SHIRT": "#fbf5e2",
+    "BELT": "#5b4416",
+    "SHOE": "#5b4416",
+    "LEGS": "#c6a043"
+   },
+   "pattern": "none",
+   "stripeColor": null,
+   "extras": []
+  },
+  {
+   "id": "shadow_cabinet",
+   "name": "Shadow Cabinet",
+   "rarity": "Rare",
+   "price": 900,
+   "roughness": 0.85,
+   "metalness": 0.0,
+   "colors": {
+    "SUIT": "#0b0b0d",
+    "SUIT2": "#121215",
+    "LAPEL": "#121215",
+    "SHIRT": "#111114",
+    "BELT": "#171312",
+    "SHOE": "#0e0c0d",
+    "LEGS": "#0b0b0d"
+   },
+   "pattern": "none",
+   "stripeColor": null,
+   "extras": []
+  }
+ ],
+ "ties": {
+  "team": {
+   "red": "#d02233",
+   "blue": "#2456d6"
+  },
+  "motif": "#f6e7c1",
+  "patterns": {
+   "stripes": {
+    "typeId": 1,
+    "rule": "diagonal, period .045, motif 22%"
+   },
+   "stars": {
+    "typeId": 2,
+    "rule": "five-point stars, cell .034"
+   },
+   "polka": {
+    "typeId": 3,
+    "rule": "dots, cell .024, radius .28 cell"
+   }
+  },
+  "mask": "apply only where abs(object.x) < 0.085, so the armband stays solid team colour"
+ }
+}

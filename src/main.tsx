@@ -7,6 +7,8 @@ import "./styles/tokens.css";
 import "./styles/loadout.css";
 import "./styles/hud.css";
 import "./styles/pause.css";
+import "./styles/shop.css";
+import "./styles/hud-meta.css";
 import App from "./App";
 
 const container = document.getElementById("root");

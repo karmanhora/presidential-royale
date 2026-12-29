@@ -1956,6 +1956,7 @@ export class PrimitiveOperative {
       taunt: this.lastTaunt,
       redacted: this.lastRedacted,
       alterEgo: this.lastAlterEgo,
+      emote: "",
     };
   }
 

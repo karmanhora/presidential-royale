@@ -5,6 +5,8 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { opponentFor, type Politician, type Team } from "../../data/roster";
+import { bannerDataUrl, resolveBanner } from "../../data/shop";
+import { resolveAppliedCosmetics, type AppliedCosmetics, type EquippedIds } from "../cosmetics/apply";
 import { QUALITY_SPEC, type Quality } from "../../state/settings";
 import { eyeY } from "../aim";
 import type { MapSky } from "../maps/types";
@@ -30,6 +32,12 @@ import { MemeWorldFx } from "./memeFx";
 import { OperativeRig, type CharacterDebugStats } from "./operative";
 import { preloadWeaponModels, setWeaponEnvironment } from "./weaponModels";
 import { FirstPersonViewModel } from "./viewmodel";
+
+/** Equipped shop items and level title handed to the arena renderer when a match starts. */
+export interface RendererCosmetics {
+  equipped: EquippedIds;
+  title: string;
+}
 
 const MAX_TRACERS = 96;
 const MAX_PARTICLES = 180;
@@ -317,6 +325,7 @@ function createOperativeView(): PlayerState {
     swapToSlot: null, swapTimer: 0, abilityTimer: 0, cameraDist: 6,
     heldItem: null, taunt: 0, tauntTimer: 0, redactedTimer: 0, shieldTimer: 0, shieldFlash: 0, laserTimer: 0, filibusterTimer: 0, micFlash: 0,
     dead: false, respawnTimer: 0, spawnProtect: 0, hurtTimer: 0, hurtDirX: 0, hurtDirZ: 0,
+    emote: null, emoteTimer: 0, emoteCooldown: 0, emoteSerial: 0,
   };
 }
 
@@ -376,6 +385,10 @@ export class Renderer {
   private viewHold = false;
   private bodyHidden = false;
   private playerWasDead = false;
+  /** Emote wheel camera: third-person pull-back weight (0..1) and last-frame emote state. */
+  private emotePull = 0;
+  private emoteCamOn = false;
+  private disposed = false;
 
   // Run 2.0 enemy bot: the opposing president's rig, driven by sim.bot.
   private readonly botRig: OperativeRig;
@@ -417,10 +430,17 @@ export class Renderer {
   private readonly confettiScale = new THREE.Vector3();
   private readonly confettiColor = new THREE.Color();
 
-  constructor(canvas: HTMLCanvasElement, politician: Politician, quality: Quality, map: GameMap) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    politician: Politician,
+    quality: Quality,
+    map: GameMap,
+    cosmetics: RendererCosmetics | null = null,
+  ) {
     this.canvas = canvas;
     this.team = politician.team;
     this.map = map;
+    const applied: AppliedCosmetics | null = cosmetics ? resolveAppliedCosmetics(cosmetics.equipped, this.team) : null;
     const lighting = map.lighting;
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -493,9 +513,20 @@ export class Renderer {
 
     // Campaign operative: the selected president's GLB (the primitive fallback only covers the load).
     const teamColor = new THREE.Color(TEAM_HEX[this.team]).multiplyScalar(1.85);
-    this.operative = new OperativeRig(politician);
+    this.operative = new OperativeRig(politician, { cosmetics: applied });
     this.scene.add(this.operative.root);
     this.scene.add(this.operative.nameplate);
+    // Equipped nameplate banner: the banner SVG with the player name and level title filled in.
+    if (applied?.bannerId) {
+      const banner = resolveBanner(applied.bannerId);
+      if (banner) {
+        void bannerDataUrl(banner, politician.lastName.toUpperCase(), cosmetics?.title ?? "")
+          .then((url) => {
+            if (!this.disposed) this.operative.setBanner(url);
+          })
+          .catch(() => undefined);
+      }
+    }
 
     // Run 2.0 enemy bot: the opposing party's president, driven by sim.bot each frame.
     this.botRig = new OperativeRig(opponentFor(politician));
@@ -527,7 +558,7 @@ export class Renderer {
     this.arsenalFx = new ArsenalWorldFx(this.scene, this.team, map.powerPad);
 
     // First-person viewmodel (v3 gun GLBs with Sight nodes, suit-sleeve arms, melee props, mic).
-    this.viewmodel = new FirstPersonViewModel(politician);
+    this.viewmodel = new FirstPersonViewModel(politician, applied?.weaponSkin ?? null);
 
     // Tracer pool: one draw call for every live tracer.
     this.tracerPositions = new Float32Array(MAX_TRACERS * 6);
@@ -1072,6 +1103,20 @@ export class Renderer {
       else if (event.skin === "executive-pen") this.addInkFlecks(event);
     } else if (event.type === "special") {
       this.arsenalFx.special(event);
+    } else if (event.type === "capture") {
+      // District captured: a small team-colour confetti puff pops over the district sign.
+      this.addBurst({
+        type: "burst",
+        x: event.x,
+        y: 1.5,
+        z: event.z,
+        dirX: 0,
+        dirY: 1.2,
+        dirZ: 0,
+        count: 40,
+        team: this.team,
+        knockout: false,
+      });
     }
   }
 
@@ -1353,7 +1398,12 @@ export class Renderer {
 
     // First-person: 250 ms dolly from the third-person camera to the operative's eye height.
     // FOV and view direction are unchanged, so the toggle never snaps or pops the zoom.
-    const fpTarget = this.firstPerson ? 1 : 0;
+    // Emote Wheel: while an emote plays in first person the blend runs in reverse, dollying
+    // out to the shoulder camera so the full clip shows, then back to the exact same eye view
+    // (yaw and pitch are untouched) when the emote ends or input cancels it.
+    const emoteOn = p.emote !== null && !p.dead && !sim.matchOver;
+    this.emoteCamOn = emoteOn;
+    const fpTarget = this.firstPerson && !emoteOn ? 1 : 0;
     if (this.viewHold) {
       // QA still frame: the blend stays where debugSetView() put it.
     } else if (this.reducedMotion) {
@@ -1371,8 +1421,27 @@ export class Renderer {
       cz = lerp(cz, pz, fpEase);
     }
 
+    // Emote camera pull-back: a slight rise and step back from the shoulder camera while the
+    // clip plays, eased in over the same 250 ms so the dolly never ends in a hard stop.
+    const pullTarget = emoteOn ? 1 : 0;
+    if (this.reducedMotion) this.emotePull = pullTarget;
+    else if (this.emotePull !== pullTarget) {
+      const step = frameDt / 0.25;
+      this.emotePull = this.emotePull < pullTarget ? Math.min(pullTarget, this.emotePull + step) : Math.max(pullTarget, this.emotePull - step);
+    }
+    const lookX = cx + dirX * 20;
+    const lookY = cy + dirY * 20;
+    const lookZ = cz + dirZ * 20;
+    if (this.emotePull > 0.001) {
+      const eased = this.emotePull * this.emotePull * (3 - 2 * this.emotePull);
+      const pull = eased * 0.85 * (1 - fpEase * 0.6);
+      cx -= dirX * pull;
+      cy += 0.14 * eased * (1 - fpEase * 0.6);
+      cz -= dirZ * pull;
+    }
+
     this.camera.position.set(cx, cy, cz);
-    this.camera.lookAt(cx + dirX * 20, cy + dirY * 20, cz + dirZ * 20);
+    this.camera.lookAt(lookX, lookY, lookZ);
     if (Math.abs(fov - this.lastFov) > 0.01) {
       this.camera.fov = fov;
       this.camera.updateProjectionMatrix();
@@ -1381,9 +1450,10 @@ export class Renderer {
 
     // Fade the own operative out over the second half of the dolly (no midpoint pop) and hide
     // it once the camera is at the eye. The contact-shadow disc stays in the arena.
+    // While a first-person emote is live the body stays visible for the whole clip.
     const fpFade = fpEase <= 0 ? 1 : clamp((0.88 - fpEase) / 0.36, 0, 1);
     this.operative.setFade(Math.round(fpFade * 100) / 100);
-    const hideBody = fpEase > 0.88;
+    const hideBody = fpEase > 0.88 && !(emoteOn && this.firstPerson);
     if (hideBody !== this.bodyHidden) {
       this.bodyHidden = hideBody;
       this.operative.setHidden(hideBody);
@@ -1524,6 +1594,8 @@ export class Renderer {
     const by = lerp(bot.prevY, bot.y, alpha);
     const bz = lerp(bot.prevZ, bot.z, alpha);
     this.botRig.update(this.botSim, bx, by, bz, bot.yaw, frameDt);
+    // Deadpan reaction bubble when the bot sees the player's emote (sim.botReact).
+    this.botRig.setCallout(sim.botReact && bot.active ? sim.botReact.text : null);
   }
 
   private updateTracers(dt: number): void {
@@ -1654,6 +1726,9 @@ export class Renderer {
     scoped: boolean;
     viewmodelVisible: boolean;
     screenBounds: ReturnType<FirstPersonViewModel["getScreenBounds"]>;
+    emoteCamera: boolean;
+    emotePull: number;
+    bodyHidden: boolean;
   } {
     return {
       mode: this.firstPerson ? "first" : "third",
@@ -1662,6 +1737,9 @@ export class Renderer {
       scoped: this.isScoped(),
       viewmodelVisible: this.viewmodel.isVisible(),
       screenBounds: this.viewmodel.getScreenBounds(),
+      emoteCamera: this.emoteCamOn,
+      emotePull: Number(this.emotePull.toFixed(2)),
+      bodyHidden: this.bodyHidden,
     };
   }
 
@@ -1691,6 +1769,7 @@ export class Renderer {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.resizeObserver?.disconnect();
     this.composer.dispose();
     this.arenaTextures.dispose();

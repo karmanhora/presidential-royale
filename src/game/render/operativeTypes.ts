@@ -34,6 +34,8 @@ export interface CharacterDebugStats {
   taunt: number;
   redacted: boolean;
   alterEgo: boolean;
+  /** Active emote clip name ("emote_rally_dance" ...) or "" when no emote plays. */
+  emote: string;
   /** Which character backend is drawing right now. */
   model: "glb" | "primitive-fallback";
   /** Active base animation clip on the GLB rig. */

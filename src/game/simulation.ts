@@ -1,5 +1,6 @@
 import type { CampaignClass, Politician } from "../data/roster";
 import { getPolitician, opponentFor, type Team } from "../data/roster";
+import { EMOTE_COOLDOWN, emoteById } from "../data/emotes";
 import type { SfxName } from "./audio/synth";
 import { createBot, hasLineOfSight, onBotDamaged, resetBot, shoveBot, stepBot, type BotContext } from "./bot";
 import {
@@ -83,6 +84,12 @@ export const RESPAWN_TIME = 3;
 /** Knockouts needed to win the 1v1 match. */
 export const SCORE_TARGET = 10;
 const SLIDE_DURATION = 0.78;
+/** Neutral district hold time (s) before the campaign captures it: one capture per district per match. */
+const CAPTURE_HOLD_TIME = 2;
+const CAPTURE_FLASH_TIME = 2.6;
+const BOT_REACT_TIME = 2.2;
+/** Deadpan bot lines when it watches the player's emote (original, parody only). */
+const BOT_REACT_LINES = ["Noted.", "Bold move.", "I'll allow it.", "Cute routine.", "Focus, candidate."] as const;
 
 // The camera stops for solids and for camera-only blockers (Maple Heights: HQ canopy columns;
 // Capitol Hill Plaza: stair slices). Player movement and weapon rays use sim.map.solids only.
@@ -106,6 +113,7 @@ export const EMPTY_INPUT: SimulationInput = {
   abilityPressed: false,
   useItemPressed: false,
   tauntPressed: false,
+  emotePressed: null,
   meleePressed: false,
   specialPressed: false,
   lookDX: 0,
@@ -196,6 +204,10 @@ export function createSimulation(
     laserTimer: 0,
     filibusterTimer: 0,
     micFlash: 0,
+    emote: null,
+    emoteTimer: 0,
+    emoteCooldown: 0,
+    emoteSerial: 0,
     dead: false,
     respawnTimer: 0,
     spawnProtect: 0,
@@ -280,6 +292,14 @@ export function createSimulation(
     specialSerial: 0,
     specialX: 0,
     specialZ: 0,
+    captures: 0,
+    memeKos: 0,
+    captureSerial: 0,
+    captureFlash: null,
+    captureHold: map.zones
+      .filter((zone) => !zone.team)
+      .map((zone) => ({ id: zone.id, label: zone.label, hold: 0, captured: false })),
+    botReact: null,
     stepAccum: 0,
     stepFoot: 0,
     aimFromEye: false,
@@ -386,8 +406,83 @@ export function stepSimulation(
   const rx = Math.cos(p.yaw);
   const rz = -Math.sin(p.yaw);
 
-  // Movement direction in the yaw frame.
   const moving = Math.hypot(input.moveX, input.moveZ) > 0.02;
+
+  // Emote wheel: stand still and play a full-body clip. Movement, fire, ADS or any other action
+  // cancels at once (no input lock, no cooldown penalty beyond the 1 s gate); damage does not
+  // cancel. The camera is handled by the renderer: it dollies out of first person and back.
+  if (p.emoteCooldown > 0) p.emoteCooldown = Math.max(0, p.emoteCooldown - dt);
+  const emoteAction =
+    moving ||
+    input.fireHeld ||
+    input.firePressed ||
+    input.aimHeld ||
+    input.jumpPressed ||
+    input.crouchPressed ||
+    input.reloadPressed ||
+    input.meleePressed ||
+    input.slotPressed !== null ||
+    input.specialPressed ||
+    input.useItemPressed ||
+    input.abilityPressed;
+  if (p.emote !== null) {
+    if (emoteAction) {
+      p.emote = null;
+      p.emoteTimer = 0;
+      p.emoteCooldown = EMOTE_COOLDOWN;
+    } else {
+      p.emoteTimer -= dt;
+      if (p.emoteTimer <= 0) {
+        p.emote = null;
+        p.emoteTimer = 0;
+        p.emoteCooldown = EMOTE_COOLDOWN;
+      }
+    }
+  }
+  if (input.emotePressed !== null) {
+    const def = emoteById(input.emotePressed);
+    if (def && p.emote === null && p.emoteCooldown <= 0 && p.grounded && !p.sliding) {
+      // Emote while sprinting: stop first, then play. Zero the velocity so the clip starts still.
+      p.emote = def.id;
+      p.emoteTimer = def.duration;
+      p.emoteCooldown = 0;
+      p.emoteSerial++;
+      p.vx = 0;
+      p.vz = 0;
+      p.speed = 0;
+      p.sprinting = false;
+      p.aiming = false;
+      p.taunt = 0;
+      p.tauntTimer = 0;
+      sim.events.push({ type: "emote", id: def.id, name: def.name, x: p.x, y: p.y, z: p.z });
+      reactToEmote(sim, def.name);
+    }
+  }
+  if (p.emote !== null) {
+    // Stand still with the weapon lowered for this step: neutralise every action input.
+    input = {
+      ...input,
+      moveX: 0,
+      moveZ: 0,
+      sprint: false,
+      jumpHeld: false,
+      jumpPressed: false,
+      crouchHeld: false,
+      crouchPressed: false,
+      aimHeld: false,
+      fireHeld: false,
+      firePressed: false,
+      reloadPressed: false,
+      slotPressed: null,
+      meleePressed: false,
+      specialPressed: false,
+      abilityPressed: false,
+      useItemPressed: false,
+      emotePressed: null,
+    };
+  }
+
+  // Movement direction in the yaw frame.
   const normX = moving ? input.moveX / Math.max(1, Math.hypot(input.moveX, input.moveZ)) : 0;
   const normZ = moving ? input.moveZ / Math.max(1, Math.hypot(input.moveX, input.moveZ)) : 0;
   const wishX = fx * normZ + rx * normX;
@@ -671,6 +766,7 @@ export function stepSimulation(
   updateWeapon(sim, input, dt);
   updateMelee(sim, input, dt);
   updateMeme(sim, input, dt);
+  updateCaptures(sim, dt);
   updateProjectiles(sim, dt);
   updateTapeZones(sim, dt);
   updateDummies(sim, dt);
@@ -1239,6 +1335,9 @@ function respawnPlayer(sim: SimulationState): void {
   p.laserTimer = 0;
   p.filibusterTimer = 0;
   p.micFlash = 0;
+  p.emote = null;
+  p.emoteTimer = 0;
+  p.emoteCooldown = 0;
   p.specialTimer = 0;
   p.specialLoop = 0;
   p.abilityTimer = 0;
@@ -1301,6 +1400,8 @@ function damageDummy(
     registerKnockout(sim, sim.team, opts.feedLine ?? `${playerLastName(sim)} \u25b8 ${botLastName(sim)}`);
     addOpinion(sim, OPINION.gainKnockout);
     sim.score[sim.team] += 1;
+    // Economy: a knockout landed while one of the player's meme effects runs is a meme knockout.
+    if (memeActive(sim)) sim.memeKos += 1;
     if (sim.score[sim.team] >= sim.targetScore || sim.suddenDeath) endMatch(sim, sim.team);
   } else if (d === sim.bot) {
     // Shot by the player: turn toward them and hunt, even from outside the view cone.
@@ -1395,6 +1496,74 @@ function coneBlocked(sim: SimulationState, tx: number, ty: number, tz: number): 
  * Meme layer: pickup pads, held items, paired effects, taunt cycle, knockout banners and the
  * Sleepy Grenade. Presentation (meshes, banners, sound) only reads these fields and events.
  */
+/** True while a meme-layer effect runs on the player (laser eyes, filibuster, redacted, shield, mic). */
+function memeActive(sim: SimulationState): boolean {
+  const p = sim.player;
+  return (
+    p.laserTimer > 0 ||
+    p.filibusterTimer > 0 ||
+    p.redactedTimer > 0 ||
+    p.shieldTimer > 0 ||
+    p.micFlash > 0
+  );
+}
+
+/** The bot watches an emote it can see: deadpan bubble, no gameplay change. */
+function reactToEmote(sim: SimulationState, name: string): void {
+  void name;
+  const p = sim.player;
+  const bot = sim.bot;
+  if (!bot.active) return;
+  const dist = Math.hypot(bot.x - p.x, bot.z - p.z);
+  if (dist > 24) return;
+  if (coneBlocked(sim, bot.x, bot.y + 1.3, bot.z)) return;
+  sim.botReact = {
+    serial: p.emoteSerial,
+    text: BOT_REACT_LINES[(p.emoteSerial - 1) % BOT_REACT_LINES.length],
+    timer: BOT_REACT_TIME,
+    maxTimer: BOT_REACT_TIME,
+  };
+}
+
+/**
+ * District capture: hold a neutral district (no spawn HQ) for 2 s while the bot is not inside it.
+ * Each neutral district flips once per match. Captures feed the end-of-match payout (+25 CC, +50 XP).
+ */
+function updateCaptures(sim: SimulationState, dt: number): void {
+  const p = sim.player;
+  const bot = sim.bot;
+  for (const slot of sim.captureHold) {
+    if (slot.captured) continue;
+    const zone = sim.map.zones.find((z) => z.id === slot.id);
+    if (!zone) continue;
+    const inZone = Math.hypot(p.x - zone.x, p.z - zone.z) <= zone.radius;
+    const contested = bot.active && Math.hypot(bot.x - zone.x, bot.z - zone.z) <= zone.radius;
+    if (inZone && !contested) {
+      slot.hold += dt;
+      if (slot.hold >= CAPTURE_HOLD_TIME) {
+        slot.hold = CAPTURE_HOLD_TIME;
+        slot.captured = true;
+        sim.captures += 1;
+        sim.captureSerial += 1;
+        sim.captureFlash = {
+          serial: sim.captureSerial,
+          label: slot.label,
+          timer: CAPTURE_FLASH_TIME,
+          maxTimer: CAPTURE_FLASH_TIME,
+        };
+        sim.events.push({ type: "capture", district: slot.label, x: zone.x, z: zone.z, serial: sim.captureSerial });
+        cue(sim, "capture");
+      }
+    } else if (slot.hold > 0) {
+      slot.hold = Math.max(0, slot.hold - dt * 2);
+    }
+  }
+  if (sim.captureFlash) {
+    sim.captureFlash.timer -= dt;
+    if (sim.captureFlash.timer <= 0) sim.captureFlash = null;
+  }
+}
+
 function updateMeme(sim: SimulationState, input: SimulationInput, dt: number): void {
   const p = sim.player;
 
@@ -1407,6 +1576,10 @@ function updateMeme(sim: SimulationState, input: SimulationInput, dt: number): v
   if (sim.banner) {
     sim.banner.timer -= dt;
     if (sim.banner.timer <= 0) sim.banner = null;
+  }
+  if (sim.botReact) {
+    sim.botReact.timer -= dt;
+    if (sim.botReact.timer <= 0) sim.botReact = null;
   }
 
   // Taunt cycle (T): point and laugh, wave, rally dance, deadpan reading.
@@ -2173,5 +2346,15 @@ export function playerClassLine(
   classDef: CampaignClass,
 ): string {
   return `${politician.name} · ${classDef.name}`;
+}
+
+/** QA hook: hurt the player from a fixed side (checks that damage never cancels an emote). */
+export function debugDamagePlayer(sim: SimulationState, amount: number): void {
+  damagePlayer(sim, amount, sim.player.x + 2, sim.player.z);
+}
+
+/** QA hook: land a hit on the bot through the normal damageDummy path (meme KO bookkeeping). */
+export function debugDamageBot(sim: SimulationState, amount: number): void {
+  damageDummy(sim, sim.bot, amount, 0, 1, 0, 6);
 }
 

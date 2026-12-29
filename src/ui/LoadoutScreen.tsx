@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -16,6 +17,8 @@ import {
 } from "../data/roster";
 import { CONTROL_LEGEND } from "../data/controls";
 import { playSfx, unlockAudio } from "../game/audio/audio";
+import { resolveAppliedCosmetics } from "../game/cosmetics/apply";
+import { useProfile } from "../state/profile";
 import { MAP_OPTIONS, mapOption } from "../game/maps/options";
 import type { MapId } from "../game/maps/types";
 import { clamp } from "../game/math";
@@ -28,6 +31,10 @@ import {
 } from "../game/weapons";
 import { DeployButton } from "./DeployButton";
 import { CheckIcon, DragIcon, LockIcon } from "./Icons";
+import { ComingSoonModal } from "./Modals";
+import { PassScreen } from "./PassScreen";
+import { ProfileChip } from "./ProfileChip";
+import { ShopScreen } from "./ShopScreen";
 import {
   INSPECT_LIMITS,
   INSPECT_START,
@@ -108,6 +115,15 @@ export function LoadoutScreen({
   const initials = `${politician.firstName.charAt(0)}${politician.lastName.charAt(0)}`;
   const selectedMap = mapOption(mapId);
 
+  // Lobby tabs: the loadout stage, the Campaign Store and the Campaign Trail Pass.
+  const [tab, setTab] = useState<"loadout" | "shop" | "pass">("loadout");
+  const [donorOpen, setDonorOpen] = useState(false);
+  const profile = useProfile();
+  const appliedCosmetics = useMemo(
+    () => resolveAppliedCosmetics(profile.equipped, politician.team),
+    [profile.equipped, politician.team],
+  );
+
   const stageRef = useRef<HTMLDivElement>(null);
   const inspectRef = useRef<InspectController | null>(null);
   const radioRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -138,6 +154,7 @@ export function LoadoutScreen({
 
   // Deploy on Enter, except when a focused control needs Enter for its own action.
   useEffect(() => {
+    if (tab !== "loadout") return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Enter" || event.repeat) return;
       if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
@@ -154,7 +171,7 @@ export function LoadoutScreen({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [deploying, onDeploy]);
+  }, [deploying, onDeploy, tab]);
 
   const handlePresidentKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
     let nextIndex: number | null = null;
@@ -288,7 +305,13 @@ export function LoadoutScreen({
     applyRotation();
   };
 
-  const shellClass = `loadout-shell team-${politician.team}${deploying ? " is-deploying" : ""}`;
+  const shellClass = `loadout-shell lobby-shell lobby-shell--${tab} team-${politician.team}${deploying ? " is-deploying" : ""}`;
+  const selectTab = (next: "loadout" | "shop" | "pass") => {
+    if (next === tab) return;
+    unlockAudio();
+    playSfx("uiSelect");
+    setTab(next);
+  };
   const secondaryWeapon = scattergunNameFor(politician.team);
 
   return (
@@ -381,8 +404,41 @@ export function LoadoutScreen({
           </div>
           <span className="script-note representing-note">always on message</span>
         </aside>
+
+        <div className="lobby-bar">
+          <div className="lobby-tabs" role="tablist" aria-label="Lobby sections">
+            {([
+              { id: "loadout", no: "01", label: "Loadout" },
+              { id: "shop", no: "02", label: "Shop" },
+              { id: "pass", no: "03", label: "Pass" },
+            ] as const).map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                role="tab"
+                aria-selected={tab === entry.id}
+                aria-controls="lobby-panel"
+                className={`lobby-tab${tab === entry.id ? " is-selected" : ""}`}
+                data-testid={`lobby-tab-${entry.id}`}
+                onClick={() => selectTab(entry.id)}
+                onPointerEnter={() => playSfx("uiHover")}
+              >
+                <span className="lobby-tab-no" aria-hidden="true">
+                  {entry.no}
+                </span>
+                {entry.label}
+                {entry.id === "pass" && profile.passClaimed.length < 30 && (
+                  <span className="lobby-tab-dot" aria-hidden="true" />
+                )}
+              </button>
+            ))}
+          </div>
+          <ProfileChip onDonorClick={() => { playSfx("uiStamp"); setDonorOpen(true); }} />
+        </div>
       </header>
 
+      <div id="lobby-panel" role="tabpanel" aria-label={tab === "loadout" ? "Loadout" : tab === "shop" ? "Campaign Store" : "Campaign Trail Pass"} className="lobby-panel">
+      {tab === "loadout" && (
       <main className="loadout-body">
         <div className="loadout-column">
           <section className="loadout-section section-presidents">
@@ -592,7 +648,13 @@ export function LoadoutScreen({
             </p>
           </div>
 
-          <InspectStage politician={politician} primary={primary} melee={melee} controllerRef={inspectRef} />
+          <InspectStage
+            politician={politician}
+            primary={primary}
+            melee={melee}
+            cosmetics={appliedCosmetics}
+            controllerRef={inspectRef}
+          />
 
           <div className="stage-nameplate">
             <h2 className="stage-name">{politician.name}</h2>
@@ -617,7 +679,12 @@ export function LoadoutScreen({
           </span>
         </section>
       </main>
+      )}
+      {tab === "shop" && <ShopScreen politicianName={politician.lastName} candidateKey={politician.id} />}
+      {tab === "pass" && <PassScreen />}
+      </div>
 
+      {tab === "loadout" && (
       <footer className="loadout-footer">
         <div className="footer-left">
           <ul className="control-legend" aria-label="Controls">
@@ -644,6 +711,9 @@ export function LoadoutScreen({
           </DeployButton>
         </div>
       </footer>
+      )}
+
+      <ComingSoonModal open={donorOpen} onClose={() => setDonorOpen(false)} variant="donor" />
 
       {deploying && (
         <div className="deploy-wipe" aria-hidden="true">

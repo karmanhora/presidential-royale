@@ -6,6 +6,8 @@
  * All sound design lives in synth.ts. This module only builds the graph, throttles
  * playback, and mixes. It never throws when Web Audio is missing.
  */
+import type { GrooveStyle } from "../../data/emotes";
+import { playEmoteGroove } from "./emoteMusic";
 import { SOUND_DEFS, SOUND_NAMES, type SfxName, type SfxOptions } from "./synth";
 
 export interface AudioDebug {
@@ -17,6 +19,10 @@ export interface AudioDebug {
   voices: number;
   ambience: boolean;
   played: Record<string, number>;
+  /** Emote groove diagnostics: running flag, start count and last beat. */
+  emoteMusic: boolean;
+  emoteMusicStarts: number;
+  lastEmoteBeat: { bpm: number; style: GrooveStyle; duration: number; gain: number } | null;
 }
 
 export interface SoundProbe {
@@ -49,6 +55,11 @@ let ambienceRig: AmbienceRig | null = null;
 const lastPlayedAt = new Map<SfxName, number>();
 let voiceTimes: number[] = [];
 const played: Record<string, number> = {};
+
+/** The one running emote groove (at most one at a time; world-attenuated from the listener). */
+let emoteMusicStop: (() => void) | null = null;
+let emoteMusicStarts = 0;
+let lastEmoteBeat: AudioDebug["lastEmoteBeat"] = null;
 
 interface AmbienceRig {
   sources: AudioScheduledSourceNode[];
@@ -183,6 +194,45 @@ export function playWorldSfx(
   playSfx(name, { ...opts, gain });
 }
 
+/**
+ * Start the paired beat for an emote at the emote's world position. Any previous groove is
+ * stopped first. The beat is original synthesis (see emoteMusic.ts); nothing is sampled.
+ */
+export function startEmoteMusic(
+  bpm: number,
+  style: GrooveStyle,
+  duration: number,
+  x: number,
+  z: number,
+  listenerX: number,
+  listenerZ: number,
+): void {
+  stopEmoteMusic();
+  const dist = Math.hypot(x - listenerX, z - listenerZ);
+  const reach = clampNum(1.15 - dist / MAX_HEAR_DISTANCE, 0.22, 1);
+  const gain = Math.pow(reach, 1.15);
+  emoteMusicStarts++;
+  lastEmoteBeat = { bpm, style, duration, gain: Number(gain.toFixed(3)) };
+  if (!ctx || !sfxBus || ctx.state !== "running") return;
+  try {
+    emoteMusicStop = playEmoteGroove(ctx, sfxBus, ctx.currentTime + 0.02, { bpm, style, duration, gain });
+  } catch {
+    emoteMusicStop = null;
+  }
+}
+
+/** Fade out the running emote groove at once (emote ended, cancelled or the arena closed). */
+export function stopEmoteMusic(): void {
+  if (!emoteMusicStop) return;
+  const stop = emoteMusicStop;
+  emoteMusicStop = null;
+  try {
+    stop();
+  } catch {
+    // ignore
+  }
+}
+
 export function getAudioDebug(): AudioDebug {
   const c = ctx;
   pruneVoices(performance.now());
@@ -200,6 +250,9 @@ export function getAudioDebug(): AudioDebug {
     voices: voiceTimes.length,
     ambience: ambienceRig !== null,
     played: { ...played },
+    emoteMusic: emoteMusicStop !== null,
+    emoteMusicStarts,
+    lastEmoteBeat,
   };
 }
 
