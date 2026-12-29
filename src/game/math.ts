@@ -206,24 +206,35 @@ function pushOutOfBox(x: number, z: number, radius: number, s: CircleBox): [numb
 }
 
 /**
- * Push a capsule circle at (x, z) out of every solid that overlaps its vertical span (feet at
- * `feetY`, capsule `height` tall, `stepUp` lets low tops pass under it). Two passes settle corner
- * and wall-plus-wall contacts. Returns a fresh [x, z] pair; a body that overlaps nothing comes
- * back unchanged. This is the single resolver shared by the player, the bots and the melee lunge.
+ * True when the circle at (x, z) overlaps any solid across the capsule's vertical span.
+ * `feetLimit` and `headLimit` are the same cut-offs the resolver uses.
  */
-export function resolveCircleAgainstSolids(
+function overlapsActiveSolid(
   x: number,
   z: number,
   radius: number,
-  feetY: number,
-  height: number,
-  stepUp: number,
+  feetLimit: number,
+  headLimit: number,
+  solids: readonly CircleBox[],
+): boolean {
+  for (const s of solids) {
+    if (s.maxY <= feetLimit || s.minY >= headLimit) continue;
+    if (circleOverlapsBox(x, z, radius, s.minX, s.maxX, s.minZ, s.maxZ)) return true;
+  }
+  return false;
+}
+
+/** Two standard push passes: nearest exit for every solid that overlaps the circle. */
+function pushPasses(
+  x: number,
+  z: number,
+  radius: number,
+  feetLimit: number,
+  headLimit: number,
   solids: readonly CircleBox[],
 ): [number, number] {
   let cx = x;
   let cz = z;
-  const feetLimit = feetY + stepUp;
-  const headLimit = feetY + height - 0.04;
   for (let pass = 0; pass < 2; pass++) {
     for (const s of solids) {
       if (s.maxY <= feetLimit || s.minY >= headLimit) continue;
@@ -238,4 +249,72 @@ export function resolveCircleAgainstSolids(
     }
   }
   return [cx, cz];
+}
+
+/**
+ * Push a capsule circle at (x, z) out of every solid that overlaps its vertical span (feet at
+ * `feetY`, capsule `height` tall, `stepUp` lets low tops pass under it). Two passes settle corner
+ * and wall-plus-wall contacts. Returns a fresh [x, z] pair; a body that overlaps nothing comes
+ * back unchanged. This is the single resolver shared by the player, the bots and the melee lunge.
+ *
+ * A body can end a pass with its centre inside a solid when the nearest face of one box leads
+ * straight into another (a cover block flush against a crate, or a landing inside two boxes that
+ * stand closer together than the capsule is wide): the passes then bounce it back and forth in
+ * the seam. For that case only, every face and corner exit of the solids in contact is tried and
+ * the nearest one that clears all solids is taken. A shallow overlap with the centre still outside
+ * the box is left as it was, so ordinary corner contact behaves as before.
+ */
+export function resolveCircleAgainstSolids(
+  x: number,
+  z: number,
+  radius: number,
+  feetY: number,
+  height: number,
+  stepUp: number,
+  solids: readonly CircleBox[],
+): [number, number] {
+  const feetLimit = feetY + stepUp;
+  const headLimit = feetY + height - 0.04;
+  const [cx, cz] = pushPasses(x, z, radius, feetLimit, headLimit, solids);
+  if (!overlapsActiveSolid(cx, cz, radius, feetLimit, headLimit, solids)) return [cx, cz];
+  // Shallow corner bounces (the centre is still outside every solid) settle on the next step as
+  // they always did; only a body whose centre ended up inside a solid is treated as wedged.
+  let centreInside = false;
+  for (const s of solids) {
+    if (s.maxY <= feetLimit || s.minY >= headLimit) continue;
+    if (cx > s.minX && cx < s.maxX && cz > s.minZ && cz < s.maxZ) {
+      centreInside = true;
+      break;
+    }
+  }
+  if (!centreInside) return [cx, cz];
+
+  let bestX = cx;
+  let bestZ = cz;
+  let bestDist = Infinity;
+  for (const s of solids) {
+    if (s.maxY <= feetLimit || s.minY >= headLimit) continue;
+    if (!circleOverlapsBox(cx, cz, radius, s.minX, s.maxX, s.minZ, s.maxZ)) continue;
+    const exits: readonly (readonly [number, number])[] = [
+      [s.minX - radius, cz],
+      [s.maxX + radius, cz],
+      [cx, s.minZ - radius],
+      [cx, s.maxZ + radius],
+      [s.minX - radius, s.minZ - radius],
+      [s.minX - radius, s.maxZ + radius],
+      [s.maxX + radius, s.minZ - radius],
+      [s.maxX + radius, s.maxZ + radius],
+    ];
+    for (const [ex, ez] of exits) {
+      const [tx, tz] = pushPasses(ex, ez, radius, feetLimit, headLimit, solids);
+      if (overlapsActiveSolid(tx, tz, radius, feetLimit, headLimit, solids)) continue;
+      const d = Math.hypot(tx - cx, tz - cz);
+      if (d < bestDist) {
+        bestDist = d;
+        bestX = tx;
+        bestZ = tz;
+      }
+    }
+  }
+  return bestDist < Infinity ? [bestX, bestZ] : [cx, cz];
 }

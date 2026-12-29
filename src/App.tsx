@@ -27,7 +27,7 @@ const WIPE_MS = 470;
 // so the wipe covers the download.
 const loadArena = () => import("./ui/Arena");
 const Arena = lazy(() => loadArena().then((module) => ({ default: module.Arena })));
-// Map data (and the Capitol Hill GLB loader) also stays out of the entry chunk.
+// Map data (and the GLB map loaders) also stays out of the entry chunk.
 const loadArenaMap = (id: MapId): Promise<GameMap> =>
   import("./game/maps").then((module) => module.loadMap(id));
 
@@ -39,7 +39,7 @@ export default function App() {
   // Loadout choices: primary weapon (slot 1) and melee skin. Both are session-only like the class.
   const [primary, setPrimary] = useState<WeaponId>(DEFAULT_PRIMARY);
   const [melee, setMelee] = useState<MeleeSkinId>(DEFAULT_MELEE);
-  // Loadout map: Maple Heights (default) or Capitol Hill Plaza.
+  // Loadout map: Maple Heights (default), Capitol Hill Plaza or Redacted Island.
   const [mapId, setMapId] = useState<MapId>("maple-heights");
   const [activeMap, setActiveMap] = useState<GameMap | null>(null);
   const [deployError, setDeployError] = useState<string | null>(null);
@@ -60,14 +60,14 @@ export default function App() {
   }, [settings.volume, settings.muted]);
 
   // Warm the arena chunk and the selected map's GLBs after the loadout screen settles,
-  // without blocking first paint. Capitol Hill starts sooner because its GLBs are 4 MB.
+  // without blocking first paint. The GLB arenas start sooner because they fetch model files.
   useEffect(() => {
     if (screen !== "loadout") return;
     const warm = () => {
       void loadArena();
       void loadArenaMap(mapId).catch(() => undefined);
     };
-    const timer = window.setTimeout(warm, mapId === "capitol-hill" ? 200 : 900);
+    const timer = window.setTimeout(warm, mapId === "maple-heights" ? 900 : 200);
     return () => window.clearTimeout(timer);
   }, [screen, mapId]);
 

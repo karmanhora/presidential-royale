@@ -3,8 +3,8 @@ import type { Team } from "../../data/roster";
 import type { MemeItemId, PadId } from "../meme";
 import type { DistrictZone, Solid } from "../map";
 
-/** Selectable arenas. Maple Heights is the original; Capitol Hill Plaza ships as Arena 2. */
-export type MapId = "maple-heights" | "capitol-hill";
+/** Selectable arenas. Maple Heights is the original; Capitol Hill Plaza is Arena 2; Redacted Island is Arena 3. */
+export type MapId = "maple-heights" | "capitol-hill" | "redacted-island";
 
 export interface SpawnPoint {
   x: number;
@@ -14,8 +14,8 @@ export interface SpawnPoint {
 }
 
 /**
- * Walkable ramp prism (COL_Ramp_*). The top rises linearly from `low` (height yLow) to `high`
- * (height yHigh) along `axis`; the remaining stretch to the footprint edge is a flat lip.
+ * Walkable ramp prism. The top rises linearly from `low` (height yLow) to `high` (height yHigh)
+ * along `axis` (Capitol Hill COL_Ramp_* boxes, Redacted Island ramp wedges).
  */
 export interface Slope {
   minX: number;
@@ -99,7 +99,7 @@ export interface ProceduralWorld {
   kind: "procedural";
 }
 
-/** Capitol Hill Plaza: the visual GLB scene rendered as-is, plus its spinning pickup meshes. */
+/** GLB arenas (Capitol Hill Plaza, Redacted Island): the visual scene as-is, plus spinning pickup meshes (may be empty). */
 export interface GltfWorld {
   kind: "gltf";
   scene: THREE.Group;
@@ -113,7 +113,7 @@ export interface GameMap {
   id: MapId;
   name: string;
   solids: readonly Solid[];
-  /** Solids plus camera-only blockers (ramp slices on Capitol Hill). */
+  /** Solids plus camera-only blockers (ramp slices and perimeter walls on the GLB arenas). */
   cameraBlockers: readonly Solid[];
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   spawns: Record<Team, SpawnPoint>;
@@ -125,8 +125,8 @@ export interface GameMap {
   supportHeightAt(x: number, z: number, feetY: number): number;
   /**
    * True when solid tops are walkable for the player: low cover blocks, planters, crates and roof
-   * parapets (Maple Heights). Capitol Hill's solids are walls and decorative collision; its
-   * walkable raised surfaces come from its platforms instead.
+   * parapets (Maple Heights). On the GLB arenas (Capitol Hill, Redacted Island) solids are walls,
+   * cover and decorative collision; their walkable raised surfaces come from platforms and ramps.
    */
   standOnSolidTops: boolean;
   surfaceAt(x: number, y: number, z: number): "grass" | "hard";

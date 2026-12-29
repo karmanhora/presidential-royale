@@ -29,6 +29,12 @@ export interface DistrictZone {
   z: number;
   radius: number;
   team?: Team;
+  /**
+   * Optional height band for district capture: a body counts for the hold (or contests it) only
+   * when its feet are between `minY` and `maxY`. Omit both for a ground-level district.
+   */
+  minY?: number;
+  maxY?: number;
 }
 
 export interface DummySpawn {

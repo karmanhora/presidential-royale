@@ -179,7 +179,8 @@
     color 180ms var(--ease-swift);
 }
 
-.map-tab:not(:disabled):hover {
+/* Hover darkens an idle tab only: the selected pill keeps its cream label on hover. */
+.map-tab:not(:disabled):not(.is-selected):hover {
   color: var(--ink);
 }
 
@@ -320,6 +321,14 @@
   color: var(--label-ink);
   transform: rotate(-4deg);
   pointer-events: none;
+}
+
+/* With three map tabs the picker reaches the script note on laptop widths. The note is
+   decorative, so it yields whenever the header is too narrow for it. */
+@media (max-width: 1439px) {
+  .representing-note {
+    display: none;
+  }
 }
 
 /* ---------- Body ---------- */

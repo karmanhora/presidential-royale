@@ -1697,10 +1697,17 @@ function updateCaptures(sim: SimulationState, dt: number): void {
     if (slot.captured) continue;
     const zone = sim.map.zones.find((z) => z.id === slot.id);
     if (!zone) continue;
-    const inZone = Math.hypot(p.x - zone.x, p.z - zone.z) <= zone.radius;
+    // A raised district (Redacted Island's Vault helipad) only counts bodies in its height band.
+    const inBand = (y: number): boolean =>
+      (zone.minY === undefined || y >= zone.minY) && (zone.maxY === undefined || y <= zone.maxY);
+    const inZone = Math.hypot(p.x - zone.x, p.z - zone.z) <= zone.radius && inBand(p.y);
     // Any active rival bot inside the district contests the hold.
     const contested = sim.bots.some(
-      (b) => b.active && b.team !== sim.team && Math.hypot(b.x - zone.x, b.z - zone.z) <= zone.radius,
+      (b) =>
+        b.active &&
+        b.team !== sim.team &&
+        Math.hypot(b.x - zone.x, b.z - zone.z) <= zone.radius &&
+        inBand(b.y),
     );
     if (inZone && !contested) {
       slot.hold += dt;

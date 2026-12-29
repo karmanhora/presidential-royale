@@ -696,23 +696,30 @@ export class Renderer {
   }
 
   /**
-   * Arena 2: attach the visual GLB. Colours come from COLOR_0; the emissive materials keep their
-   * KHR emissive strength so the half-res bloom pass catches lamps and pad rings.
+   * GLB arenas (Capitol Hill Plaza, Redacted Island): attach the visual GLB. Colours come from
+   * COLOR_0; the emissive materials keep their KHR emissive strength so the half-res bloom pass
+   * catches lamps and pad rings.
    */
   private addGltfWorld(root: THREE.Group, spinners: readonly THREE.Object3D[]): void {
     root.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (!mesh.isMesh) return;
-      const isBackdrop = mesh.name.startsWith("Backdrop");
-      mesh.castShadow = !isBackdrop;
-      mesh.receiveShadow = !isBackdrop;
+      const meshBase = mesh.name.split("_")[0];
+      const isBackdrop = meshBase === "Backdrop";
+      // The sea backdrop never takes part in shadows, and the flat text decals and the yacht
+      // sit flush on sand or deck: neither casts a useful shadow.
+      const isDecal = meshBase === "Decals";
+      mesh.castShadow = !isBackdrop && !isDecal && meshBase !== "Yacht";
+      mesh.receiveShadow = !isBackdrop && !isDecal;
       const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       for (const mat of materials) {
         const std = mat as THREE.MeshStandardMaterial;
         if (!std.isMeshStandardMaterial) continue;
-        // The GLB ships without an environment: metal, glass and water borrow the weapon-only
-        // RoomEnvironment so they read as glossy materials under the dusk sky.
-        if (std.name === "M_metal" || std.name === "M_glass" || std.name === "M_water") {
+        // The GLBs ship without an environment: metal, glass and water borrow the weapon-only
+        // RoomEnvironment so they read as glossy materials under the sunset sky. Material names
+        // differ in case between the arenas (M_metal / M_Metal), so compare lower case.
+        const matName = std.name.toLowerCase();
+        if (matName === "m_metal" || matName === "m_glass" || matName === "m_water") {
           std.envMap = this.weaponEnv;
           std.envMapIntensity = 0.6;
         }

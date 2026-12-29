@@ -23,6 +23,15 @@ export const MAP_OPTIONS: readonly MapOption[] = [
       "Capitol Hill Plaza is a capitol square. The Steps climb to a terrace; the Pool lane runs north and the Garden south.",
     padNames: "Pool, Steps or Garden",
   },
+  {
+    id: "redacted-island",
+    name: "Redacted Island",
+    shortName: "Redacted",
+    blurb: "A helipad vault, pool deck, dock and two villas.",
+    howtoIntro:
+      "Redacted Island is a fictional island. West is Red, east is Blue; the Pool deck is north, the Dock is south, and the Vault helipad is 3.6 m up the centre ramps.",
+    padNames: "Pool, Vault or Dock",
+  },
 ];
 
 export function mapOption(id: MapId): MapOption {

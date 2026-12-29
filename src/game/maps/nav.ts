@@ -109,6 +109,7 @@ const NODE_CLEARANCE = CAPSULE_RADIUS + NODE_MARGIN;
 const SAMPLE_RADIUS = CAPSULE_RADIUS + 0.12;
 /** Largest height change a walker takes in one sample step (ramp slope plus step-up). */
 const STEP_LIMIT = 0.62;
+/** Default ceiling for walkable surfaces: Capitol Hill's highest platform is its 3.0 m bus roof. */
 const MAX_WALK_Y = 3.2;
 const NODE_REACH = 0.3;
 const START_RADIUS = 3.2;
@@ -136,6 +137,8 @@ export interface GridNavInput {
   rampHeightAt(x: number, z: number): number | null;
   /** Patrol stops (district centres), in route order. */
   stops: readonly { x: number; y: number; z: number }[];
+  /** Highest walkable surface in metres (default MAX_WALK_Y). Redacted Island's helipad is 3.6 m up. */
+  maxWalkY?: number;
 }
 
 /**
@@ -146,6 +149,7 @@ export interface GridNavInput {
  */
 export function buildGridNav(input: GridNavInput): NavGraph {
   const { solids, bounds, supportHeightAt, rampHeightAt } = input;
+  const maxWalkY = input.maxWalkY ?? MAX_WALK_Y;
 
   // Spatial hash of the solids so each clearance test only looks at nearby boxes.
   const hash = new Map<number, number[]>();
@@ -208,7 +212,7 @@ export function buildGridNav(input: GridNavInput): NavGraph {
       const x = (kMinX + ix) * GRID_SPACING;
       const z = (kMinZ + iz) * GRID_SPACING;
       const y = supportHeightAt(x, z, 50);
-      if (y > MAX_WALK_Y) continue;
+      if (y > maxWalkY) continue;
       let level = true;
       for (const [ox, oz] of FOOTPRINT_SAMPLES) {
         if (Math.abs(supportHeightAt(x + ox, z + oz, y) - y) > STEP_UP) {
