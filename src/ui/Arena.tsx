@@ -2,6 +2,14 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import type { GameMap } from "../game/maps/types";
 import type { PoliticianLoadout } from "../game/types";
 import { GameEngine } from "../game/GameEngine";
+import {
+  applyAudioSettings,
+  getAudioDebug,
+  playImpact,
+  playSfx,
+  playSupersonicSnap,
+  playWorldSfx,
+} from "../game/audio/audio";
 import { getHudSnapshot, resetHits, subscribeHud } from "../state/hudStore";
 import type { GameSettings } from "../state/settings";
 import { Hud } from "./Hud";
@@ -44,7 +52,11 @@ export function Arena({ loadout, map, settings, paused, onPauseRequest }: ArenaP
       initialRef.current.map,
     );
     engineRef.current = engine;
-    window.__RVD_DEBUG__ = { engine };
+    window.__RVD_DEBUG__ = {
+      engine,
+      // QA surface for audio probes: drive individual cues and read the mixer counters.
+      audio: { applyAudioSettings, getAudioDebug, playImpact, playSfx, playSupersonicSnap, playWorldSfx },
+    };
     engine.start();
     setReady(true);
     // Chrome needs a user gesture for pointer lock. The Deploy click may still count; if not, the

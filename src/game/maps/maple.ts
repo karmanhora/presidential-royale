@@ -12,7 +12,7 @@ import {
 import { PAD_SPOTS } from "../meme";
 import { SUN_DIR, SUN_LIGHT_POS } from "../render/sun";
 import { POWER_PAD } from "../weapons";
-import type { GameMap, NavGraph, NavWaypoint } from "./types";
+import type { GameMap, ImpactSurface, NavGraph, NavWaypoint } from "./types";
 
 /* Maple Heights waypoint graph (moved unchanged from bot.ts). */
 
@@ -194,6 +194,32 @@ export const MAPLE_LIGHTING = {
   },
 };
 
+/**
+ * Impact materials (Run 2.7): brick town hall, library, diner, houses and planters are
+ * marble; the two crate stacks are timber; rooftop AC units, parapets and the HQ canopy
+ * columns are metal; everything else falls back to the ground surface (grass or paving).
+ */
+function impactSurfaceAt(x: number, y: number, z: number): ImpactSurface {
+  let bestTag: string | null = null;
+  let bestArea = Infinity;
+  for (const s of SOLIDS) {
+    if (s.maxY <= 0.01) continue;
+    if (x < s.minX - 0.08 || x > s.maxX + 0.08 || z < s.minZ - 0.08 || z > s.maxZ + 0.08) continue;
+    if (y < s.minY - 0.2 || y > s.maxY + 0.2) continue;
+    const area = (s.maxX - s.minX) * (s.maxZ - s.minZ);
+    if (area < bestArea) {
+      bestArea = area;
+      bestTag = s.tag;
+    }
+  }
+  if (bestTag !== null) {
+    if (bestTag.includes("crates")) return "wood";
+    if (bestTag === "roof-ac" || bestTag === "hq-canopy-column" || bestTag.includes("parapet")) return "metal";
+    return "marble";
+  }
+  return surfaceAt(x, y, z) === "hard" ? "marble" : "grass";
+}
+
 export const MAPLE_MAP: GameMap = {
   id: "maple-heights",
   name: "Maple Heights",
@@ -209,6 +235,7 @@ export const MAPLE_MAP: GameMap = {
   supportHeightAt,
   standOnSolidTops: true,
   surfaceAt,
+  impactSurfaceAt,
   locationAt,
   nav: buildNav(),
   lighting: MAPLE_LIGHTING,

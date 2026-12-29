@@ -311,6 +311,9 @@ export class GlbOperative {
   private meleeSwingOn = false;
   private meleeSkinNow: MeleeSkinId = "letter-opener";
   private inspectMode = false;
+  /** Extra Red Tape roll spin accumulated during a reload (Run 2.7). */
+  private tapeSpin = 0;
+  private tapeSpinTime = -1;
   private inspectWeapon: WeaponId = "rifle";
   private flashSlotScale = FLASH_SCALE_RIFLE;
   private disposed = false;
@@ -1162,12 +1165,18 @@ export class GlbOperative {
     if (rig && rig.root.visible) {
       const kick = inMatch ? clamp(p.muzzleKick, 0, 1) : 0;
       rig.root.position.set(0, -0.05 * kick, 0);
-      if (rig.pump) rig.pump.position.z = rig.pumpRestZ + 0.055 * kick;
+      // Reload (Run 2.7): same window as the viewmodel and RELOAD_CUES in weapons.ts, so the
+      // scattergun pump rack and the magazine swap match their sounds in both cameras.
+      let reloadPr = -1;
+      if (inMatch && p.reloading) reloadPr = clamp(1 - p.reloadTimer / def.reloadTime, 0, 1);
+      if (rig.pump) {
+        const pumpReload = reloadPr < 0 ? 0 : smoothstep(0.16, 0.46, reloadPr) * (1 - smoothstep(0.68, 0.84, reloadPr));
+        rig.pump.position.z = rig.pumpRestZ + 0.055 * kick + 0.085 * pumpReload;
+      }
       if (rig.magazine) {
         let e = 0;
         if (inMatch && p.reloading) {
-          const pr = clamp(1 - p.reloadTimer / def.reloadTime, 0, 1);
-          e = smoothstep(0.08, 0.3, pr) * (1 - smoothstep(0.62, 0.9, pr));
+          e = smoothstep(0.16, 0.34, reloadPr) * (1 - smoothstep(0.64, 0.86, reloadPr));
         }
         rig.magazine.position.copy(rig.magRest);
         if (rig.magStyle === "drop") {
@@ -1185,7 +1194,16 @@ export class GlbOperative {
         const ammo = inMatch ? (p.weaponSlot === 0 ? p.ammo[0] : 0) : def.magSize;
         rig.barrelLoad.visible = ammo > 0 && (!inMatch || (p.muzzleKick < 0.04 && !p.reloading));
       }
-      if (rig.tapeRoll) rig.tapeRoll.rotation.x = rig.tapeRestRotX + time * 2.6;
+      if (rig.tapeRoll) {
+        // Red Tape reload: the roll spins up while the fresh roll unspools (0.16..0.84), the
+        // same window as the tapeRoll / tapeSlap cues.
+        if (reloadPr >= 0.16 && reloadPr < 0.84) {
+          const step = this.tapeSpinTime >= 0 ? clamp(time - this.tapeSpinTime, 0, 0.05) : 0;
+          this.tapeSpin += step * 24;
+        }
+        rig.tapeRoll.rotation.x = rig.tapeRestRotX + time * 2.6 + this.tapeSpin;
+      }
+      this.tapeSpinTime = time;
     }
     // Ribbon-cutting scissors: blades open during the wind-up and snap shut at the hit frame.
     const u = inMatch ? clamp(1 - p.meleeTimer / MELEE.duration, 0, 1) : 0;

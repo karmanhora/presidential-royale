@@ -6,7 +6,7 @@ import type { Solid } from "./map";
 import type { GameMap, NavGraph } from "./maps/types";
 import { clamp, lerp, rayAABB, rayCylinder, resolveCircleAgainstSolids } from "./math";
 import type { BotEquipped, BotState, SimulationState } from "./types";
-import { weaponById, type WeaponDef, type WeaponId } from "./weapons";
+import { reloadCuesFor, weaponById, type WeaponDef, type WeaponId } from "./weapons";
 
 /**
  * Run 2.4: the 5v5 bot brain. Every difficulty and movement value lives in BOT_CONFIG below.
@@ -658,7 +658,8 @@ function startReload(bot: BotState, ctx: BotContext): void {
   bot.reloading = true;
   bot.reloadTimer = weapon.reloadTime;
   bot.burstLeft = 0;
-  ctx.cue("reloadOut", bot.x, bot.z);
+  const firstCue = reloadCuesFor(weapon.id)[0];
+  if (firstCue) ctx.cue(firstCue.sfx, bot.x, bot.z);
 }
 
 interface TargetPoint {
@@ -744,6 +745,7 @@ function fireBotShot(sim: SimulationState, bot: BotState, target: BotState | "pl
   let dirXAcc = 0;
   let dirZAcc = 0;
   let hitPoint: { x: number; y: number; z: number } | null = null;
+  let hitAnyTarget = false;
 
   for (let i = 0; i < pellets; i++) {
     const yawP = yaw + (pellets > 1 ? (ctx.rand() * 2 - 1) * pelletSpread : 0);
@@ -771,6 +773,7 @@ function fireBotShot(sim: SimulationState, bot: BotState, target: BotState | "pl
       }
     }
     if (i === 0 || hitTarget) hitPoint = { x: eyeX + dx * bestT, y: eyeY + dy * bestT, z: eyeZ + dz * bestT };
+    if (hitTarget) hitAnyTarget = true;
     if (hitTarget) {
       const falloffT = clamp((bestT - weapon.falloffStart) / Math.max(0.01, weapon.falloffEnd - weapon.falloffStart), 0, 1);
       totalDamage += weapon.damage * lerp(1, weapon.minDamageMult, falloffT);
@@ -792,6 +795,7 @@ function fireBotShot(sim: SimulationState, bot: BotState, target: BotState | "pl
     toZ: end.z,
     color: weapon.tracer,
     width: weapon.tracerWidth,
+    hit: hitAnyTarget ? "bot" : hitPoint ? "world" : "miss",
     bot: true,
     botId: bot.id,
   });
@@ -890,7 +894,9 @@ export function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: Bo
       bot.reserve -= take;
       bot.reloading = false;
       bot.reloadTimer = 0;
-      ctx.cue("reloadIn", bot.x, bot.z);
+      const cues = reloadCuesFor(weapon.id);
+      const lastCue = cues[cues.length - 1];
+      if (lastCue) ctx.cue(lastCue.sfx, bot.x, bot.z);
     }
   }
 

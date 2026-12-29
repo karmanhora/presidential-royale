@@ -1,14 +1,27 @@
 /**
- * Live audio layer: one AudioContext for the whole app, a master gain wired to the
- * volume slider and mute toggle, a soft compressor to stop autofire stacking, distance
- * attenuation for world cues, and a quiet synthesized suburb ambience.
+ * Live audio layer: one AudioContext for the whole app, a pooled and throttled voice
+ * mixer with per-voice distance filtering and stereo panning, a bus limiter, the master
+ * gain wired to the volume slider and mute toggle, and a soft-clip safety net.
  *
- * All sound design lives in synth.ts. This module only builds the graph, throttles
- * playback, and mixes. It never throws when Web Audio is missing.
+ * All sound design lives in synth.ts. This module only builds the graph, pools voices,
+ * throttles playback, and mixes. It never throws when Web Audio is missing.
  */
 import type { GrooveStyle } from "../../data/emotes";
 import { playEmoteGroove } from "./emoteMusic";
-import { SOUND_DEFS, SOUND_NAMES, type SfxName, type SfxOptions } from "./synth";
+import { SOUND_DEFS, SOUND_NAMES, type SfxName, type SfxOptions, type SoundDef } from "./synth";
+
+/** Surface a round struck; selects the impact sound. */
+export type ImpactSurface = "marble" | "sand" | "wood" | "metal" | "water" | "grass";
+
+/** Detail of the most recently started voice (for QA probes and tuning). */
+export interface VoiceLog {
+  name: SfxName;
+  gain: number;
+  pan: number;
+  cutoff: number;
+  dist: number;
+  world: boolean;
+}
 
 export interface AudioDebug {
   state: "none" | "suspended" | "running" | "closed" | "interrupted";
@@ -16,9 +29,21 @@ export interface AudioDebug {
   volume: number;
   muted: boolean;
   master: number;
+  /** Voices sounding or booked right now. */
   voices: number;
+  /** Hard cap on simultaneous voices. */
+  maxVoices: number;
+  /** Highest `voices` count reached since the page loaded. */
+  maxActive: number;
+  /** Total voices started. */
+  started: number;
+  /** Voices cut short (oldest first) to make room at the cap. */
+  stolen: number;
+  /** Cues dropped by the per-sound throttle, the hear limit or the voice cap. */
+  dropped: number;
   ambience: boolean;
   played: Record<string, number>;
+  last: VoiceLog | null;
   /** Emote groove diagnostics: running flag, start count and last beat. */
   emoteMusic: boolean;
   emoteMusicStarts: number;
@@ -33,13 +58,49 @@ export interface SoundProbe {
   ok: boolean;
 }
 
+/** Offline stress render of the real mix chain: full auto + specials + memes at gain 1. */
+export interface MixStressProbe {
+  seconds: number;
+  voicesScheduled: number;
+  /** Highest absolute sample after the limiter, master (volume 100) and soft clip. */
+  peak: number;
+  rms: number;
+  /** Samples at or past full scale (|v| >= 0.999). */
+  clipped: number;
+  /** Samples in the soft-clip knee (|v| >= 0.7). */
+  knee: number;
+}
+
 type AudioContextCtor = new (options?: AudioContextOptions) => AudioContext;
 
-const MAX_VOICES = 26;
-const VOICE_WINDOW_MS = 80;
-const MAX_HEAR_DISTANCE = 34;
+/** Hard cap on simultaneous voices. At the cap the oldest voice is faded out and reused. */
+const MAX_VOICES = 28;
+const HEAR_DEFAULT = 34;
+/** Seconds added before a voice starts, to keep scheduling off the audio thread's edge. */
+const LOOKAHEAD = 0.012;
+/** Default voice lifetime when a SoundDef does not declare `dur`. */
+const DEFAULT_DUR = 1.4;
+const SNAP_RADIUS = 2.6;
+/** Weapons that eject a brass casing after each shot. */
+const FIREARM_SHOTS: ReadonlySet<SfxName> = new Set<SfxName>(["rifle", "filibusterSmg", "scatter", "exitPoll"]);
+const IMPACT_SFX: Record<ImpactSurface, SfxName> = {
+  marble: "impactMarble",
+  sand: "impactSand",
+  wood: "impactWood",
+  metal: "impactMetal",
+  water: "impactWater",
+  grass: "impactGrass",
+};
 const TOWN_HALL_X = 0;
 const TOWN_HALL_Z = 0;
+
+interface Voice {
+  gain: GainNode;
+  filter: BiquadFilterNode;
+  panner: StereoPannerNode | null;
+  startAt: number;
+  endAt: number;
+}
 
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
@@ -53,7 +114,13 @@ let ambienceWanted = false;
 let ambienceRig: AmbienceRig | null = null;
 
 const lastPlayedAt = new Map<SfxName, number>();
-let voiceTimes: number[] = [];
+/** Live voices, oldest first (order of startAt). */
+const voices: Voice[] = [];
+let startedTotal = 0;
+let maxActiveTotal = 0;
+let stolenTotal = 0;
+let droppedTotal = 0;
+let lastVoice: VoiceLog | null = null;
 const played: Record<string, number> = {};
 
 /** The one running emote groove (at most one at a time; world-attenuated from the listener). */
@@ -76,6 +143,60 @@ function clampNum(v: number, lo: number, hi: number): number {
 function masterTarget(): number {
   if (muted) return 0;
   return Math.pow(clampNum(volume, 0, 100) / 100, 1.5) * 0.9;
+}
+
+/**
+ * Soft-clip curve: unity gain below 0.7, then a tanh shoulder that reaches full scale at 1.
+ * WaveShaper clamps its input to [-1, 1], so the curve's ends are a hard ceiling at 1.0.
+ */
+function softClipCurve(): Float32Array<ArrayBuffer> {
+  const n = 2049;
+  const curve = new Float32Array(new ArrayBuffer(n * 4));
+  const knee = 0.7;
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 2 - 1;
+    const a = Math.abs(x);
+    const y = a <= knee ? a : knee + (1 - knee) * Math.tanh((a - knee) / (1 - knee));
+    curve[i] = x < 0 ? -y : y;
+  }
+  return curve;
+}
+
+interface MixChain {
+  master: GainNode;
+  sfxBus: GainNode;
+  ambBus: GainNode;
+}
+
+/**
+ * Output chain shared by the live context and the offline stress probe:
+ *   voices -> buses -> limiter (fast, firm) -> master (volume/mute) -> soft clip -> destination
+ */
+function buildGraph(c: BaseAudioContext, masterValue: number): MixChain {
+  const masterNode = c.createGain();
+  masterNode.gain.value = masterValue;
+  const clip = c.createWaveShaper();
+  clip.curve = softClipCurve();
+  clip.oversample = "2x";
+  const limiter = c.createDynamicsCompressor();
+  limiter.threshold.value = -10;
+  limiter.knee.value = 6;
+  limiter.ratio.value = 12;
+  limiter.attack.value = 0.003;
+  limiter.release.value = 0.12;
+  const mix = c.createGain();
+  mix.gain.value = 1;
+  mix.connect(limiter);
+  limiter.connect(masterNode);
+  masterNode.connect(clip);
+  clip.connect(c.destination);
+  const sfx = c.createGain();
+  sfx.gain.value = 0.9;
+  sfx.connect(mix);
+  const amb = c.createGain();
+  amb.gain.value = 0.85;
+  amb.connect(mix);
+  return { master: masterNode, sfxBus: sfx, ambBus: amb };
 }
 
 function applyMaster(): void {
@@ -111,22 +232,10 @@ export function unlockAudio(): void {
   if (!ctx) {
     try {
       ctx = new Ctor({ latencyHint: "interactive" });
-      master = ctx.createGain();
-      master.gain.value = masterTarget();
-      const comp = ctx.createDynamicsCompressor();
-      comp.threshold.value = -16;
-      comp.knee.value = 18;
-      comp.ratio.value = 5;
-      comp.attack.value = 0.004;
-      comp.release.value = 0.18;
-      master.connect(comp);
-      comp.connect(ctx.destination);
-      sfxBus = ctx.createGain();
-      sfxBus.gain.value = 0.9;
-      sfxBus.connect(master);
-      ambBus = ctx.createGain();
-      ambBus.gain.value = 0.85;
-      ambBus.connect(master);
+      const chain = buildGraph(ctx, masterTarget());
+      master = chain.master;
+      sfxBus = chain.sfxBus;
+      ambBus = chain.ambBus;
     } catch {
       ctx = null;
       master = null;
@@ -155,31 +264,177 @@ export function unlockAudio(): void {
   }
 }
 
-function pruneVoices(nowMs: number): void {
-  while (voiceTimes.length > 0 && nowMs - voiceTimes[0] > VOICE_WINDOW_MS) voiceTimes.shift();
-}
-
-/** Play a sound at the listener, with per-sound throttling and a global voice cap. */
-export function playSfx(name: SfxName, opts?: SfxOptions): void {
-  if (!ctx || !sfxBus || ctx.state !== "running") return;
-  const def = SOUND_DEFS[name];
-  if (!def) return;
-  const nowMs = performance.now();
-  const last = lastPlayedAt.get(name);
-  if (last !== undefined && nowMs - last < def.throttleMs) return;
-  pruneVoices(nowMs);
-  if (voiceTimes.length >= MAX_VOICES) return;
-  lastPlayedAt.set(name, nowMs);
-  voiceTimes.push(nowMs);
-  played[name] = (played[name] ?? 0) + 1;
+function releaseVoice(v: Voice): void {
   try {
-    def.play(ctx, sfxBus, ctx.currentTime + 0.012, opts ?? {});
+    v.gain.disconnect();
+    v.filter.disconnect();
+    if (v.panner) v.panner.disconnect();
   } catch {
-    // A failed voice must never break gameplay.
+    // Already disconnected.
   }
 }
 
-/** Play a world cue with cheap distance attenuation from the listener. */
+/** Free every voice whose lifetime has elapsed. */
+function pruneVoices(now: number): void {
+  for (let i = voices.length - 1; i >= 0; i--) {
+    if (voices[i].endAt <= now) {
+      releaseVoice(voices[i]);
+      voices.splice(i, 1);
+    }
+  }
+}
+
+/** At the cap: fade the oldest voice out over ~12 ms and hand its slot to the new cue. */
+function stealOldest(now: number): void {
+  let idx = -1;
+  let oldest = Infinity;
+  for (let i = 0; i < voices.length; i++) {
+    if (voices[i].startAt < oldest) {
+      oldest = voices[i].startAt;
+      idx = i;
+    }
+  }
+  if (idx < 0) return;
+  const v = voices[idx];
+  voices.splice(idx, 1);
+  stolenTotal++;
+  try {
+    const g = v.gain.gain;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(1, now);
+    g.linearRampToValueAtTime(0.0001, now + 0.012);
+  } catch {
+    // ignore
+  }
+  window.setTimeout(() => releaseVoice(v), 60);
+}
+
+interface VoicePlan {
+  gain: number;
+  pan: number;
+  cutoff: number;
+  dist: number;
+  world: boolean;
+  /** Automatic follow-up voices (casings) do not overwrite the `last` diagnostic entry. */
+  quiet?: boolean;
+}
+
+/** Build one pooled voice (gain -> low-pass -> panner -> sfxBus) and start its sound. */
+function startVoice(name: SfxName, at: number, opts: SfxOptions, plan: VoicePlan): boolean {
+  if (!ctx || !sfxBus || ctx.state !== "running") return false;
+  const def = SOUND_DEFS[name];
+  if (!def) return false;
+  const now = ctx.currentTime;
+  pruneVoices(now);
+  if (voices.length >= MAX_VOICES) stealOldest(now);
+  let gain: GainNode;
+  let filter: BiquadFilterNode;
+  let panner: StereoPannerNode | null = null;
+  try {
+    gain = ctx.createGain();
+    gain.gain.value = 1;
+    filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = plan.cutoff;
+    filter.Q.value = 0.7071;
+    gain.connect(filter);
+    if (plan.pan !== 0 && typeof ctx.createStereoPanner === "function") {
+      panner = ctx.createStereoPanner();
+      panner.pan.value = clampNum(plan.pan, -1, 1);
+      filter.connect(panner);
+      panner.connect(sfxBus);
+    } else {
+      filter.connect(sfxBus);
+    }
+  } catch {
+    return false;
+  }
+  const dur = def.dur ?? DEFAULT_DUR;
+  const gainValue = Math.max(0, plan.gain);
+  voices.push({ gain, filter, panner, startAt: at, endAt: at + dur });
+  startedTotal++;
+  if (voices.length > maxActiveTotal) maxActiveTotal = voices.length;
+  played[name] = (played[name] ?? 0) + 1;
+  if (!plan.quiet) {
+    lastVoice = {
+      name,
+      gain: Number(gainValue.toFixed(3)),
+      pan: Number(clampNum(plan.pan, -1, 1).toFixed(3)),
+      cutoff: Math.round(plan.cutoff),
+      dist: Number(plan.dist.toFixed(2)),
+      world: plan.world,
+    };
+  }
+  try {
+    def.play(ctx, gain, at, { ...opts, gain: gainValue });
+  } catch {
+    // A failed voice must never break gameplay.
+  }
+  return true;
+}
+
+/** Per-sound throttle. Returns true when the cue may play now. */
+function takeThrottle(name: SfxName, def: SoundDef): boolean {
+  if (def.throttleMs <= 0) return true;
+  const nowMs = performance.now();
+  const last = lastPlayedAt.get(name);
+  if (last !== undefined && nowMs - last < def.throttleMs) {
+    droppedTotal++;
+    return false;
+  }
+  lastPlayedAt.set(name, nowMs);
+  return true;
+}
+
+/**
+ * World falloff. Long-range cues (SoundDef.hear set, e.g. gunfire at 95 m) fade smoothly to
+ * silence at their hear distance; everything else keeps the short 34 m curve.
+ */
+function worldGain(def: SoundDef, dist: number, base: number): number {
+  if (def.hear !== undefined) {
+    return base * Math.pow(clampNum(1 - dist / def.hear, 0, 1), 1.35);
+  }
+  const reach = clampNum(1.18 - dist / HEAR_DEFAULT, 0.14, 1);
+  return base * Math.pow(reach, 1.25);
+}
+
+/** Low-pass cutoff for distance: full bandwidth up close, muffled towards the hear limit. */
+function distanceCutoff(dist: number, hear: number): number {
+  if (dist <= 5) return 20000;
+  const t = clampNum((dist - 5) / Math.max(1, hear - 5), 0, 1);
+  return 20000 - 18400 * Math.pow(t, 1.4);
+}
+
+/** Stereo pan from the offset to the source relative to the listener's facing. */
+function panFor(dx: number, dz: number, listenerYaw: number, dist: number): number {
+  if (dist < 0.001) return 0;
+  // Camera forward is (-sin yaw, -cos yaw), so right is (cos yaw, -sin yaw).
+  const right = (dx * Math.cos(listenerYaw) - dz * Math.sin(listenerYaw)) / dist;
+  return clampNum(right * 0.85, -1, 1);
+}
+
+/** Book a brass casing voice a moment after its shot (only for close, audible gunfire). */
+function queueCasing(at: number, gain: number, pan: number, cutoff: number, dist: number): void {
+  startVoice("casing", at, {}, { gain, pan, cutoff: Math.min(cutoff, 16000), dist, world: dist > 0, quiet: true });
+}
+
+/** Play a sound at the listener, with per-sound throttling and the global voice pool. */
+export function playSfx(name: SfxName, opts?: SfxOptions): void {
+  if (!ctx || ctx.state !== "running") return;
+  const def = SOUND_DEFS[name];
+  if (!def) return;
+  if (!takeThrottle(name, def)) return;
+  const at = ctx.currentTime + LOOKAHEAD;
+  const gain = opts?.gain ?? 1;
+  if (startVoice(name, at, opts ?? {}, { gain, pan: 0, cutoff: 20000, dist: 0, world: false }) && FIREARM_SHOTS.has(name)) {
+    queueCasing(at + 0.27 + Math.random() * 0.1, 0.85, 0, 20000, 0);
+  }
+}
+
+/**
+ * Play a world cue: distance attenuation, distance low-pass, stereo direction from the
+ * shooter's position relative to the listener's yaw, and a casing after close gunfire.
+ */
 export function playWorldSfx(
   name: SfxName,
   x: number,
@@ -187,11 +442,115 @@ export function playWorldSfx(
   listenerX: number,
   listenerZ: number,
   opts?: SfxOptions,
+  listenerYaw = 0,
 ): void {
+  if (!ctx || ctx.state !== "running") return;
+  const def = SOUND_DEFS[name];
+  if (!def) return;
+  const hear = def.hear ?? HEAR_DEFAULT;
   const dist = Math.hypot(x - listenerX, z - listenerZ);
-  const reach = clampNum(1.18 - dist / MAX_HEAR_DISTANCE, 0.14, 1);
-  const gain = (opts?.gain ?? 1) * Math.pow(reach, 1.25);
-  playSfx(name, { ...opts, gain });
+  if (dist > hear) {
+    droppedTotal++;
+    return;
+  }
+  const gain = worldGain(def, dist, opts?.gain ?? 1);
+  if (gain < 0.015) {
+    droppedTotal++;
+    return;
+  }
+  if (!takeThrottle(name, def)) return;
+  const pan = panFor(x - listenerX, z - listenerZ, listenerYaw, dist);
+  const cutoff = distanceCutoff(dist, hear);
+  const at = ctx.currentTime + LOOKAHEAD;
+  if (!startVoice(name, at, opts ?? {}, { gain, pan, cutoff, dist, world: true })) return;
+  if (FIREARM_SHOTS.has(name) && dist < 22 && gain > 0.2) {
+    queueCasing(at + 0.27 + Math.random() * 0.1, gain * 0.8, pan, cutoff, dist);
+  }
+}
+
+/** Play a surface impact: gain and brightness fall with distance; stereo pan from the hit point. */
+export function playImpact(
+  surface: ImpactSurface,
+  x: number,
+  y: number,
+  z: number,
+  listenerX: number,
+  listenerY: number,
+  listenerZ: number,
+  listenerYaw = 0,
+): void {
+  if (!ctx || ctx.state !== "running") return;
+  const name = IMPACT_SFX[surface] ?? "impactMarble";
+  const def = SOUND_DEFS[name];
+  if (!def) return;
+  const hear = def.hear ?? 26;
+  // Compress height a little: the listener's ear is at chest height, so flat shots read neutrally.
+  const dist = Math.hypot(x - listenerX, (y - (listenerY + 1.15)) * 0.6, z - listenerZ);
+  if (dist > hear) {
+    droppedTotal++;
+    return;
+  }
+  const gain = Math.pow(clampNum(1 - dist / hear, 0, 1), 1.45);
+  if (gain < 0.03) {
+    droppedTotal++;
+    return;
+  }
+  if (!takeThrottle(name, def)) return;
+  const pan = panFor(x - listenerX, z - listenerZ, listenerYaw, dist);
+  startVoice(name, ctx.currentTime + LOOKAHEAD, {}, { gain, pan, cutoff: distanceCutoff(dist, hear), dist, world: true });
+}
+
+/**
+ * Supersonic snap for a bot round that passes near the listener's head: the closest point
+ * of the shot segment to the head must lie inside the segment (not at the muzzle, not at
+ * the end point) and within SNAP_RADIUS metres. Gain rises as the miss distance shrinks;
+ * pan follows the side the round passes on.
+ */
+export function playSupersonicSnap(
+  fromX: number,
+  fromY: number,
+  fromZ: number,
+  toX: number,
+  toY: number,
+  toZ: number,
+  listenerX: number,
+  listenerY: number,
+  listenerZ: number,
+  listenerYaw = 0,
+): void {
+  if (!ctx || ctx.state !== "running") return;
+  const def = SOUND_DEFS.bulletSnap;
+  if (!def) return;
+  const cx = listenerX;
+  const cy = listenerY + 1.5;
+  const cz = listenerZ;
+  const dx = toX - fromX;
+  const dy = toY - fromY;
+  const dz = toZ - fromZ;
+  const len2 = dx * dx + dy * dy + dz * dz;
+  if (len2 < 1) return;
+  const t = clampNum(((cx - fromX) * dx + (cy - fromY) * dy + (cz - fromZ) * dz) / len2, 0, 1);
+  // The pass must happen along the flight, not at the muzzle and not at the stopping point.
+  if (t <= 0.02 || t >= 0.985) return;
+  const mx = fromX + dx * t;
+  const my = fromY + dy * t;
+  const mz = fromZ + dz * t;
+  const d = Math.hypot(mx - cx, my - cy, mz - cz);
+  if (d > SNAP_RADIUS) return;
+  // Very close shooters are heard as the shot itself; rounds that stop on the listener are a hit.
+  const shooterDist = Math.hypot(fromX - cx, fromZ - cz);
+  if (shooterDist < 7) return;
+  if (Math.hypot(toX - cx, toZ - cz) < 1.1) return;
+  if (!takeThrottle("bulletSnap", def)) return;
+  const gain = 0.14 + 0.72 * Math.pow(1 - d / SNAP_RADIUS, 1.25);
+  const hx = mx - cx;
+  const hz = mz - cz;
+  const hd = Math.hypot(hx, hz);
+  const pan = hd > 0.05 ? panFor(hx, hz, listenerYaw, hd) : 0;
+  // The snap is heard when the round reaches the listener, not when the shot leaves the muzzle:
+  // delay it by the bullet's flight time from the shooter (about 900 m/s).
+  const flight = shooterDist / 900;
+  startVoice("bulletSnap", ctx.currentTime + LOOKAHEAD + flight, {}, { gain, pan, cutoff: 14000, dist: d, world: true });
 }
 
 /**
@@ -209,7 +568,7 @@ export function startEmoteMusic(
 ): void {
   stopEmoteMusic();
   const dist = Math.hypot(x - listenerX, z - listenerZ);
-  const reach = clampNum(1.15 - dist / MAX_HEAR_DISTANCE, 0.22, 1);
+  const reach = clampNum(1.15 - dist / HEAR_DEFAULT, 0.22, 1);
   const gain = Math.pow(reach, 1.15);
   emoteMusicStarts++;
   lastEmoteBeat = { bpm, style, duration, gain: Number(gain.toFixed(3)) };
@@ -235,7 +594,7 @@ export function stopEmoteMusic(): void {
 
 export function getAudioDebug(): AudioDebug {
   const c = ctx;
-  pruneVoices(performance.now());
+  if (c) pruneVoices(c.currentTime);
   let state: AudioDebug["state"] = "none";
   if (c) {
     const s = c.state;
@@ -247,9 +606,15 @@ export function getAudioDebug(): AudioDebug {
     volume,
     muted,
     master: master ? Number(master.gain.value.toFixed(4)) : 0,
-    voices: voiceTimes.length,
+    voices: voices.length,
+    maxVoices: MAX_VOICES,
+    maxActive: maxActiveTotal,
+    started: startedTotal,
+    stolen: stolenTotal,
+    dropped: droppedTotal,
     ambience: ambienceRig !== null,
     played: { ...played },
+    last: lastVoice,
     emoteMusic: emoteMusicStop !== null,
     emoteMusicStarts,
     lastEmoteBeat,
@@ -521,11 +886,110 @@ export async function probeSounds(): Promise<SoundProbe[]> {
         rms: Number(rms.toFixed(5)),
         peak: Number(peak.toFixed(4)),
         duration: Number(duration.toFixed(3)),
-        ok: finite && rms > 0.0008 && peak <= 1.05 && duration > 0.01,
+        // The voice pool frees a voice at `dur`; a cue that renders past its own lifetime
+        // would be cut off in live play, so the probe requires it to fit.
+        ok: finite && rms > 0.0008 && peak <= 1.05 && duration > 0.01 && duration + 0.02 <= (def.dur ?? DEFAULT_DUR),
       });
     } catch {
       results.push({ name, rms: 0, peak: 0, duration: 0, ok: false });
     }
   }
   return results;
+}
+
+/**
+ * Offline stress render through the real output chain at maximum volume (slider 100, master 0.9):
+ * full-auto rifle and SMG, scattergun, marksman, launchers, impacts, casings, snaps, every
+ * special, memes, KO pops, emote cues and UI sounds all layered in 2.6 seconds. The result
+ * shows what the limiter, master gain and soft clip leave at the destination.
+ */
+export async function probeMixStress(): Promise<MixStressProbe | null> {
+  const g = globalThis as unknown as { OfflineAudioContext?: OfflineCtor; webkitOfflineAudioContext?: OfflineCtor };
+  const Offline = g.OfflineAudioContext ?? g.webkitOfflineAudioContext;
+  if (!Offline) return null;
+  const sr = 44100;
+  const seconds = 3.4;
+  const offline = new Offline(2, Math.floor(sr * seconds), sr);
+  const chain = buildGraph(offline, 0.9);
+  const t0 = 0.05;
+  let scheduled = 0;
+  const play = (name: SfxName, t: number, opts?: SfxOptions): void => {
+    const def = SOUND_DEFS[name];
+    if (!def) return;
+    try {
+      def.play(offline, chain.sfxBus, t0 + t, { gain: 1, ...opts });
+      scheduled++;
+    } catch {
+      // ignore
+    }
+  };
+  // Player weapons at their real cadences.
+  for (let i = 0; i < 24; i++) play("rifle", i * 0.105);
+  for (let i = 0; i < 48; i++) play("filibusterSmg", 0.08 + i * 0.045, { value: 1 + (i % 24) });
+  for (let i = 0; i < 4; i++) play("scatter", 0.2 + i * 0.72);
+  for (let i = 0; i < 4; i++) play("exitPoll", 0.3 + i * 0.62);
+  for (let i = 0; i < 3; i++) play("redTapeFire", 0.4 + i * 0.85);
+  play("porkThump", 1.5);
+  play("porkWhistle", 1.2);
+  play("porkBoom", 2.0);
+  // Impacts, casings, snaps, reloads.
+  for (let i = 0; i < 34; i++) play(i % 3 === 0 ? "impactWood" : i % 2 ? "casing" : "impactMarble", 0.1 + i * 0.07);
+  play("impactMetal", 0.6);
+  play("impactWater", 1.1);
+  play("impactSand", 1.6);
+  play("bulletSnap", 0.5);
+  play("bulletSnap", 0.9);
+  play("magOut", 0.4);
+  play("magIn", 1.3);
+  // Specials, memes, KO and emote cues stacked on top.
+  play("rallyHorn", 0.1);
+  play("specialRally", 0.25);
+  play("rallyCheer", 0.5);
+  play("specialBanner", 0.8);
+  play("specialTrain", 1.0);
+  play("specialOrator", 1.3);
+  play("micDrop", 0.2);
+  play("redactedOn", 0.5);
+  play("filibuster", 0.7);
+  play("shieldOn", 0.9);
+  play("sleepyThrow", 1.1);
+  play("sleepyPoof", 1.4);
+  play("crowdGasp", 0.6);
+  play("knockoutPop", 0.6);
+  play("knockoutPop", 1.6);
+  play("confettiPop", 0.3);
+  play("confettiPop", 0.9);
+  play("tauntCheer", 0.4);
+  play("tauntDance", 0.7);
+  play("feedPop", 0.5);
+  play("capture", 1.0);
+  play("levelUp", 0.9);
+  const buf = await offline.startRendering();
+  const channels = Math.min(2, buf.numberOfChannels);
+  const data: Float32Array[] = [];
+  for (let ch = 0; ch < channels; ch++) data.push(buf.getChannelData(ch));
+  let peak = 0;
+  let sumSq = 0;
+  let clipped = 0;
+  let knee = 0;
+  for (let i = 0; i < buf.length; i++) {
+    for (let ch = 0; ch < channels; ch++) {
+      const v = data[ch][i];
+      if (!Number.isFinite(v)) continue;
+      const a = Math.abs(v);
+      if (a > peak) peak = a;
+      sumSq += v * v;
+      if (a >= 0.999) clipped++;
+      if (a >= 0.7) knee++;
+    }
+  }
+  const rms = Math.sqrt(sumSq / (buf.length * channels));
+  return {
+    seconds,
+    voicesScheduled: scheduled,
+    peak: Number(peak.toFixed(4)),
+    rms: Number(rms.toFixed(4)),
+    clipped,
+    knee,
+  };
 }

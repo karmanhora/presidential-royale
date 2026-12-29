@@ -12,8 +12,6 @@ export type SfxName =
   | "rifle"
   | "scatter"
   | "dryFire"
-  | "reloadOut"
-  | "reloadIn"
   | "swap"
   | "hitTick"
   | "confettiPop"
@@ -92,14 +90,27 @@ export type SfxName =
   | "uiDeny"
   | "uiEquip"
   | "uiLegendary"
-  | "levelUp";
+  | "levelUp"
+  // Run 2.7 ballistic layer: snaps, impacts, casings and synced reloads.
+  | "bulletSnap"
+  | "casing"
+  | "impactMarble"
+  | "impactSand"
+  | "impactWood"
+  | "impactMetal"
+  | "impactWater"
+  | "impactGrass"
+  | "magOut"
+  | "magIn"
+  | "pumpBack"
+  | "pumpForward"
+  | "tapeRoll"
+  | "tapeSlap";
 
 export const SOUND_NAMES: readonly SfxName[] = [
   "rifle",
   "scatter",
   "dryFire",
-  "reloadOut",
-  "reloadIn",
   "swap",
   "hitTick",
   "confettiPop",
@@ -170,6 +181,20 @@ export const SOUND_NAMES: readonly SfxName[] = [
   "uiEquip",
   "uiLegendary",
   "levelUp",
+  "bulletSnap",
+  "casing",
+  "impactMarble",
+  "impactSand",
+  "impactWood",
+  "impactMetal",
+  "impactWater",
+  "impactGrass",
+  "magOut",
+  "magIn",
+  "pumpBack",
+  "pumpForward",
+  "tapeRoll",
+  "tapeSlap",
 ];
 
 export interface SfxOptions {
@@ -183,6 +208,10 @@ export interface SfxOptions {
 
 export interface SoundDef {
   throttleMs: number;
+  /** Longest lifetime of the voice's nodes in seconds, for voice-pool bookkeeping (default 1.4 s). */
+  dur?: number;
+  /** Furthest distance in metres a world cue of this sound can be heard (default: the shared 34 m). */
+  hear?: number;
   play(ctx: BaseAudioContext, dest: AudioNode, at: number, opts: SfxOptions): void;
 }
 
@@ -422,6 +451,38 @@ function kick(ctx: Ctx, dest: AudioNode, at: number, gain: number, f0 = 125, f1 
   noise(ctx, dest, at, { dur: 0.022, gain: gain * 0.18, filter: { type: "lowpass", f0: 1100, q: 0.7 } });
 }
 
+/**
+ * Run 2.7 ballistic gunshot: three stacked layers, all synthesized.
+ *   1. crack  - supersonic muzzle snap: a 1.5 ms high-passed noise burst plus a tiny square click.
+ *   2. body   - chest thump: a fast falling sine plus low-passed brown noise, the "thud" of the report.
+ *   3. tail   - outdoor echo: a wide band-passed noise tail with a few early reflection taps
+ *               (single bounces off nearby walls; no feedback, so it never rings on).
+ * `g` is the cue gain and `p` the pitch multiplier (weapon variant and random per-shot drift).
+ */
+interface GunLayers {
+  crack: { dur: number; gain: number; hp: number; clickF: number; clickGain: number };
+  body: { f0: number; f1: number; dur: number; gain: number; noiseDur: number; noiseGain: number };
+  tail: { dur: number; gain: number; f0: number; f1: number; q: number; taps: readonly number[] };
+}
+
+function gunShot(ctx: Ctx, dest: AudioNode, at: number, g: number, p: number, l: GunLayers): void {
+  noise(ctx, dest, at, { dur: l.crack.dur, gain: l.crack.gain * g, attack: 0.0015, filter: { type: "highpass", f0: l.crack.hp * p, q: 0.7 } });
+  tone(ctx, dest, at, { type: "square", f0: l.crack.clickF * p, f1: l.crack.clickF * 0.45 * p, dur: 0.015, gain: l.crack.clickGain * g, attack: 0.0015, filter: { type: "lowpass", f0: 5200, q: 0.7 } });
+  tone(ctx, dest, at, { f0: l.body.f0 * p, f1: l.body.f1 * p, dur: l.body.dur, gain: l.body.gain * g, attack: 0.003 });
+  noise(ctx, dest, at, { kind: "brown", dur: l.body.noiseDur, gain: l.body.noiseGain * g, filter: { type: "lowpass", f0: 820 * p, f1: 170 * p, q: 0.8 } });
+  noise(ctx, dest, at, { dur: l.tail.dur, gain: l.tail.gain * g, attack: 0.012, hold: l.tail.dur * 0.1, filter: { type: "bandpass", f0: l.tail.f0 * p, f1: l.tail.f1 * p, q: l.tail.q } });
+  for (let i = 0; i < l.tail.taps.length; i++) {
+    noise(ctx, dest, at + l.tail.taps[i], { dur: l.tail.dur * 0.4, gain: l.tail.gain * g * (0.6 / (i + 1)), attack: 0.01, filter: { type: "bandpass", f0: l.tail.f0 * p * 0.8, f1: l.tail.f1 * p * 0.72, q: l.tail.q } });
+  }
+  noise(ctx, dest, at, { dur: 0.035, gain: 0.055 * g, attack: 0.004, filter: { type: "highpass", f0: 5400, q: 0.6 } });
+}
+
+/** Small brass tick: a two-partial click used by bolts, latches and magazines. */
+function mechClick(ctx: Ctx, dest: AudioNode, at: number, gain: number, f: number, dur = 0.028): void {
+  noise(ctx, dest, at, { dur, gain, filter: { type: "bandpass", f0: f, q: 1.7 } });
+  tone(ctx, dest, at, { type: "triangle", f0: f * 0.62, f1: f * 0.38, dur: dur * 1.7, gain: gain * 0.5, attack: 0.002 });
+}
+
 // ---------------------------------------------------------------------------
 // Sound definitions
 // ---------------------------------------------------------------------------
@@ -430,25 +491,41 @@ export const SOUND_DEFS: Record<SfxName, SoundDef> = {
   // --- Weapons ---------------------------------------------------------------
 
   rifle: {
-    throttleMs: 18,
+    throttleMs: 16,
+    dur: 0.42,
+    hear: 95,
     play(ctx, dest, at, opts) {
       const g = opts.gain ?? 1;
-      const p = (opts.pitch ?? 1) * (0.94 + Math.random() * 0.12);
-      // Soft foam pop: rounded body, muffled knock, tiny foam click.
-      tone(ctx, dest, at, { f0: 380 * p, f1: 150 * p, dur: 0.09, gain: 0.4 * g, attack: 0.004 });
-      noise(ctx, dest, at, { dur: 0.05, gain: 0.14 * g, filter: { type: "lowpass", f0: 1400, f1: 520, q: 0.7 } });
-      tone(ctx, dest, at, { type: "triangle", f0: 900 * p, f1: 520 * p, dur: 0.03, gain: 0.07 * g });
+      const p = (opts.pitch ?? 1) * (0.95 + Math.random() * 0.1);
+      // Talking Point Rifle: sharp crack over a firm body thump, short slap-back tail.
+      gunShot(ctx, dest, at, g, p, {
+        crack: { dur: 0.034, gain: 0.42, hp: 1900, clickF: 3000, clickGain: 0.16 },
+        body: { f0: 190, f1: 62, dur: 0.12, gain: 0.46, noiseDur: 0.11, noiseGain: 0.3 },
+        tail: { dur: 0.3, gain: 0.11, f0: 980, f1: 520, q: 0.7, taps: [0.05, 0.105] },
+      });
     },
   },
 
   scatter: {
-    throttleMs: 30,
+    throttleMs: 28,
+    dur: 0.78,
+    hear: 78,
     play(ctx, dest, at, opts) {
       const g = opts.gain ?? 1;
-      const p = opts.pitch ?? 1;
-      tone(ctx, dest, at, { f0: 150 * p, f1: 48 * p, dur: 0.24, gain: 0.56 * g, attack: 0.004 });
-      noise(ctx, dest, at, { kind: "brown", dur: 0.19, gain: 0.3 * g, filter: { type: "lowpass", f0: 720, f1: 220, q: 0.8 } });
-      noise(ctx, dest, at, { dur: 0.035, gain: 0.07 * g, filter: { type: "bandpass", f0: 1700, q: 1.2 } });
+      const p = (opts.pitch ?? 1) * (0.96 + Math.random() * 0.08);
+      // Wave Scattergun: wide boom (crack + deep body + rolling tail), then the pump action.
+      gunShot(ctx, dest, at, g, p, {
+        crack: { dur: 0.05, gain: 0.38, hp: 1300, clickF: 2300, clickGain: 0.13 },
+        body: { f0: 132, f1: 38, dur: 0.34, gain: 0.58, noiseDur: 0.3, noiseGain: 0.4 },
+        tail: { dur: 0.46, gain: 0.11, f0: 760, f1: 360, q: 0.6, taps: [0.075, 0.155] },
+      });
+      const b = 0.3;
+      mechClick(ctx, dest, at + b, 0.2 * g, 1500 * p, 0.075);
+      tone(ctx, dest, at + b, { type: "triangle", f0: 420 * p, f1: 255 * p, dur: 0.07, gain: 0.09 * g, attack: 0.004 });
+      mechClick(ctx, dest, at + b + 0.085, 0.16 * g, 2300, 0.028);
+      mechClick(ctx, dest, at + b + 0.17, 0.22 * g, 880 * p, 0.07);
+      mechClick(ctx, dest, at + b + 0.24, 0.2 * g, 1900, 0.034);
+      tone(ctx, dest, at + b + 0.24, { type: "square", f0: 300, f1: 175, dur: 0.035, gain: 0.09 * g, attack: 0.002 });
     },
   },
 
@@ -458,27 +535,6 @@ export const SOUND_DEFS: Record<SfxName, SoundDef> = {
       const g = opts.gain ?? 1;
       noise(ctx, dest, at, { dur: 0.026, gain: 0.11 * g, filter: { type: "highpass", f0: 2300, q: 0.7 } });
       tone(ctx, dest, at, { type: "square", f0: 1250, f1: 880, dur: 0.024, gain: 0.045 * g });
-    },
-  },
-
-  reloadOut: {
-    throttleMs: 60,
-    play(ctx, dest, at, opts) {
-      const g = opts.gain ?? 1;
-      tone(ctx, dest, at, { f0: 175, f1: 95, dur: 0.07, gain: 0.17 * g });
-      noise(ctx, dest, at, { dur: 0.09, gain: 0.09 * g, filter: { type: "bandpass", f0: 1600, f1: 900, q: 1.4 } });
-      noise(ctx, dest, at + 0.075, { dur: 0.022, gain: 0.1 * g, filter: { type: "highpass", f0: 2000, q: 0.7 } });
-    },
-  },
-
-  reloadIn: {
-    throttleMs: 60,
-    play(ctx, dest, at, opts) {
-      const g = opts.gain ?? 1;
-      noise(ctx, dest, at, { dur: 0.02, gain: 0.13 * g, filter: { type: "bandpass", f0: 2400, q: 1.3 } });
-      tone(ctx, dest, at + 0.025, { type: "square", f0: 330, f1: 185, dur: 0.045, gain: 0.11 * g });
-      tone(ctx, dest, at + 0.025, { f0: 190, f1: 110, dur: 0.065, gain: 0.18 * g });
-      noise(ctx, dest, at + 0.085, { dur: 0.02, gain: 0.09 * g, filter: { type: "highpass", f0: 2200, q: 0.7 } });
     },
   },
 
@@ -609,6 +665,7 @@ export const SOUND_DEFS: Record<SfxName, SoundDef> = {
 
   rallyHorn: {
     throttleMs: 400,
+    dur: 1.5,
     play(ctx, dest, at, opts) {
       const g = opts.gain ?? 1;
       // Two-note brass fanfare into a crowd cheer swell.
@@ -663,6 +720,7 @@ export const SOUND_DEFS: Record<SfxName, SoundDef> = {
 
   micDrop: {
     throttleMs: 400,
+    dur: 2.0,
     play(ctx, dest, at, opts) {
       const g = opts.gain ?? 1;
       // Mic feedback screech: gliding tone with slow tremolo, into a bass thump and crowd "oooh".
@@ -775,6 +833,7 @@ export const SOUND_DEFS: Record<SfxName, SoundDef> = {
 
   filibuster: {
     throttleMs: 500,
+    dur: 2.4,
     play(ctx, dest, at, opts) {
       const g = opts.gain ?? 1;
       // Rapid "blah-blah" babble: formant-swept saw blips with consonant ticks. No words.
@@ -855,6 +914,7 @@ export const SOUND_DEFS: Record<SfxName, SoundDef> = {
 
   tauntDance: {
     throttleMs: 900,
+    dur: 1.85,
     play(ctx, dest, at, opts) {
       const g = opts.gain ?? 1;
       // Original disco-ish sting at about 118 BPM: four-on-the-floor kick, offbeat hats,
@@ -957,6 +1017,7 @@ export const SOUND_DEFS: Record<SfxName, SoundDef> = {
 
   gagSplit: {
     throttleMs: 300,
+    dur: 1.8,
     play(ctx, dest, at, opts) {
       const g = opts.gain ?? 1;
       // Record scratch: two quick reversed-pitch sweeps with needle noise.
@@ -1059,48 +1120,59 @@ export const SOUND_DEFS: Record<SfxName, SoundDef> = {
   // --- Arsenal: new guns --------------------------------------------------------
 
   filibusterSmg: {
-    throttleMs: 12,
+    throttleMs: 9,
+    dur: 0.13,
+    hear: 78,
     play(ctx, dest, at, opts) {
       const g = opts.gain ?? 1;
       // value = consecutive shots held; pitch climbs with the streak (the "talking over everyone" gun).
       const streak = clampNum((opts.value ?? 1) - 1, 0, 23);
-      const p = 0.86 + streak * 0.023;
-      // Rapid foam pop: short rounded body, tiny paper tick, no low boom so it can fire 22 times a second.
-      tone(ctx, dest, at, { f0: 330 * p, f1: 190 * p, dur: 0.052, gain: 0.3 * g, attack: 0.003 });
-      noise(ctx, dest, at, { dur: 0.028, gain: 0.11 * g, filter: { type: "bandpass", f0: 1600 * p, f1: 900 * p, q: 1.1 } });
-      tone(ctx, dest, at, { type: "triangle", f0: 820 * p, f1: 540 * p, dur: 0.024, gain: 0.06 * g, attack: 0.002 });
+      const p = (0.86 + streak * 0.023) * (0.96 + Math.random() * 0.08);
+      // Fast chatter: a clipped crack and a tight body with a very short tail, so 22 shots a second stay crisp.
+      gunShot(ctx, dest, at, g, p, {
+        crack: { dur: 0.017, gain: 0.38, hp: 2500, clickF: 3600, clickGain: 0.14 },
+        body: { f0: 168, f1: 86, dur: 0.05, gain: 0.3, noiseDur: 0.045, noiseGain: 0.18 },
+        tail: { dur: 0.07, gain: 0.05, f0: 1500, f1: 950, q: 0.9, taps: [] },
+      });
     },
   },
 
   exitPoll: {
-    throttleMs: 40,
+    throttleMs: 35,
+    dur: 1.0,
+    hear: 98,
     play(ctx, dest, at, opts) {
       const g = opts.gain ?? 1;
-      // Deep single pop, then a paper flutter (ballot sheets fanning out).
-      tone(ctx, dest, at, { f0: 215, f1: 52, dur: 0.23, gain: 0.52 * g, attack: 0.004 });
-      noise(ctx, dest, at, { kind: "brown", dur: 0.15, gain: 0.3 * g, filter: { type: "lowpass", f0: 900, f1: 280, q: 0.8 } });
-      noise(ctx, dest, at, { dur: 0.03, gain: 0.08 * g, filter: { type: "bandpass", f0: 2100, q: 1.3 } });
-      const flutter: Array<[number, number, number]> = [
-        [0.07, 2900, 0.1],
-        [0.12, 3500, 0.09],
-        [0.17, 2500, 0.1],
-        [0.23, 3200, 0.08],
-        [0.29, 2700, 0.07],
-      ];
-      for (const [dt, f, dur] of flutter) {
-        noise(ctx, dest, at + dt, { dur, gain: 0.055 * g, attack: 0.02, filter: { type: "bandpass", f0: f, f1: f * 0.72, q: 1.6 } });
-      }
+      const p = (opts.pitch ?? 1) * (0.97 + Math.random() * 0.06);
+      // Exit Poll Marksman: deep boom with a long rolling tail, then the bolt cycle.
+      gunShot(ctx, dest, at, g, p, {
+        crack: { dur: 0.06, gain: 0.42, hp: 1500, clickF: 2500, clickGain: 0.14 },
+        body: { f0: 128, f1: 30, dur: 0.5, gain: 0.6, noiseDur: 0.6, noiseGain: 0.38 },
+        tail: { dur: 0.95, gain: 0.15, f0: 700, f1: 330, q: 0.55, taps: [0.09, 0.19, 0.33] },
+      });
+      const b = 0.21;
+      mechClick(ctx, dest, at + b, 0.12 * g, 3000, 0.028);
+      tone(ctx, dest, at + b, { type: "triangle", f0: 1800 * p, dur: 0.03, gain: 0.05 * g, attack: 0.002 });
+      noise(ctx, dest, at + b + 0.035, { dur: 0.09, gain: 0.1 * g, attack: 0.02, filter: { type: "bandpass", f0: 1200 * p, f1: 700 * p, q: 2 } });
+      mechClick(ctx, dest, at + b + 0.15, 0.14 * g, 2100, 0.04);
+      tone(ctx, dest, at + b + 0.15, { type: "triangle", f0: 1250 * p, f1: 900 * p, dur: 0.05, gain: 0.06 * g, attack: 0.002 });
+      mechClick(ctx, dest, at + b + 0.245, 0.13 * g, 2600, 0.028);
+      tone(ctx, dest, at + b + 0.245, { f0: 2300 * p, dur: 0.06, gain: 0.035 * g, attack: 0.002 });
     },
   },
 
   redTapeFire: {
-    throttleMs: 50,
+    throttleMs: 45,
+    dur: 0.5,
+    hear: 72,
     play(ctx, dest, at, opts) {
       const g = opts.gain ?? 1;
-      // Wet splat launch: soft puff, low body, sticky "thwip".
-      noise(ctx, dest, at, { dur: 0.12, gain: 0.2 * g, attack: 0.006, filter: { type: "bandpass", f0: 520, f1: 190, q: 1.3 } });
-      tone(ctx, dest, at, { f0: 175, f1: 68, dur: 0.13, gain: 0.3 * g, attack: 0.005 });
-      noise(ctx, dest, at + 0.015, { dur: 0.05, gain: 0.07 * g, filter: { type: "highpass", f0: 1800, q: 0.8 } });
+      // Red Tape Launcher: the tube thunks, then the sticky glob whooshes out of the barrel.
+      tone(ctx, dest, at, { f0: 165, f1: 58, dur: 0.17, gain: 0.55 * g, attack: 0.004 });
+      noise(ctx, dest, at, { kind: "brown", dur: 0.13, gain: 0.32 * g, filter: { type: "lowpass", f0: 620, f1: 190, q: 0.8 } });
+      noise(ctx, dest, at, { dur: 0.03, gain: 0.12 * g, filter: { type: "bandpass", f0: 760, q: 1.5 } });
+      noise(ctx, dest, at + 0.03, { dur: 0.36, gain: 0.24 * g, attack: 0.05, hold: 0.06, filter: { type: "bandpass", f0: 320, f1: 1700, q: 1.3 } });
+      noise(ctx, dest, at + 0.04, { dur: 0.22, gain: 0.06 * g, attack: 0.04, filter: { type: "highpass", f0: 2600, q: 0.7 } });
     },
   },
 
@@ -1130,14 +1202,18 @@ export const SOUND_DEFS: Record<SfxName, SoundDef> = {
   },
 
   porkThump: {
-    throttleMs: 120,
+    throttleMs: 90,
+    dur: 0.62,
+    hear: 98,
     play(ctx, dest, at, opts) {
       const g = opts.gain ?? 1;
-      // Mortar thump: hollow tube knock, deep air push and a latch clank.
-      tone(ctx, dest, at, { f0: 118, f1: 36, dur: 0.34, gain: 0.62 * g, attack: 0.004 });
-      noise(ctx, dest, at, { kind: "brown", dur: 0.3, gain: 0.42 * g, filter: { type: "lowpass", f0: 420, f1: 130, q: 0.8 } });
-      noise(ctx, dest, at, { dur: 0.035, gain: 0.1 * g, filter: { type: "bandpass", f0: 760, q: 1.5 } });
-      tone(ctx, dest, at + 0.05, { type: "triangle", f0: 330, f1: 210, dur: 0.06, gain: 0.07 * g });
+      // Pork Barrel Launcher: mortar thunk and latch clank, then the barrel's air whoosh.
+      tone(ctx, dest, at, { f0: 112, f1: 34, dur: 0.38, gain: 0.72 * g, attack: 0.004 });
+      noise(ctx, dest, at, { kind: "brown", dur: 0.34, gain: 0.46 * g, filter: { type: "lowpass", f0: 420, f1: 110, q: 0.8 } });
+      noise(ctx, dest, at, { dur: 0.035, gain: 0.12 * g, filter: { type: "bandpass", f0: 760, q: 1.5 } });
+      tone(ctx, dest, at + 0.05, { type: "triangle", f0: 330, f1: 210, dur: 0.07, gain: 0.08 * g });
+      noise(ctx, dest, at + 0.04, { dur: 0.42, gain: 0.3 * g, attack: 0.05, hold: 0.08, filter: { type: "bandpass", f0: 240, f1: 1400, q: 1.2 } });
+      noise(ctx, dest, at + 0.05, { dur: 0.26, gain: 0.07 * g, attack: 0.05, filter: { type: "highpass", f0: 2400, q: 0.7 } });
     },
   },
 
@@ -1258,6 +1334,7 @@ export const SOUND_DEFS: Record<SfxName, SoundDef> = {
 
   specialRally: {
     throttleMs: 500,
+    dur: 1.75,
     play(ctx, dest, at, opts) {
       const g = opts.gain ?? 1;
       // Airhorn blast into a chant-like crowd swell (no words).
@@ -1334,6 +1411,7 @@ export const SOUND_DEFS: Record<SfxName, SoundDef> = {
 
   specialOrator: {
     throttleMs: 500,
+    dur: 1.5,
     play(ctx, dest, at, opts) {
       const g = opts.gain ?? 1;
       // Mic feedback drop into a bass thump and a rising crowd "oooh".
@@ -1355,9 +1433,9 @@ export const SOUND_DEFS: Record<SfxName, SoundDef> = {
       osc.stop(at + 0.36);
       noise(ctx, dest, at, { dur: 0.32, gain: 0.03 * g, attack: 0.04, filter: { type: "bandpass", f0: 2300, f1: 1900, q: 6 } });
       // Bass thump.
-      kick(ctx, dest, at + 0.3, 0.66 * g, 120, 34, 0.5);
-      noise(ctx, dest, at + 0.3, { kind: "brown", dur: 0.3, gain: 0.24 * g, filter: { type: "lowpass", f0: 420, q: 0.7 } });
-      crowd(ctx, dest, at + 0.34, 0.34 * g, 1.0, 330, 1.0);
+      kick(ctx, dest, at + 0.3, 0.56 * g, 120, 34, 0.5);
+      noise(ctx, dest, at + 0.3, { kind: "brown", dur: 0.3, gain: 0.2 * g, filter: { type: "lowpass", f0: 420, q: 0.7 } });
+      crowd(ctx, dest, at + 0.34, 0.3 * g, 1.0, 330, 1.0);
     },
   },
 
@@ -1468,6 +1546,7 @@ export const SOUND_DEFS: Record<SfxName, SoundDef> = {
 
   levelUp: {
     throttleMs: 500,
+    dur: 1.65,
     play(ctx, dest, at, opts) {
       const g = (opts.gain ?? 1) * 0.9;
       // Approval jumps: a rising brass fanfare, sparkle bells and a confetti pop.
@@ -1484,6 +1563,214 @@ export const SOUND_DEFS: Record<SfxName, SoundDef> = {
       [84, 88, 91, 96].forEach((m, i) => bell(ctx, dest, at + 0.44 + i * 0.06, 440 * Math.pow(2, (m - 69) / 12), 0.06 * g, 0.5, 1.1));
       noise(ctx, dest, at + 0.42, { dur: 0.3, gain: 0.1 * g, filter: { type: "bandpass", f0: 2200, f1: 700, q: 0.7 } });
       crowd(ctx, dest, at + 0.46, 0.3 * g, 1.0, 330, 1.1);
+    },
+  },
+
+  // --- Run 2.7: ballistic layer (snaps, casings, impacts, synced reloads) ------------
+
+  bulletSnap: {
+    throttleMs: 24,
+    dur: 0.12,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      const p = (opts.pitch ?? 1) * (0.93 + Math.random() * 0.14);
+      // Supersonic N-wave: a 1 ms bright snap into a short falling zip. Heard as a round passes by.
+      noise(ctx, dest, at, { dur: 0.018, gain: 0.5 * g, attack: 0.0012, filter: { type: "highpass", f0: 3400 * p, q: 0.6 } });
+      noise(ctx, dest, at, { dur: 0.06, gain: 0.2 * g, attack: 0.002, filter: { type: "bandpass", f0: 5200 * p, f1: 1500 * p, q: 1.1 } });
+      tone(ctx, dest, at, { type: "triangle", f0: 4600 * p, f1: 1500 * p, dur: 0.035, gain: 0.1 * g, attack: 0.0015 });
+    },
+  },
+
+  casing: {
+    throttleMs: 0,
+    dur: 0.5,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      const p = (opts.pitch ?? 1) * (0.9 + Math.random() * 0.2);
+      // Brass shell casing: a bright inharmonic tink, then two or three quick bounces.
+      const ting = (t: number, gain: number, pp: number): void => {
+        tone(ctx, dest, t, { f0: 4100 * pp, dur: 0.055, gain: 0.085 * gain, attack: 0.002 });
+        tone(ctx, dest, t, { f0: 6180 * pp, dur: 0.04, gain: 0.045 * gain, attack: 0.002 });
+        tone(ctx, dest, t, { f0: 8900 * pp, dur: 0.026, gain: 0.026 * gain, attack: 0.002 });
+        noise(ctx, dest, t, { dur: 0.012, gain: 0.05 * gain, filter: { type: "highpass", f0: 5200, q: 0.6 } });
+      };
+      const x = 0.92 + Math.random() * 0.16;
+      ting(at, g, p);
+      ting(at + 0.075 * x, g * 0.62, p * 1.07);
+      ting(at + 0.125 * x, g * 0.38, p * 0.94);
+      ting(at + 0.16 * x, g * 0.2, p * 1.12);
+    },
+  },
+
+  impactMarble: {
+    throttleMs: 34,
+    dur: 0.2,
+    hear: 28,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      const p = (opts.pitch ?? 1) * (0.92 + Math.random() * 0.16);
+      // Hard stone: sharp chip click, bright tick and a small dusty hiss.
+      noise(ctx, dest, at, { dur: 0.022, gain: 0.32 * g, attack: 0.0015, filter: { type: "bandpass", f0: 3100 * p, q: 1.9 } });
+      tone(ctx, dest, at, { type: "triangle", f0: 1900 * p, f1: 1250 * p, dur: 0.036, gain: 0.14 * g, attack: 0.0015 });
+      tone(ctx, dest, at, { f0: 230 * p, f1: 150 * p, dur: 0.055, gain: 0.14 * g, attack: 0.002 });
+      noise(ctx, dest, at + 0.012, { dur: 0.09, gain: 0.055 * g, attack: 0.012, filter: { type: "highpass", f0: 4200, q: 0.7 } });
+    },
+  },
+
+  impactSand: {
+    throttleMs: 34,
+    dur: 0.32,
+    hear: 24,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      const p = (opts.pitch ?? 1) * (0.92 + Math.random() * 0.16);
+      // Sand: a damped puff into the grains with a soft hiss of scattered grit.
+      noise(ctx, dest, at, { kind: "brown", dur: 0.13, gain: 0.36 * g, attack: 0.004, filter: { type: "lowpass", f0: 880 * p, f1: 280 * p, q: 0.8 } });
+      tone(ctx, dest, at, { f0: 96 * p, f1: 58 * p, dur: 0.07, gain: 0.14 * g, attack: 0.003 });
+      noise(ctx, dest, at + 0.015, { dur: 0.17, gain: 0.05 * g, attack: 0.02, filter: { type: "highpass", f0: 3800, q: 0.7 } });
+    },
+  },
+
+  impactWood: {
+    throttleMs: 34,
+    dur: 0.2,
+    hear: 26,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      const p = (opts.pitch ?? 1) * (0.9 + Math.random() * 0.2);
+      // Timber: hollow knocked tone with a short wood crack.
+      tone(ctx, dest, at, { f0: 290 * p, f1: 160 * p, dur: 0.075, gain: 0.34 * g, attack: 0.002 });
+      tone(ctx, dest, at, { type: "triangle", f0: 560 * p, f1: 400 * p, dur: 0.035, gain: 0.12 * g, attack: 0.002 });
+      noise(ctx, dest, at, { dur: 0.045, gain: 0.2 * g, attack: 0.002, filter: { type: "bandpass", f0: 980 * p, f1: 620 * p, q: 1.5 } });
+      noise(ctx, dest, at + 0.02, { dur: 0.06, gain: 0.05 * g, attack: 0.012, filter: { type: "highpass", f0: 3200, q: 0.7 } });
+    },
+  },
+
+  impactMetal: {
+    throttleMs: 34,
+    dur: 0.34,
+    hear: 30,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      const p = (opts.pitch ?? 1) * (0.92 + Math.random() * 0.16);
+      // Sheet metal: bright ping with three inharmonic partials ringing on, plus a dull clank.
+      noise(ctx, dest, at, { dur: 0.02, gain: 0.3 * g, attack: 0.0015, filter: { type: "highpass", f0: 4800, q: 0.7 } });
+      tone(ctx, dest, at, { f0: 2500 * p, dur: 0.3, gain: 0.15 * g, attack: 0.002 });
+      tone(ctx, dest, at, { f0: 3920 * p, dur: 0.2, gain: 0.08 * g, attack: 0.002 });
+      tone(ctx, dest, at, { f0: 5870 * p, dur: 0.11, gain: 0.04 * g, attack: 0.002 });
+      tone(ctx, dest, at, { f0: 190 * p, f1: 120 * p, dur: 0.06, gain: 0.13 * g, attack: 0.002 });
+    },
+  },
+
+  impactWater: {
+    throttleMs: 34,
+    dur: 0.42,
+    hear: 28,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      const p = (opts.pitch ?? 1) * (0.92 + Math.random() * 0.16);
+      // Splash: plop, spreading spray hiss and a few falling bubble blips.
+      noise(ctx, dest, at, { dur: 0.26, gain: 0.34 * g, attack: 0.008, hold: 0.03, filter: { type: "bandpass", f0: 1300 * p, f1: 520 * p, q: 0.8 } });
+      noise(ctx, dest, at + 0.02, { dur: 0.3, gain: 0.08 * g, attack: 0.02, filter: { type: "highpass", f0: 3200, q: 0.6 } });
+      tone(ctx, dest, at, { f0: 190 * p, f1: 80 * p, dur: 0.08, gain: 0.16 * g, attack: 0.004 });
+      for (let i = 0; i < 4; i++) {
+        tone(ctx, dest, at + 0.035 + i * 0.04 + Math.random() * 0.02, { f0: (520 + i * 140) * p, f1: (980 + i * 160) * p, dur: 0.035, gain: 0.05 * g, attack: 0.004 });
+      }
+      noise(ctx, dest, at + 0.12, { dur: 0.22, gain: 0.05 * g, attack: 0.03, filter: { type: "bandpass", f0: 2200, f1: 1400, q: 1.2 } });
+    },
+  },
+
+  impactGrass: {
+    throttleMs: 34,
+    dur: 0.2,
+    hear: 22,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      const p = (opts.pitch ?? 1) * (0.92 + Math.random() * 0.16);
+      // Turf: a soft thud into the lawn with a little leafy rustle.
+      noise(ctx, dest, at, { kind: "brown", dur: 0.1, gain: 0.26 * g, attack: 0.005, filter: { type: "lowpass", f0: 720 * p, f1: 260 * p, q: 0.7 } });
+      tone(ctx, dest, at, { f0: 88 * p, f1: 56 * p, dur: 0.06, gain: 0.1 * g, attack: 0.004 });
+      noise(ctx, dest, at + 0.01, { dur: 0.12, gain: 0.045 * g, attack: 0.02, filter: { type: "highpass", f0: 2800, q: 0.7 } });
+    },
+  },
+
+  magOut: {
+    throttleMs: 60,
+    dur: 0.32,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      // Magazine release: latch click, mag sliding out of the well, a light rattle.
+      mechClick(ctx, dest, at, 0.14 * g, 2500, 0.022);
+      tone(ctx, dest, at, { type: "square", f0: 480, f1: 300, dur: 0.03, gain: 0.07 * g, attack: 0.002 });
+      noise(ctx, dest, at + 0.03, { dur: 0.13, gain: 0.11 * g, attack: 0.02, filter: { type: "bandpass", f0: 1500, f1: 700, q: 1.5 } });
+      tone(ctx, dest, at + 0.03, { f0: 210, f1: 130, dur: 0.07, gain: 0.13 * g, attack: 0.004 });
+      noise(ctx, dest, at + 0.17, { dur: 0.02, gain: 0.07 * g, filter: { type: "highpass", f0: 2400, q: 0.8 } });
+    },
+  },
+
+  magIn: {
+    throttleMs: 60,
+    dur: 0.34,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      // Fresh magazine: slides in, seats with a slap, latch snaps shut.
+      noise(ctx, dest, at, { dur: 0.11, gain: 0.1 * g, attack: 0.015, filter: { type: "bandpass", f0: 900, f1: 1700, q: 1.6 } });
+      mechClick(ctx, dest, at + 0.085, 0.17 * g, 2200, 0.024);
+      tone(ctx, dest, at + 0.085, { f0: 300, f1: 170, dur: 0.055, gain: 0.16 * g, attack: 0.003 });
+      tone(ctx, dest, at + 0.085, { type: "square", f0: 820, f1: 560, dur: 0.026, gain: 0.075 * g, attack: 0.002 });
+      noise(ctx, dest, at + 0.17, { dur: 0.02, gain: 0.08 * g, filter: { type: "highpass", f0: 2600, q: 0.8 } });
+    },
+  },
+
+  pumpBack: {
+    throttleMs: 60,
+    dur: 0.24,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      // Pump shotgun, action slides back and locks open.
+      noise(ctx, dest, at, { dur: 0.085, gain: 0.2 * g, attack: 0.012, filter: { type: "bandpass", f0: 1500, f1: 780, q: 1.7 } });
+      tone(ctx, dest, at, { type: "triangle", f0: 420, f1: 255, dur: 0.07, gain: 0.09 * g, attack: 0.004 });
+      mechClick(ctx, dest, at + 0.08, 0.15 * g, 2300, 0.028);
+    },
+  },
+
+  pumpForward: {
+    throttleMs: 60,
+    dur: 0.24,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      // Pump shotgun, action slams forward and locks.
+      noise(ctx, dest, at, { dur: 0.08, gain: 0.22 * g, attack: 0.01, filter: { type: "bandpass", f0: 880, f1: 1700, q: 1.5 } });
+      mechClick(ctx, dest, at + 0.07, 0.2 * g, 1900, 0.036);
+      tone(ctx, dest, at + 0.07, { type: "square", f0: 300, f1: 175, dur: 0.035, gain: 0.1 * g, attack: 0.002 });
+      tone(ctx, dest, at + 0.07, { f0: 165, f1: 105, dur: 0.06, gain: 0.14 * g, attack: 0.002 });
+    },
+  },
+
+  tapeRoll: {
+    throttleMs: 60,
+    dur: 0.34,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      // Red Tape reload: empty spool klik, tape unspooling zip.
+      mechClick(ctx, dest, at, 0.1 * g, 2100, 0.025);
+      tone(ctx, dest, at, { f0: 200, f1: 120, dur: 0.06, gain: 0.13 * g, attack: 0.004 });
+      noise(ctx, dest, at + 0.02, { dur: 0.26, gain: 0.16 * g, attack: 0.03, hold: 0.06, filter: { type: "bandpass", f0: 1200, f1: 3200, q: 3 } });
+      tone(ctx, dest, at + 0.02, { type: "triangle", f0: 720, f1: 1400, dur: 0.22, gain: 0.045 * g, attack: 0.04 });
+    },
+  },
+
+  tapeSlap: {
+    throttleMs: 60,
+    dur: 0.34,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      // Red Tape reload: fresh roll seats, the loose end peels and snaps taut.
+      noise(ctx, dest, at, { dur: 0.12, gain: 0.16 * g, attack: 0.02, filter: { type: "bandpass", f0: 1000, f1: 2200, q: 2.2 } });
+      tone(ctx, dest, at, { f0: 190, f1: 100, dur: 0.075, gain: 0.18 * g, attack: 0.003 });
+      mechClick(ctx, dest, at + 0.1, 0.15 * g, 2400, 0.024);
+      tone(ctx, dest, at + 0.1, { type: "triangle", f0: 640, f1: 420, dur: 0.04, gain: 0.06 * g });
+      noise(ctx, dest, at + 0.15, { dur: 0.14, gain: 0.09 * g, attack: 0.02, filter: { type: "bandpass", f0: 2600, f1: 1400, q: 2.6 } });
     },
   },
 };

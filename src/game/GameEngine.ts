@@ -9,8 +9,12 @@ import {
 import {
   applyAudioSettings,
   getAudioDebug,
+  playImpact,
   playSfx,
+  playSupersonicSnap,
   playWorldSfx,
+  probeMixStress,
+  probeSounds,
   startAmbience,
   startEmoteMusic,
   stopAmbience,
@@ -481,13 +485,38 @@ export class GameEngine {
           }
           this.renderer.onSimEvent(event);
         } else if (event.type === "sfx") {
-          // World cues fade with distance from the player; player cues stay centred.
+          // World cues fade with distance from the player and pan by direction; player cues stay centred.
           if (event.x !== undefined && event.z !== undefined) {
             const pl = this.sim.player;
-            playWorldSfx(event.name, event.x, event.z, pl.x, pl.z, { value: event.value });
+            playWorldSfx(event.name, event.x, event.z, pl.x, pl.z, { value: event.value }, pl.yaw);
           } else {
             playSfx(event.name, { value: event.value });
           }
+        } else if (event.type === "tracer") {
+          // Ballistic layer (Run 2.7): a world hit plays the impact for the struck surface; a bot
+          // round that passes the player's head plays the supersonic snap.
+          const pl = this.sim.player;
+          if (event.hit === "world") {
+            const surface = this.sim.map.impactSurfaceAt
+              ? this.sim.map.impactSurfaceAt(event.toX, event.toY, event.toZ)
+              : "marble";
+            playImpact(surface, event.toX, event.toY, event.toZ, pl.x, pl.y, pl.z, pl.yaw);
+          }
+          if (event.bot && !pl.dead) {
+            playSupersonicSnap(
+              event.fromX,
+              event.fromY,
+              event.fromZ,
+              event.toX,
+              event.toY,
+              event.toZ,
+              pl.x,
+              pl.y,
+              pl.z,
+              pl.yaw,
+            );
+          }
+          this.renderer.onSimEvent(event);
         } else {
           this.renderer.onSimEvent(event);
         }
@@ -847,6 +876,16 @@ export class GameEngine {
   /** Clears the knockout preview by resetting the mixer so the held confetti never blends back. */
   debugResetKnockout(): boolean {
     return this.renderer.debugResetKnockout();
+  }
+
+  /** QA probe: render every sound definition offline and return level, peak and duration. */
+  debugProbeSounds(): ReturnType<typeof probeSounds> {
+    return probeSounds();
+  }
+
+  /** QA probe: offline stress render of the live mix chain (full auto + specials + memes). */
+  debugProbeMix(): ReturnType<typeof probeMixStress> {
+    return probeMixStress();
   }
 
   /**

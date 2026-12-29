@@ -1,4 +1,5 @@
 import { scattergunNameFor, type Team } from "../data/roster";
+import type { SfxName } from "./audio/synth";
 
 export type WeaponId = "rifle" | "smg" | "marksman" | "redtape" | "scattergun" | "porkbarrel";
 
@@ -315,6 +316,49 @@ export function weaponById(id: WeaponId): WeaponDef {
 export const PRIMARY_WEAPON_IDS: readonly WeaponId[] = ["rifle", "scattergun", "smg", "marksman", "redtape"];
 
 export const DEFAULT_PRIMARY: WeaponId = "rifle";
+
+/** One reload sound cue: `at` is the reload progress (0..1) that matches the viewmodel hand pose. */
+export interface ReloadCue {
+  at: number;
+  sfx: SfxName;
+}
+
+/**
+ * Reload cues per weapon, synced to the reload animation shared by the first-person
+ * viewmodel and the third-person rig (viewmodel.ts, glbOperative.ts): the magazine leaves
+ * the well at progress 0.16 (magE starts) and the fresh one is seated at 0.84 (magE back
+ * to 1). The scattergun racks its Pump node back from 0.16 and slams it forward at 0.84;
+ * the Red Tape launcher spins its TapeRoll up from 0.16 and slaps the new roll home at
+ * 0.84 (the tapeSlap sound carries the tape peel). The Pork Barrel never reloads (reserve 0).
+ * The marksman has no bolt node in its model, so its bolt only sounds in the shot itself.
+ */
+const RELOAD_CUES: Record<WeaponId, readonly ReloadCue[]> = {
+  rifle: [
+    { at: 0.16, sfx: "magOut" },
+    { at: 0.84, sfx: "magIn" },
+  ],
+  smg: [
+    { at: 0.16, sfx: "magOut" },
+    { at: 0.84, sfx: "magIn" },
+  ],
+  marksman: [
+    { at: 0.16, sfx: "magOut" },
+    { at: 0.84, sfx: "magIn" },
+  ],
+  scattergun: [
+    { at: 0.16, sfx: "pumpBack" },
+    { at: 0.84, sfx: "pumpForward" },
+  ],
+  redtape: [
+    { at: 0.16, sfx: "tapeRoll" },
+    { at: 0.84, sfx: "tapeSlap" },
+  ],
+  porkbarrel: [],
+};
+
+export function reloadCuesFor(id: WeaponId): readonly ReloadCue[] {
+  return RELOAD_CUES[id] ?? [];
+}
 
 /** HUD name for any weapon, including the team-tinted scattergun. */
 export function weaponDisplayName(weapon: WeaponDef, team: Team): string {

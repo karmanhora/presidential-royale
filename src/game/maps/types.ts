@@ -3,6 +3,9 @@ import type { Team } from "../../data/roster";
 import type { MemeItemId, PadId } from "../meme";
 import type { DistrictZone, Solid } from "../map";
 
+/** Surface material a round struck, for the impact sound layer (Run 2.7). */
+export type ImpactSurface = "marble" | "sand" | "wood" | "metal" | "water" | "grass";
+
 /** Selectable arenas. Maple Heights is the original; Capitol Hill Plaza is Arena 2; Redacted Island is Arena 3. */
 export type MapId = "maple-heights" | "capitol-hill" | "redacted-island";
 
@@ -130,6 +133,11 @@ export interface GameMap {
    */
   standOnSolidTops: boolean;
   surfaceAt(x: number, y: number, z: number): "grass" | "hard";
+  /**
+   * Material a round struck at this world point (Run 2.7): picks the impact sound.
+   * Optional so any future arena can fall back to marble.
+   */
+  impactSurfaceAt?(x: number, y: number, z: number): ImpactSurface;
   locationAt(x: number, y: number, z: number): string;
   nav: NavGraph;
   lighting: MapLighting;

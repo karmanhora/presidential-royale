@@ -526,6 +526,8 @@ export class FirstPersonViewModel {
 
   private micBurstMat: THREE.SpriteMaterial | null = null;
   private disposed = false;
+  /** Extra Red Tape roll spin accumulated during a reload (Run 2.7). */
+  private tapeSpin = 0;
 
   // Shown state.
   private activeGun: VmGun | null = null;
@@ -953,7 +955,15 @@ export class FirstPersonViewModel {
 
       // Part transforms, shared with the third-person rig rules.
       const kick = clamp(p.muzzleKick, 0, 1);
-      if (gun.pump) gun.pump.position.z = gun.pumpRestZ + 0.055 * kick;
+      // Reload (Run 2.7): the scattergun's pump node racks back from progress 0.16 and slams
+      // forward at 0.84, the same window as the pumpBack / pumpForward reload cues. The support
+      // hand follows the pump through the existing `gun.pump.position.z` offset below.
+      let pumpReload = 0;
+      if (p.reloading && gun.pump) {
+        const prP = clamp(1 - p.reloadTimer / def.reloadTime, 0, 1);
+        pumpReload = smoothstep(0.16, 0.46, prP) * (1 - smoothstep(0.68, 0.84, prP));
+      }
+      if (gun.pump) gun.pump.position.z = gun.pumpRestZ + 0.055 * kick + 0.085 * pumpReload;
       if (gun.magazine) {
         gun.magazine.position.copy(gun.magRest);
         gun.magazine.rotation.copy(gun.magRestRot);
@@ -973,7 +983,15 @@ export class FirstPersonViewModel {
         const ammo = shownSlot === 0 ? p.ammo[0] : p.ammo[1];
         gun.barrelLoad.visible = ammo > 0 && p.muzzleKick < 0.04 && !p.reloading;
       }
-      if (gun.tapeRoll) gun.tapeRoll.rotation.x = gun.tapeRestRotX + time * 2.6;
+      if (gun.tapeRoll) {
+        // Red Tape reload: the roll spins up while the fresh roll unspools (0.16..0.84), the
+        // same window as the tapeRoll / tapeSlap cues.
+        if (p.reloading) {
+          const prT = clamp(1 - p.reloadTimer / def.reloadTime, 0, 1);
+          if (prT >= 0.16 && prT < 0.84) this.tapeSpin += d * 24;
+        }
+        gun.tapeRoll.rotation.x = gun.tapeRestRotX + time * 2.6 + this.tapeSpin;
+      }
 
       // Flash follows the active weapon's muzzle node.
       this.attachFlash(gun.muzzle);

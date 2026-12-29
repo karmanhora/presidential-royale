@@ -5,7 +5,7 @@ import type { DistrictZone, Solid } from "../map";
 import type { MemeItemId, PadId } from "../meme";
 import { blockSmallGaps, rampCameraSlices } from "./colliders";
 import { buildGridNav } from "./nav";
-import type { GameMap, MapLighting, MapPadSpot, MapPowerPad, Slope, SpawnPoint } from "./types";
+import type { GameMap, ImpactSurface, MapLighting, MapPadSpot, MapPowerPad, Slope, SpawnPoint } from "./types";
 
 /**
  * Arena 2: Capitol Hill Plaza, built from the attached package.
@@ -226,6 +226,37 @@ export async function loadCapitolMap(): Promise<GameMap> {
     return "hard";
   };
 
+  // Impact materials (Run 2.7): pool water, marble paving and masonry, metal poles and vehicles.
+  const SOLID_SURFACE: Record<string, ImpactSurface> = {
+    vehicle: "metal",
+    pole: "metal",
+    column: "marble",
+    wall: "marble",
+    cover: "marble",
+    floor: "marble",
+    "gap-fill": "marble",
+  };
+  const impactSurfaceAt = (x: number, y: number, z: number): ImpactSurface => {
+    // The reflecting pool basin sits at ground level between the Steps and the garden.
+    if (y <= 0.35 && x >= -20 && x <= 20 && z >= -25 && z <= -17) return "water";
+    // The smallest solid box that contains the hit point decides the material.
+    let bestTag: string | null = null;
+    let bestArea = Infinity;
+    for (const s of solids) {
+      if (x < s.minX - 0.08 || x > s.maxX + 0.08 || z < s.minZ - 0.08 || z > s.maxZ + 0.08) continue;
+      if (y < s.minY - 0.2 || y > s.maxY + 0.2) continue;
+      const area = (s.maxX - s.minX) * (s.maxZ - s.minZ);
+      if (area < bestArea) {
+        bestArea = area;
+        bestTag = s.tag;
+      }
+    }
+    if (bestTag !== null) return SOLID_SURFACE[bestTag] ?? "marble";
+    if (y > 0.25) return "marble"; // Steps, terrace and HQ platforms
+    if (z > 12 && z < 29) return "grass"; // Garden lawn
+    return "marble"; // Plaza paving
+  };
+
   // --- Visual scene: zones, spawns and meme pads come from the empties.
   const scene = visual.scene;
   scene.updateMatrixWorld(true);
@@ -325,6 +356,7 @@ export async function loadCapitolMap(): Promise<GameMap> {
     supportHeightAt,
     standOnSolidTops: false,
     surfaceAt,
+    impactSurfaceAt,
     locationAt,
     nav,
     lighting: CAPITOL_LIGHTING,

@@ -5,7 +5,7 @@ import type { DistrictZone, Solid } from "../map";
 import type { MemeItemId, PadId } from "../meme";
 import { blockSmallGaps, rampCameraSlices } from "./colliders";
 import { buildGridNav } from "./nav";
-import type { GameMap, MapLighting, MapPadSpot, MapPowerPad, Slope, SpawnPoint } from "./types";
+import type { GameMap, ImpactSurface, MapLighting, MapPadSpot, MapPowerPad, Slope, SpawnPoint } from "./types";
 
 /**
  * Arena 3: Redacted Island, built from the attached package.
@@ -583,6 +583,42 @@ export async function loadRedactedMap(): Promise<GameMap> {
     return y > 0.25 ? "hard" : "grass";
   };
 
+  // Impact materials (Run 2.7): timber decks, stone terraces and crags, steel helipad and ramps.
+  const rampSurface = (tag: string): ImpactSurface => {
+    if (tag.startsWith("vault")) return "metal";
+    if (tag.startsWith("deck")) return "wood";
+    return "marble"; // villa terrace ramps
+  };
+  const solidSurface = (tag: string): ImpactSurface => {
+    if (tag.startsWith("deck")) return "wood";
+    if (tag.startsWith("terrace") || tag === "crag" || tag === "gap-fill") return "marble";
+    return "metal"; // vault helipad, cover blocks and barricades
+  };
+  const impactSurfaceAt = (x: number, y: number, z: number): ImpactSurface => {
+    // The smallest solid box that contains the hit point decides the material.
+    let bestTag: string | null = null;
+    let bestArea = Infinity;
+    for (const s of solids) {
+      if (x < s.minX - 0.08 || x > s.maxX + 0.08 || z < s.minZ - 0.08 || z > s.maxZ + 0.08) continue;
+      if (y < s.minY - 0.2 || y > s.maxY + 0.2) continue;
+      const area = (s.maxX - s.minX) * (s.maxZ - s.minZ);
+      if (area < bestArea) {
+        bestArea = area;
+        bestTag = s.tag;
+      }
+    }
+    if (bestTag !== null) return solidSurface(bestTag);
+    // Ramp wedges are walk surfaces, not bullet blockers, but map them for completeness.
+    for (const s of slopes) {
+      if (x < s.minX || x > s.maxX || z < s.minZ || z > s.maxZ) continue;
+      const c = s.axis === "x" ? x : z;
+      const t = Math.min(1, Math.max(0, (c - s.low) / (s.high - s.low)));
+      const top = s.yLow + t * (s.yHigh - s.yLow);
+      if (Math.abs(y - top) < 0.4) return rampSurface(s.tag);
+    }
+    return "sand"; // island sand
+  };
+
   // --- Visual scene: zones, radii, spawns and meme pads come from the empties.
   const scene = visual.scene;
   scene.updateMatrixWorld(true);
@@ -699,6 +735,7 @@ export async function loadRedactedMap(): Promise<GameMap> {
     supportHeightAt,
     standOnSolidTops: false,
     surfaceAt,
+    impactSurfaceAt,
     locationAt,
     nav,
     lighting: REDACTED_LIGHTING,

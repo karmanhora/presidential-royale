@@ -28,6 +28,11 @@ export interface TracerEvent {
   toZ: number;
   color: [number, number, number];
   width: number;
+  /**
+   * What the round ended on (Run 2.7): "bot" = a politician body, "world" = ground, ramp or
+   * solid cover, "miss" = flew to its range limit. Drives surface impacts and passing snaps.
+   */
+  hit?: "bot" | "world" | "miss";
   /** True for a bot's shot; the renderer then starts the trace at that bot's muzzle. */
   bot?: boolean;
   /** Index of the bot that fired (sim.bots[botId]); selects the muzzle in the renderer. */
@@ -191,8 +196,8 @@ export interface PlayerState {
   muzzleKick: number;
   reloading: boolean;
   reloadTimer: number;
-  reloadOutSent: boolean;
-  reloadInSent: boolean;
+  /** Reload sound cues already fired for the current reload (Run 2.7). */
+  reloadCuesSent: number;
   swapToSlot: 0 | 1 | null;
   swapTimer: number;
   abilityTimer: number;

@@ -59,6 +59,7 @@ import {
   SCATTERGUN,
   TAPE,
   meleeSkinById,
+  reloadCuesFor,
   weaponById,
   type WeaponDef,
   type WeaponId,
@@ -223,8 +224,7 @@ export function createSimulation(
     muzzleKick: 0,
     reloading: false,
     reloadTimer: 0,
-    reloadOutSent: false,
-    reloadInSent: false,
+    reloadCuesSent: 0,
     swapToSlot: null,
     swapTimer: 0,
     abilityTimer: 0,
@@ -1017,19 +1017,16 @@ function updateWeapon(sim: SimulationState, input: SimulationInput, dt: number):
     if (p.ammo[p.weaponSlot] < weapon.magSize && p.reserve[p.weaponSlot] > 0) {
       p.reloading = true;
       p.reloadTimer = weapon.reloadTime;
-      p.reloadOutSent = false;
-      p.reloadInSent = false;
+      p.reloadCuesSent = 0;
     }
   }
   if (p.reloading) {
     const progress = 1 - p.reloadTimer / weapon.reloadTime;
-    if (!p.reloadOutSent && progress >= 0.1) {
-      p.reloadOutSent = true;
-      cue(sim, "reloadOut");
-    }
-    if (!p.reloadInSent && progress >= 0.84) {
-      p.reloadInSent = true;
-      cue(sim, "reloadIn");
+    // Fire each reload cue once, the frame the animation reaches its sync point.
+    const reloadCues = reloadCuesFor(weapon.id);
+    while (p.reloadCuesSent < reloadCues.length && progress >= reloadCues[p.reloadCuesSent].at) {
+      cue(sim, reloadCues[p.reloadCuesSent].sfx);
+      p.reloadCuesSent++;
     }
     p.reloadTimer -= dt;
     if (p.reloadTimer <= 0) finishReload(sim, weapon);
@@ -1217,6 +1214,7 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
       toZ: aimZ + dz * endT,
       color: tracerColor,
       width: weapon.tracerWidth,
+      hit: hitDummy ? "bot" : endT < weapon.range - 0.01 ? "world" : "miss",
     });
 
     if (hitDummy) {
@@ -1468,8 +1466,7 @@ function respawnPlayer(sim: SimulationState): void {
   p.reserve = [primary.reserveStart, SCATTERGUN.reserveStart];
   p.reloading = false;
   p.reloadTimer = 0;
-  p.reloadOutSent = false;
-  p.reloadInSent = false;
+  p.reloadCuesSent = 0;
   p.swapToSlot = null;
   p.swapTimer = 0;
   p.meleeTimer = 0;
