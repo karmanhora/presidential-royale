@@ -96,6 +96,9 @@ export interface EquippedIds {
   hat: string | null;
   backBling: string | null;
   banner: string | null;
+  /** Run 2.8 trail and knockout-effect ids (read by the arena renderer, not the operative). */
+  trail?: string | null;
+  ko?: string | null;
 }
 
 /** Resolve the profile's equipped ids for one team: camo follows the team, tie base follows the suit. */

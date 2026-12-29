@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import type { Politician } from "../../data/roster";
+import type { Politician, Team } from "../../data/roster";
 import { resolveWeaponSkin, type ShopItem } from "../../data/shop";
 import { applyOperativeCosmetics, skinGunRig } from "../cosmetics/apply";
+import { weaponById, type WeaponId } from "../weapons";
 import { attachEmoteProps, loadEmoteAssets } from "./emoteClips";
 import { instantiateOperative, loadOperativeTemplate } from "./glbLoader";
 import { buildGunRigFromTemplate, loadGunTemplate } from "./weaponModels";
@@ -243,6 +244,94 @@ export function getShopPreview(item: ShopItem, politician: Politician): Promise<
       }
     });
     cache.set(key, pending);
+  }
+  return pending;
+}
+
+// ---------------------------------------------------------------------------
+// Run 2.8: loadout weapon previews (single-frame studio render of the real gun GLB)
+// ---------------------------------------------------------------------------
+
+const CARD_W = 520;
+const CARD_H = 260;
+const weaponCache = new Map<string, Promise<string | null>>();
+
+function renderWeaponCard(stage: Stage): string {
+  const { renderer, scene, camera } = getRig();
+  scene.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(stage.object);
+  const center = box.getCenter(new THREE.Vector3());
+  // The gun rig's barrel runs along Y in rig-root space (the hand socket re-orients it in the
+  // arena), so lay it down with a -90 deg roll, then add a three-quarter yaw for depth.
+  const yaw = 0.46;
+  const tilt = 0.1;
+  const spin = new THREE.Group();
+  spin.position.copy(center);
+  spin.rotation.set(tilt, yaw, -Math.PI / 2);
+  const inner = new THREE.Group();
+  inner.position.copy(center).multiplyScalar(-1);
+  inner.add(stage.object);
+  spin.add(inner);
+  scene.add(spin);
+
+  // Fit the rotated model inside the 2:1 card using its real world-aligned extents.
+  spin.updateMatrixWorld(true);
+  const rBox = new THREE.Box3().setFromObject(spin);
+  const rCenter = rBox.getCenter(new THREE.Vector3());
+  const rSize = rBox.getSize(new THREE.Vector3());
+  const halfW = rSize.x * 0.5;
+  const halfH = rSize.y * 0.5;
+  const aspect = CARD_W / CARD_H;
+  const vFov = (camera.fov * Math.PI) / 180;
+  const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
+  const dist = Math.max(halfW / Math.tan(hFov / 2), halfH / Math.tan(vFov / 2)) * 1.03;
+  renderer.setSize(CARD_W, CARD_H, false);
+  camera.aspect = aspect;
+  camera.position.set(rCenter.x, rCenter.y + halfH * 0.08, rCenter.z + dist);
+  camera.lookAt(rCenter.x, rCenter.y, rCenter.z);
+  camera.updateProjectionMatrix();
+  renderer.render(scene, camera);
+
+  const canvas = document.createElement("canvas");
+  canvas.width = CARD_W;
+  canvas.height = CARD_H;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("2D canvas unavailable");
+  ctx.drawImage(renderer.domElement, 0, 0, CARD_W, CARD_H);
+  scene.remove(spin);
+  // Restore the shared shop-sheet rig for the next queued job.
+  renderer.setSize(FRAME, FRAME, false);
+  camera.aspect = 1;
+  camera.updateProjectionMatrix();
+  const url = canvas.toDataURL("image/webp", 0.9);
+  return url.startsWith("data:image/webp") ? url : canvas.toDataURL("image/png");
+}
+
+/**
+ * Run 2.8: transparent 520x260 render of a primary/secondary weapon's real 3D model (v3 GLB),
+ * cached per weapon + team. Used by the loadout weapon cards instead of line art.
+ */
+export function getWeaponPreview(weaponId: WeaponId, team: Team): Promise<string | null> {
+  const key = `weapon|${weaponId}|${team}`;
+  let pending = weaponCache.get(key);
+  if (!pending) {
+    pending = enqueue(async () => {
+      let stage: Stage | null = null;
+      try {
+        const def = weaponById(weaponId);
+        const template = await loadGunTemplate(def.model);
+        const gunRig = buildGunRigFromTemplate(template, team, 1.0);
+        stage = { object: gunRig.root, dispose: () => disposeTree(gunRig.root) };
+        return renderWeaponCard(stage);
+      } catch (error) {
+        shopPreviewDebug.failed += 1;
+        shopPreviewDebug.lastError = String(error);
+        return null;
+      } finally {
+        stage?.dispose();
+      }
+    });
+    weaponCache.set(key, pending);
   }
   return pending;
 }

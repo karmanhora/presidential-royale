@@ -25,16 +25,20 @@ import { clamp } from "../game/math";
 import {
   MELEE_SKINS,
   PRIMARY_WEAPON_IDS,
+  secondaryWeaponFor,
   weaponById,
   type MeleeSkinId,
   type WeaponId,
 } from "../game/weapons";
+import type { MatchMode } from "../game/types";
 import { DeployButton } from "./DeployButton";
-import { CheckIcon, DragIcon, LockIcon } from "./Icons";
+import { CheckIcon, DragIcon } from "./Icons";
+import { LockerScreen } from "./LockerScreen";
 import { ComingSoonModal } from "./Modals";
 import { PassScreen } from "./PassScreen";
 import { ProfileChip } from "./ProfileChip";
 import { ShopScreen } from "./ShopScreen";
+import { WeaponPreview } from "./WeaponPreview";
 import {
   INSPECT_LIMITS,
   INSPECT_START,
@@ -49,6 +53,9 @@ interface LoadoutScreenProps {
   primary: WeaponId;
   melee: MeleeSkinId;
   mapId: MapId;
+  /** Run 2.8 match mode: Skirmish or Capture the Flag (Maple Heights). */
+  mode: MatchMode;
+  onSelectMode: (mode: MatchMode) => void;
   onSelectPolitician: (id: string) => void;
   onSelectClass: (id: ClassId) => void;
   onSelectPrimary: (id: WeaponId) => void;
@@ -69,36 +76,14 @@ function statsFor(weaponId: WeaponId): readonly Stat[] {
   ];
 }
 
-function WeaponGlyph() {
-  return (
-    <svg
-      className="weapon-glyph"
-      viewBox="0 0 132 48"
-      width="112"
-      height="40"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.7"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path d="M8 26h20l7-8h52l5 8h32v7h-9v6h-7v-6H82l-5 7h-9l3-7H44l-5 9h-9l3-9H8z" />
-      <path d="M46 18V11h18v7" />
-      <path d="M88 26l6-8h7l2 8" />
-      <path d="M68 29v9h8v-9" />
-      <path d="M116 33v8" />
-    </svg>
-  );
-}
-
 export function LoadoutScreen({
   politicianId,
   classId,
   primary,
   melee,
   mapId,
+  mode,
+  onSelectMode,
   onSelectPolitician,
   onSelectClass,
   onSelectPrimary,
@@ -115,8 +100,8 @@ export function LoadoutScreen({
   const initials = `${politician.firstName.charAt(0)}${politician.lastName.charAt(0)}`;
   const selectedMap = mapOption(mapId);
 
-  // Lobby tabs: the loadout stage, the Campaign Store and the Campaign Trail Pass.
-  const [tab, setTab] = useState<"loadout" | "shop" | "pass">("loadout");
+  // Lobby tabs: loadout stage, Campaign Store (buy), Campaign Trail Pass and Locker (equip).
+  const [tab, setTab] = useState<"loadout" | "shop" | "pass" | "locker">("loadout");
   const [donorOpen, setDonorOpen] = useState(false);
   const profile = useProfile();
   const appliedCosmetics = useMemo(
@@ -306,13 +291,17 @@ export function LoadoutScreen({
   };
 
   const shellClass = `loadout-shell lobby-shell lobby-shell--${tab} team-${politician.team}${deploying ? " is-deploying" : ""}`;
-  const selectTab = (next: "loadout" | "shop" | "pass") => {
+  const selectTab = (next: "loadout" | "shop" | "pass" | "locker") => {
     if (next === tab) return;
     unlockAudio();
     playSfx("uiSelect");
     setTab(next);
   };
-  const secondaryWeapon = scattergunNameFor(politician.team);
+  // Run 2.8 secondary rule: slot 2 is always a different class than the primary.
+  const secondaryId = secondaryWeaponFor(primaryDef.id);
+  const secondaryDef = weaponById(secondaryId);
+  const primaryName = primaryDef.id === "scattergun" ? scattergunNameFor(politician.team) : primaryDef.name;
+  const secondaryName = secondaryId === "scattergun" ? scattergunNameFor(politician.team) : secondaryDef.name;
 
   return (
     <div className={shellClass}>
@@ -323,31 +312,34 @@ export function LoadoutScreen({
             <span className="logo-blue">Royale</span>
           </h1>
           <div className="masthead-row">
-            <p className="logo-tagline">First to 270.</p>
+            <p className="logo-tagline">{mode === "ctf" ? "Capture the Flag · Maple Heights." : "First to 270."}</p>
             <div className="mode-tabs" role="tablist" aria-label="Game mode">
-              <button
-                type="button"
-                role="tab"
-                aria-selected="true"
-                className="mode-tab is-selected"
-                onClick={() => undefined}
-              >
-                Skirmish
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected="false"
-                aria-disabled="true"
-                tabIndex={-1}
-                className="mode-tab is-locked"
-                title="Campaign mode is not part of M0"
-                onClick={(event) => event.preventDefault()}
-              >
-                <LockIcon />
-                Campaign
-                <span className="mode-later">Later</span>
-              </button>
+              {([
+                { id: "skirmish", label: "Skirmish", title: "5v5 · first to 270 electoral votes" },
+                { id: "ctf", label: "Capture the Flag", title: "Maple Heights · first to 3 captures" },
+              ] as const).map((entry) => {
+                const selected = mode === entry.id;
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    className={`mode-tab${selected ? " is-selected" : ""}`}
+                    data-testid={`mode-${entry.id}`}
+                    title={entry.title}
+                    onPointerEnter={() => playSfx("uiHover")}
+                    onClick={() => {
+                      if (deploying || selected) return;
+                      unlockAudio();
+                      playSfx("uiSelect");
+                      onSelectMode(entry.id);
+                    }}
+                  >
+                    {entry.label}
+                  </button>
+                );
+              })}
             </div>
             <div className="map-picker" role="radiogroup" aria-label="Map">
               <span className="map-picker-label" aria-hidden="true">
@@ -411,6 +403,7 @@ export function LoadoutScreen({
               { id: "loadout", no: "01", label: "Loadout" },
               { id: "shop", no: "02", label: "Shop" },
               { id: "pass", no: "03", label: "Pass" },
+              { id: "locker", no: "04", label: "Locker" },
             ] as const).map((entry) => (
               <button
                 key={entry.id}
@@ -437,7 +430,20 @@ export function LoadoutScreen({
         </div>
       </header>
 
-      <div id="lobby-panel" role="tabpanel" aria-label={tab === "loadout" ? "Loadout" : tab === "shop" ? "Campaign Store" : "Campaign Trail Pass"} className="lobby-panel">
+      <div
+        id="lobby-panel"
+        role="tabpanel"
+        aria-label={
+          tab === "loadout"
+            ? "Loadout"
+            : tab === "shop"
+              ? "Campaign Store"
+              : tab === "pass"
+                ? "Campaign Trail Pass"
+                : "Locker"
+        }
+        className="lobby-panel"
+      >
       {tab === "loadout" && (
       <main className="loadout-body">
         <div className="loadout-column">
@@ -568,19 +574,29 @@ export function LoadoutScreen({
             <div className="weapon-card" aria-labelledby="weapon-heading">
               <div className="weapon-card-head">
                 <div className="weapon-copy">
-                  <h3 className="weapon-name">
-                    {primaryDef.id === "scattergun" ? scattergunNameFor(politician.team) : primaryDef.name}
-                  </h3>
+                  <h3 className="weapon-name">{primaryName}</h3>
                   <p className="weapon-kicker">{primaryDef.blurb}</p>
                 </div>
-                <WeaponGlyph />
+                {/* Run 2.8: real 3D render of the primary's GLB model replaces the line-art glyph. */}
+                <WeaponPreview weaponId={primaryDef.id} team={politician.team} alt={`${primaryName} 3D render`} />
               </div>
               <StatBars stats={primaryStats} compact />
-              <div className="weapon-secondary">
+              <div className="weapon-secondary" data-secondary={secondaryId} data-testid="secondary-slot">
                 <span className="slot-chip">2</span>
-                <span>
-                  <strong>{secondaryWeapon}</strong>
-                  <span className="secondary-detail">9 pellets / close-range knockback</span>
+                <WeaponPreview
+                  weaponId={secondaryId}
+                  team={politician.team}
+                  className="weapon-preview--secondary"
+                  alt={`${secondaryName} 3D render`}
+                />
+                <span className="weapon-secondary-copy">
+                  <strong>{secondaryName}</strong>
+                  <span className="secondary-detail">
+                    {secondaryId === "scattergun"
+                      ? "Wave Scattergun · 9 pellets / close-range knockback"
+                      : "Talking Point Rifle · full-auto backup at range"}
+                  </span>
+                  <span className="secondary-rule">Slot 2 always holds a different class than slot 1 · press 1 / 2 in the arena</span>
                 </span>
               </div>
               <div className="melee-picker">
@@ -682,6 +698,7 @@ export function LoadoutScreen({
       )}
       {tab === "shop" && <ShopScreen politicianName={politician.lastName} candidateKey={politician.id} />}
       {tab === "pass" && <PassScreen />}
+      {tab === "locker" && <LockerScreen politician={politician} primary={primary} melee={melee} />}
       </div>
 
       {tab === "loadout" && (

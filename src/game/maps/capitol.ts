@@ -351,6 +351,17 @@ export async function loadCapitolMap(): Promise<GameMap> {
     spawnSafeZones,
     zones,
     pads,
+    // Run 2.8 pickups on open plaza and lane ground (verified clear of colliders by the Run 2.8 probe).
+    pickups: [
+      { kind: "health", x: -24, z: 12 },
+      { kind: "health", x: 24, z: -12 },
+      { kind: "shield", x: -34, z: 0 },
+      { kind: "shield", x: 34, z: 0 },
+      { kind: "ammo", x: -12, z: 13 },
+      { kind: "ammo", x: 12, z: -13 },
+      { kind: "cash", x: -23, z: -16 },
+      { kind: "cash", x: 23, z: 16 },
+    ],
     powerPad,
     rampHeightAt,
     supportHeightAt,

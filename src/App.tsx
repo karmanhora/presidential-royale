@@ -7,7 +7,7 @@ import {
 import { applyAudioSettings, playSfx, unlockAudio } from "./game/audio/audio";
 import { mapOption } from "./game/maps/options";
 import type { GameMap, MapId } from "./game/maps/types";
-import type { PoliticianLoadout } from "./game/types";
+import type { MatchMode, PoliticianLoadout } from "./game/types";
 import {
   DEFAULT_MELEE,
   DEFAULT_PRIMARY,
@@ -41,6 +41,8 @@ export default function App() {
   const [melee, setMelee] = useState<MeleeSkinId>(DEFAULT_MELEE);
   // Loadout map: Maple Heights (default), Capitol Hill Plaza or Redacted Island.
   const [mapId, setMapId] = useState<MapId>("maple-heights");
+  // Run 2.8 match mode: Skirmish (default) or Capture the Flag (Maple Heights only).
+  const [mode, setMode] = useState<MatchMode>("skirmish");
   const [activeMap, setActiveMap] = useState<GameMap | null>(null);
   const [deployError, setDeployError] = useState<string | null>(null);
   const [screen, setScreen] = useState<Screen>("loadout");
@@ -88,11 +90,27 @@ export default function App() {
       // The picker is locked while the deploy wipe is up: the map being loaded must not change.
       if (deploying) return;
       setMapId(id);
+      // Capture the Flag lives on Maple Heights: picking another map returns to Skirmish.
+      if (id !== "maple-heights") setMode("skirmish");
       setDeployError(null);
       // Start fetching the map as soon as it is picked so Deploy does not wait.
       void loadArenaMap(id).catch(() => undefined);
     },
     [deploying],
+  );
+
+  // Capture the Flag is Maple Heights only: choosing it switches the map picker to Maple Heights.
+  const handleSelectMode = useCallback(
+    (next: MatchMode) => {
+      if (deploying) return;
+      setMode(next);
+      if (next === "ctf" && mapId !== "maple-heights") {
+        setMapId("maple-heights");
+        setDeployError(null);
+        void loadArenaMap("maple-heights").catch(() => undefined);
+      }
+    },
+    [deploying, mapId],
   );
 
   const handleDeploy = useCallback(() => {
@@ -156,10 +174,17 @@ export default function App() {
     setPaused(false);
     setScreen("loadout");
   }, []);
+  // Run 2.8 results screen: Return to Lobby (the loadout keeps the last map and mode).
+  const handleReturnToLobby = useCallback(() => {
+    pausedRef.current = false;
+    setPaused(false);
+    setScreen("loadout");
+    playSfx("uiPauseClose");
+  }, []);
 
   const loadout: PoliticianLoadout = useMemo(
-    () => ({ politician: getPolitician(politicianId), classId, primary, melee }),
-    [politicianId, classId, primary, melee],
+    () => ({ politician: getPolitician(politicianId), classId, primary, melee, mode }),
+    [politicianId, classId, primary, melee, mode],
   );
   const selectedMap = mapOption(mapId);
   // Pause text always follows the arena the engine actually loaded, not the picker.
@@ -174,6 +199,8 @@ export default function App() {
           primary={primary}
           melee={melee}
           mapId={mapId}
+          mode={mode}
+          onSelectMode={handleSelectMode}
           onSelectPolitician={handleSelectPolitician}
           onSelectClass={setClassId}
           onSelectPrimary={setPrimary}
@@ -206,6 +233,7 @@ export default function App() {
                 settings={settings}
                 paused={paused}
                 onPauseRequest={handlePauseRequest}
+                onReturnToLobby={handleReturnToLobby}
               />
               <PauseMenu
                 open={paused}

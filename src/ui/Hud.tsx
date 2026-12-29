@@ -6,8 +6,10 @@ import {
   SPLIT_GAG_LABEL,
 } from "../game/meme";
 import {
+  getDamageSnapshot,
   getHitSnapshot,
   getHudSnapshot,
+  subscribeDamage,
   subscribeHits,
   subscribeHud,
   type HudSnapshot,
@@ -17,6 +19,8 @@ import { EmoteWheel, LevelUpOverlay, MatchPayout } from "./MetaHud";
 interface HudProps {
   /** Run 2.0: Play Again on the win/lose screen. */
   onPlayAgain: () => void;
+  /** Run 2.8: Return to Lobby on the results screen. */
+  onReturnToLobby: () => void;
 }
 
 function DistrictPills({ zones, current }: { zones: readonly DistrictZone[]; current: string }) {
@@ -114,14 +118,72 @@ export function HitMarker() {
   return (
     <div
       key={hit.id}
-      className={`hitmarker hitmarker--${hit.kind}`}
+      className={`hitmarker hitmarker--${hit.kind}${hit.headshot ? " hitmarker--headshot" : ""}`}
       aria-hidden="true"
+      data-headshot={hit.headshot ? "true" : undefined}
     >
       <span className="hitmarker-tick" />
       <span className="hitmarker-tick" />
       <span className="hitmarker-tick" />
       <span className="hitmarker-tick" />
     </div>
+  );
+}
+
+/** Run 2.8: split damage numbers floating off the player (blue shield hit, red health hit). */
+function DamageNumbers() {
+  const dmg = useSyncExternalStore(subscribeDamage, getDamageSnapshot);
+  if (dmg.id === 0) return null;
+  const s = Math.round(dmg.shield);
+  const h = Math.round(dmg.health);
+  return (
+    <div className="damage-numbers" key={dmg.id} aria-hidden="true">
+      {dmg.headshot && <span className="damage-tag damage-tag--head">HEADSHOT</span>}
+      {s > 0 && (
+        <span className="damage-num damage-num--shield" data-damage="shield">
+          -{s} <small>SHIELD</small>
+        </span>
+      )}
+      {h > 0 && (
+        <span className="damage-num damage-num--health" data-damage="health">
+          -{h} <small>HEALTH</small>
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** Run 2.8: shield-break screen crack overlay (SVG cracks, plays once per break via key). */
+function ShieldCrack({ serial }: { serial: number }) {
+  return (
+    <div className="shield-crack" key={serial} aria-hidden="true" data-testid="shield-crack">
+      <svg viewBox="0 0 1600 900" preserveAspectRatio="none">
+        <g fill="none" stroke="#bfe9ff" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M0 90 L210 170 L300 120 L420 210 L520 180" strokeWidth="5" />
+          <path d="M300 120 L330 30" strokeWidth="3" />
+          <path d="M420 210 L390 300 L470 360" strokeWidth="3" />
+          <path d="M1600 120 L1420 190 L1340 140 L1220 230 L1130 200" strokeWidth="5" />
+          <path d="M1340 140 L1310 50" strokeWidth="3" />
+          <path d="M1220 230 L1250 320 L1180 380" strokeWidth="3" />
+          <path d="M0 810 L190 730 L290 780 L400 700" strokeWidth="5" />
+          <path d="M290 780 L320 870" strokeWidth="3" />
+          <path d="M1600 800 L1430 720 L1330 770 L1210 690" strokeWidth="5" />
+          <path d="M1330 770 L1300 860" strokeWidth="3" />
+          <path d="M800 0 L760 110 L840 190 L790 300" strokeWidth="4" />
+          <path d="M840 190 L910 230" strokeWidth="3" />
+        </g>
+      </svg>
+    </div>
+  );
+}
+
+function HeadshotGlyph() {
+  return (
+    <svg className="feed-headshot" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true" focusable="false">
+      <circle cx="12" cy="12" r="7" />
+      <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" />
+      <path d="M12 1.5v5M12 17.5v5M1.5 12h5M17.5 12h5" strokeLinecap="round" />
+    </svg>
   );
 }
 
@@ -333,16 +395,32 @@ function KnockoutBanner({ hud }: { hud: HudSnapshot }) {
   );
 }
 
-export function Hud({ onPlayAgain }: HudProps) {
+export function Hud({ onPlayAgain, onReturnToLobby }: HudProps) {
   const hud = useSyncExternalStore(subscribeHud, getHudSnapshot);
   const hpRatio = Math.max(0, Math.min(1, hud.hp / hud.maxHp));
+  const shieldRatio = Math.max(0, Math.min(1, hud.shield / hud.maxShield));
   const partyLetter = hud.team === "red" ? "R" : "D";
   const win = hud.winner === hud.team;
-  const ruleLabel = hud.matchOver ? "MATCH OVER" : hud.suddenDeath ? "SUDDEN DEATH" : `FIRST TO ${hud.targetScore}`;
+  const ctf = hud.mode === "ctf";
+  const ruleLabel = hud.matchOver
+    ? "MATCH OVER"
+    : hud.suddenDeath
+      ? "SUDDEN DEATH"
+      : ctf
+        ? `FIRST TO ${hud.ctfTarget} FLAGS`
+        : `FIRST TO ${hud.targetScore}`;
   const hurtOpacity = Math.min(1, hud.hurtTimer / 0.5);
+  const regenActive = hud.shield < hud.maxShield && hud.shieldRegenTimer <= 0 && !hud.dead;
+  const shotAcc = hud.stats.shotsFired > 0 ? Math.round((hud.stats.shotsHit / hud.stats.shotsFired) * 100) : 0;
+  const flagLabel = (state: string): string =>
+    state === "carried" ? "CARRIED" : state === "dropped" ? "DROPPED" : "AT HQ";
 
   return (
-    <div className="hud" role="region" aria-label="Presidential Royale match HUD">
+    <div
+      className={`hud mode-${hud.mode}${hud.lowHealth ? " is-low-health" : ""}${hud.shieldCrackTimer > 0 ? " is-shield-broken" : ""}`}
+      role="region"
+      aria-label="Presidential Royale match HUD"
+    >
       <div className="hud-topleft">
         <div className="hud-panel hud-location">
           <p className="hud-loc-head">
@@ -359,20 +437,38 @@ export function Hud({ onPlayAgain }: HudProps) {
           aria-label={`Red ${hud.redScore}. Clock ${hud.timer}. Blue ${hud.blueScore}. ${ruleLabel}.`}
         >
           <div className="score-panel" aria-hidden="true">
-            <span className="score-num score-num--red">{hud.redScore}</span>
+            <span className="score-num score-num--red">{ctf ? hud.ctfRed : hud.redScore}</span>
             <span className="score-sep">·</span>
             <span className="score-clock">{hud.timer}</span>
             <span className="score-sep">·</span>
-            <span className="score-num score-num--blue">{hud.blueScore}</span>
+            <span className="score-num score-num--blue">{ctf ? hud.ctfBlue : hud.blueScore}</span>
           </div>
           <p className={`score-rule${hud.suddenDeath && !hud.matchOver ? " is-sudden" : ""}`} aria-hidden="true">
             {ruleLabel}
           </p>
+          {ctf && (
+            <div className="ctf-strip" aria-label={`Capture the Flag: Red ${hud.ctfRed} of ${hud.ctfTarget}, Blue ${hud.ctfBlue} of ${hud.ctfTarget}`}>
+              <span className={`ctf-chip ctf-chip--red ctf-chip--${hud.ctfRedFlag}`}>
+                <span className="ctf-chip-flag" aria-hidden="true" />
+                Red flag · {flagLabel(hud.ctfRedFlag)}
+              </span>
+              <span className={`ctf-chip ctf-chip--blue ctf-chip--${hud.ctfBlueFlag}`}>
+                <span className="ctf-chip-flag" aria-hidden="true" />
+                Blue flag · {flagLabel(hud.ctfBlueFlag)}
+              </span>
+            </div>
+          )}
           <div aria-hidden="true">
             <DistrictPills zones={hud.zones} current={hud.location} />
           </div>
         </section>
       </div>
+
+      {ctf && hud.ctfEventTimer > 0 && hud.ctfEvent && (
+        <div className={`hud-ctf-event ctf-event--${hud.ctfEventTeam ?? "none"}`} key={hud.ctfEventSerial} role="status" aria-live="polite">
+          {hud.ctfEvent}
+        </div>
+      )}
 
       <KnockoutBanner hud={hud} />
       <SpecialBanner hud={hud} />
@@ -396,6 +492,7 @@ export function Hud({ onPlayAgain }: HudProps) {
                 {entry.team === "red" ? "R" : "D"}
               </span>
               <span className="feed-line">
+                {entry.headshot && <HeadshotGlyph />}
                 {entry.flair && entry.id > 0 && (
                   <span className="feed-flair">{entry.flair}</span>
                 )}
@@ -417,6 +514,17 @@ export function Hud({ onPlayAgain }: HudProps) {
       {hud.firstPerson && !hud.dead && hud.redactedTimer > 0 && <FpRedactionBars />}
       {hud.firstPerson && !hud.dead && hud.laserTimer > 0 && <div className="fp-laser" aria-hidden="true" />}
       <HitMarker />
+      <DamageNumbers />
+      {hud.shieldCrackTimer > 0 && !hud.matchOver && <ShieldCrack serial={hud.crackSerial} />}
+      {hud.lowHealth && !hud.matchOver && (
+        <>
+          <div className="low-health-vignette" aria-hidden="true" data-testid="low-health" />
+          <div className="low-health-tag" aria-hidden="true">
+            <span className="low-health-dot" />
+            APPROVAL CRITICAL · {Math.round(hud.hp)}
+          </div>
+        </>
+      )}
       {hud.hurtTimer > 0 && !hud.matchOver && (
         <>
           <div
@@ -435,7 +543,7 @@ export function Hud({ onPlayAgain }: HudProps) {
       <div className="hud-bottomleft">
         <section
           className={`hud-panel hud-approval team-${hud.team}`}
-          aria-label={`Approval ${hud.hp} of ${hud.maxHp}`}
+          aria-label={`Shield ${Math.round(hud.shield)} of ${hud.maxShield}. Approval ${Math.round(hud.hp)} of ${hud.maxHp}.`}
         >
           <div className="hud-panel-head">
             <span className="hud-micro">Approval</span>
@@ -445,6 +553,14 @@ export function Hud({ onPlayAgain }: HudProps) {
               </span>
               ticket
             </span>
+          </div>
+          {/* Run 2.8: shield bar sits above the health bar; 100 shield absorbs before 100 health. */}
+          <div className={`shield-row${regenActive ? " is-regen" : ""}`} data-shield={Math.round(hud.shield)} data-regen={regenActive ? "true" : "false"}>
+            <span className="shield-tag">Shield</span>
+            <span className="shield-track" aria-hidden="true">
+              <span className="shield-fill" style={{ transform: `scaleX(${shieldRatio})` }} />
+            </span>
+            <span className="shield-num">{Math.round(hud.shield)}</span>
           </div>
           <div className="approval-figure" aria-hidden="true">
             <span className="approval-num">{Math.round(hud.hp)}</span>
@@ -553,21 +669,65 @@ export function Hud({ onPlayAgain }: HudProps) {
             </h2>
             <p
               className="match-over-score"
-              aria-label={`Final score: Red ${hud.redScore}, Blue ${hud.blueScore}`}
+              aria-label={
+                ctf
+                  ? `Final flags: Red ${hud.ctfRed}, Blue ${hud.ctfBlue}`
+                  : `Final score: Red ${hud.redScore}, Blue ${hud.blueScore}`
+              }
             >
-              <span className="score-num score-num--red">Red {hud.redScore}</span>
+              <span className="score-num score-num--red">
+                {ctf ? `Red ${hud.ctfRed}` : `Red ${hud.redScore}`}
+              </span>
               <span className="score-sep">·</span>
-              <span className="score-num score-num--blue">Blue {hud.blueScore}</span>
+              <span className="score-num score-num--blue">
+                {ctf ? `Blue ${hud.ctfBlue}` : `Blue ${hud.blueScore}`}
+              </span>
             </p>
             <p className="match-over-sub">
               {win
                 ? `${hud.mapName} is yours. The rival ticket is drafting a concession speech.`
                 : `The rival ticket took ${hud.mapName}. Call for a recount and run it back.`}
             </p>
+            <div className="match-stats" aria-label="Your match stats">
+              <div className="match-stat">
+                <span className="match-stat-label">Accuracy</span>
+                <span className="match-stat-value">{shotAcc}%</span>
+              </div>
+              <div className="match-stat">
+                <span className="match-stat-label">Headshots</span>
+                <span className="match-stat-value">{hud.stats.headshots}</span>
+              </div>
+              <div className="match-stat">
+                <span className="match-stat-label">Damage</span>
+                <span className="match-stat-value">{Math.round(hud.stats.damageDealt)}</span>
+              </div>
+              <div className="match-stat">
+                <span className="match-stat-label">Deaths</span>
+                <span className="match-stat-value">{hud.stats.deaths}</span>
+              </div>
+              <div className="match-stat">
+                <span className="match-stat-label">Cash drops</span>
+                <span className="match-stat-value">{hud.stats.cashPickups}</span>
+              </div>
+              <div className="match-stat">
+                <span className="match-stat-label">Shots fired</span>
+                <span className="match-stat-value">{hud.stats.shotsFired}</span>
+              </div>
+            </div>
             <MatchPayout />
-            <button type="button" className="match-over-btn" onClick={onPlayAgain}>
-              Play Again
-            </button>
+            <div className="match-over-actions">
+              <button type="button" className="match-over-btn" onClick={onPlayAgain} data-testid="play-again">
+                Play Again
+              </button>
+              <button
+                type="button"
+                className="match-over-btn match-over-btn--ghost"
+                onClick={onReturnToLobby}
+                data-testid="return-to-lobby"
+              >
+                Return to Lobby
+              </button>
+            </div>
           </div>
         </div>
       )}

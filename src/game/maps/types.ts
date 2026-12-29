@@ -9,6 +9,17 @@ export type ImpactSurface = "marble" | "sand" | "wood" | "metal" | "water" | "gr
 /** Selectable arenas. Maple Heights is the original; Capitol Hill Plaza is Arena 2; Redacted Island is Arena 3. */
 export type MapId = "maple-heights" | "capitol-hill" | "redacted-island";
 
+/** Map pickup kinds (Run 2.8): health +50, shield +50, ammo and Campaign Cash drops. */
+export type MapPickupKind = "health" | "shield" | "ammo" | "cash";
+
+export interface MapPickupSpot {
+  kind: MapPickupKind;
+  x: number;
+  z: number;
+  /** Pad height (world Y); pickups float a little above it in the renderer. */
+  y?: number;
+}
+
 export interface SpawnPoint {
   x: number;
   y: number;
@@ -123,6 +134,8 @@ export interface GameMap {
   spawnSafeZones: Record<Team, DistrictZone>;
   zones: readonly DistrictZone[];
   pads: readonly MapPadSpot[];
+  /** Health, shield, ammo and Campaign Cash pickup spots (Run 2.8); respawn timers run in the sim. */
+  pickups: readonly MapPickupSpot[];
   powerPad: MapPowerPad;
   rampHeightAt(x: number, z: number): number | null;
   supportHeightAt(x: number, z: number, feetY: number): number;

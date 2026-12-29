@@ -5,10 +5,11 @@ import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { CAMPAIGN_CLASSES, getPolitician, type Politician, type Team } from "../../data/roster";
-import { bannerDataUrl, resolveBanner } from "../../data/shop";
+import { bannerDataUrl, resolveBanner, resolveKoEffect, resolveTrail, type KoEffectKind, type TrailKind } from "../../data/shop";
 import { resolveAppliedCosmetics, type AppliedCosmetics, type EquippedIds } from "../cosmetics/apply";
 import { QUALITY_SPEC, type Quality } from "../../state/settings";
 import { eyeY } from "../aim";
+import { clampRenderCamera } from "../camera";
 import type { MapSky } from "../maps/types";
 import type { GameMap } from "../maps/types";
 import type { DistrictZone } from "../map";
@@ -310,6 +311,98 @@ function buildSky(sky: MapSky, sunDir: readonly [number, number, number]): THREE
   return group;
 }
 
+/* ------------------------------ Run 2.8: pickups, flags, trails, KO effects ------------------------------ */
+
+interface PickupVisual {
+  group: THREE.Group;
+  /** Rotating pad arc (270 degrees, so the rotation reads clearly). */
+  spin: THREE.Group;
+  icon: THREE.Sprite;
+}
+
+interface FlagVisual {
+  group: THREE.Group;
+  cloth: THREE.Mesh;
+}
+
+const PICKUP_COLORS: Record<string, string> = {
+  health: "#3ddc84",
+  shield: "#49b6ff",
+  ammo: "#ffc83d",
+  cash: "#7dff6a",
+};
+
+/** 256 px canvas icon for a pickup: bright badge with a bold glyph, readable from across the map. */
+function drawPickupIcon(kind: string): HTMLCanvasElement {
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 256;
+  const g = c.getContext("2d");
+  if (!g) return c;
+  const bg: Record<string, [string, string]> = {
+    health: ["#0f3d24", "#3ddc84"],
+    shield: ["#0d2a52", "#49b6ff"],
+    ammo: ["#4a3406", "#ffc83d"],
+    cash: ["#0f3a12", "#7dff6a"],
+  };
+  const [fill, rim] = bg[kind] ?? ["#222222", "#ffffff"];
+  g.clearRect(0, 0, 256, 256);
+  g.beginPath();
+  g.arc(128, 128, 110, 0, Math.PI * 2);
+  g.fillStyle = fill;
+  g.fill();
+  g.lineWidth = 16;
+  g.strokeStyle = rim;
+  g.stroke();
+  if (kind === "health") {
+    g.fillStyle = "#f4fff7";
+    g.fillRect(104, 50, 48, 156);
+    g.fillRect(50, 104, 156, 48);
+  } else if (kind === "shield") {
+    g.fillStyle = "#eaf6ff";
+    g.beginPath();
+    g.moveTo(128, 46);
+    g.lineTo(196, 72);
+    g.lineTo(196, 130);
+    g.quadraticCurveTo(196, 186, 128, 212);
+    g.quadraticCurveTo(60, 186, 60, 130);
+    g.lineTo(60, 72);
+    g.closePath();
+    g.fill();
+    g.fillStyle = "#1d5fa8";
+    g.beginPath();
+    g.moveTo(128, 76);
+    g.lineTo(172, 92);
+    g.lineTo(172, 130);
+    g.quadraticCurveTo(172, 168, 128, 186);
+    g.quadraticCurveTo(84, 168, 84, 130);
+    g.lineTo(84, 92);
+    g.closePath();
+    g.fill();
+  } else if (kind === "ammo") {
+    g.fillStyle = "#fff8e0";
+    for (let i = 0; i < 3; i++) {
+      const x = 64 + i * 46;
+      g.beginPath();
+      g.moveTo(x, 200);
+      g.lineTo(x, 110);
+      g.quadraticCurveTo(x + 14, 62, x + 28, 110);
+      g.lineTo(x + 28, 200);
+      g.closePath();
+      g.fill();
+    }
+    g.fillStyle = "#b8860b";
+    g.fillRect(58, 174, 146, 28);
+  } else {
+    g.fillStyle = "#f4ffe9";
+    g.font = "bold 172px Georgia, serif";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText("$", 128, 138);
+  }
+  return c;
+}
+
 /** Operative view for the bot rig: the GLB and primitive rigs read sim.time and sim.player only. */
 function createOperativeView(): PlayerState {
   return {
@@ -317,7 +410,8 @@ function createOperativeView(): PlayerState {
     grounded: true, coyote: 0, jumpBuffer: 0,
     crouching: false, crouchBlend: 0, sliding: false, slideTimer: 0, slideDirX: 0, slideDirZ: 0, slideSpeed: 0,
     sprinting: false, aiming: false, speed: 0, hp: 100,
-    weaponSlot: 0, primaryWeapon: "rifle", slot1Weapon: "rifle",
+    shield: 100, shieldRegenTimer: 0, shieldCrackTimer: 0, crackSerial: 0, heartbeatTimer: 0,
+    weaponSlot: 0, primaryWeapon: "rifle", slot1Weapon: "rifle", secondaryWeapon: "scattergun",
     savedPrimaryAmmo: RIFLE.magSize, savedPrimaryReserve: RIFLE.reserveStart,
     ammo: [RIFLE.magSize, 0], reserve: [0, 0],
     meleeSkin: "letter-opener", meleeTimer: 0, meleeCooldown: 0, meleeHitDone: false, meleeSerial: 0,
@@ -415,6 +509,13 @@ export class Renderer {
   private readonly arsenalFx: ArsenalWorldFx;
   private readonly weaponEnv: THREE.Texture;
   private rainAccum = 0;
+
+  // Run 2.8: map pickups, Capture the Flag flags, sprint trail and knockout effect.
+  private readonly pickupFx: PickupVisual[] = [];
+  private readonly flagFx: Partial<Record<Team, FlagVisual>> = {};
+  private readonly trail: TrailKind | null;
+  private readonly koEffect: KoEffectKind | null;
+  private trailAccum = 0;
 
   // Scratch for snapping tracer starts to the barrel tip in hand.
   private readonly muzzleScratch = new THREE.Vector3();
@@ -562,6 +663,12 @@ export class Renderer {
     this.memeFx = new MemeWorldFx(this.scene, this.team);
     // Arsenal world effects (power pad, tape, projectiles, blasts, melee slashes, specials).
     this.arsenalFx = new ArsenalWorldFx(this.scene, this.team, map.powerPad);
+
+    // Run 2.8: pickup pads + icons, CTF flags (Capture the Flag only) and the equipped trail/KO style.
+    this.trail = resolveTrail(cosmetics?.equipped.trail ?? null);
+    this.koEffect = resolveKoEffect(cosmetics?.equipped.ko ?? null);
+    this.buildPickupFx(sim);
+    this.buildFlagFx(sim);
 
     // First-person viewmodel (v3 gun GLBs with Sight nodes, suit-sleeve arms, melee props, mic).
     this.viewmodel = new FirstPersonViewModel(politician, applied?.weaponSkin ?? null);
@@ -1083,6 +1190,187 @@ export class Renderer {
     this.viewmodel.setAspect(width / height);
   };
 
+  /** Run 2.8: a rotating pad ring, a soft light beam and a hovering icon for every pickup spot. */
+  private buildPickupFx(sim: SimulationState): void {
+    for (let i = 0; i < sim.pickups.length; i++) {
+      const pk = sim.pickups[i];
+      const color = PICKUP_COLORS[pk.kind] ?? "#ffffff";
+      const group = new THREE.Group();
+      group.position.set(pk.x, pk.y, pk.z);
+      const spin = new THREE.Group();
+      const ringMat = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      // 270-degree arc: the gap makes the pad rotation visible from any distance.
+      const arc = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.9, 30, 1, 0, Math.PI * 1.5), ringMat);
+      arc.rotation.x = -Math.PI / 2;
+      arc.position.y = 0.035;
+      spin.add(arc);
+      for (let k = 0; k < 3; k++) {
+        const a = (k / 3) * Math.PI * 2;
+        const dot = new THREE.Mesh(new THREE.CircleGeometry(0.07, 10), ringMat);
+        dot.rotation.x = -Math.PI / 2;
+        dot.position.set(Math.cos(a) * 0.76, 0.04, Math.sin(a) * 0.76);
+        spin.add(dot);
+      }
+      group.add(spin);
+      const beam = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.4, 0.66, 2.5, 20, 1, true),
+        new THREE.MeshBasicMaterial({
+          color,
+          transparent: true,
+          opacity: 0.15,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          toneMapped: false,
+          blending: THREE.AdditiveBlending,
+        }),
+      );
+      beam.position.y = 1.28;
+      group.add(beam);
+      const tex = new THREE.CanvasTexture(drawPickupIcon(pk.kind));
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const icon = new THREE.Sprite(
+        new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false, fog: false }),
+      );
+      icon.scale.set(1.2, 1.2, 1);
+      icon.position.y = 1.5;
+      group.add(icon);
+      this.scene.add(group);
+      this.pickupFx.push({ group, spin, icon });
+    }
+  }
+
+  private updatePickupFx(sim: SimulationState): void {
+    for (let i = 0; i < this.pickupFx.length; i++) {
+      const fx = this.pickupFx[i];
+      const pk = sim.pickups[i];
+      if (!pk) {
+        fx.group.visible = false;
+        continue;
+      }
+      fx.group.visible = pk.active;
+      if (!pk.active) continue;
+      fx.spin.rotation.y = sim.time * 1.5 + i * 0.9;
+      fx.icon.position.y = 1.5 + Math.sin(sim.time * 2.4 + i * 1.3) * 0.11;
+      fx.icon.material.rotation = Math.sin(sim.time * 1.3 + i) * 0.07;
+    }
+  }
+
+  /** Run 2.8: Capture the Flag poles and cloth at both HQs (hidden outside CTF). */
+  private buildFlagFx(sim: SimulationState): void {
+    if (!sim.ctf) return;
+    for (const team of ["red", "blue"] as Team[]) {
+      const group = new THREE.Group();
+      const pole = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.035, 0.05, 2.8, 8),
+        new THREE.MeshBasicMaterial({ color: 0xe8e2d2, toneMapped: false }),
+      );
+      pole.position.y = 1.4;
+      group.add(pole);
+      const finial = new THREE.Mesh(
+        new THREE.SphereGeometry(0.09, 10, 8),
+        new THREE.MeshBasicMaterial({ color: 0xffd23f, toneMapped: false }),
+      );
+      finial.position.y = 2.86;
+      group.add(finial);
+      const cloth = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.3, 0.8, 6, 2),
+        new THREE.MeshBasicMaterial({
+          color: new THREE.Color(TEAM_HEX[team]).multiplyScalar(1.85),
+          side: THREE.DoubleSide,
+          toneMapped: false,
+        }),
+      );
+      cloth.position.set(0.68, 2.36, 0);
+      group.add(cloth);
+      const base = new THREE.Mesh(
+        new THREE.RingGeometry(0.8, 1.05, 28),
+        new THREE.MeshBasicMaterial({
+          color: new THREE.Color(TEAM_HEX[team]),
+          transparent: true,
+          opacity: 0.65,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          toneMapped: false,
+        }),
+      );
+      base.rotation.x = -Math.PI / 2;
+      base.position.y = 0.045;
+      group.add(base);
+      this.scene.add(group);
+      this.flagFx[team] = { group, cloth };
+    }
+  }
+
+  private updateFlagFx(sim: SimulationState): void {
+    const ctf = sim.ctf;
+    for (const team of ["red", "blue"] as Team[]) {
+      const fx = this.flagFx[team];
+      if (!fx) continue;
+      if (!ctf) {
+        fx.group.visible = false;
+        continue;
+      }
+      const flag = ctf.flags[team];
+      fx.group.visible = sim.mode === "ctf";
+      // Carried flags ride above the carrier's head; dropped flags sit low on the ground.
+      const lift = flag.state === "carried" ? 1.3 : flag.state === "dropped" ? 0.35 : 0;
+      fx.group.position.set(flag.x, flag.y + lift, flag.z);
+      const baseYaw = team === "red" ? 0 : Math.PI;
+      fx.group.rotation.y = baseYaw + Math.sin(sim.time * 1.7 + (team === "red" ? 0 : 1.9)) * 0.16;
+      fx.cloth.scale.x = 1 + Math.sin(sim.time * 6.2 + (team === "red" ? 0.3 : 1.1)) * 0.06;
+    }
+  }
+
+  /** Run 2.8: trail ribbon behind a sprinting or sliding operative (cosmetic, from the Locker). */
+  private addTrail(px: number, py: number, pz: number, dt: number): void {
+    const kind = this.trail;
+    if (!kind) return;
+    const palettes: Record<TrailKind, string[]> = {
+      confetti: ["#ffd23f", "#ff2d3a", "#2f74ff", "#fff6e4", "#ff5ba6", "#36e0cf"],
+      sparkler: ["#ffd76a", "#ffb52e", "#fff3c4", "#ff8a3d"],
+      stardust: ["#bfe6ff", "#7fc8ff", "#ffffff", "#6f8dff"],
+      "rally-ribbon": [this.team === "red" ? "#ff2d3a" : "#2f74ff", "#ffd23f", "#fff6e4"],
+    };
+    const palette = palettes[kind];
+    const rate = kind === "rally-ribbon" ? 34 : 28;
+    this.trailAccum += dt * rate;
+    while (this.trailAccum >= 1) {
+      this.trailAccum -= 1;
+      const p = this.particles[this.confettiNext.index % MAX_PARTICLES];
+      this.confettiNext.index++;
+      p.active = true;
+      p.x = px + (Math.random() - 0.5) * 0.36;
+      p.y = py + 0.12 + Math.random() * 0.95;
+      p.z = pz + (Math.random() - 0.5) * 0.36;
+      p.vx = (Math.random() - 0.5) * 0.55;
+      p.vz = (Math.random() - 0.5) * 0.55;
+      p.vy = 0.15 + Math.random() * 0.5;
+      p.rx = Math.random() * 6;
+      p.ry = Math.random() * 6;
+      p.rz = Math.random() * 6;
+      p.vrx = (Math.random() - 0.5) * 6;
+      p.vry = (Math.random() - 0.5) * 6;
+      p.vrz = (Math.random() - 0.5) * 6;
+      p.maxLife = 0.32 + Math.random() * 0.3;
+      p.life = p.maxLife;
+      p.size = kind === "rally-ribbon" ? 0.5 + Math.random() * 0.3 : 0.3 + Math.random() * 0.22;
+      p.floorY = Math.max(0.05, py + 0.04);
+      this.confettiColor.set(palette[Math.floor(Math.random() * palette.length)]);
+      p.r = this.confettiColor.r;
+      p.g = this.confettiColor.g;
+      p.b = this.confettiColor.b;
+      this.confetti.setColorAt((this.confettiNext.index - 1) % MAX_PARTICLES, this.confettiColor);
+    }
+    if (this.confetti.instanceColor) this.confetti.instanceColor.needsUpdate = true;
+  }
+
   onSimEvent(event: SimEvent): void {
     if (event.type === "tracer") {
       this.addTracer(event);
@@ -1307,17 +1595,27 @@ export class Renderer {
   }
 
   private addBurst(event: BurstEvent): void {
-    // Saturated, bright palette so knockouts read from across the map.
-    const palette = [
-      event.team === "red" ? "#ff2d3a" : "#2f74ff",
-      this.team === "red" ? "#ff2d3a" : "#2f74ff",
-      "#ffd23f",
-      "#fff6e4",
-      "#ff8a3d",
-      "#ff5ba6",
-      "#36e0cf",
-      "#ffb52e",
-    ];
+    // Saturated, bright palette so knockouts read from across the map. Run 2.8: knockouts use
+    // the equipped KO effect palette (starburst, gavel, fireworks or gold) plus the team colour.
+    const koPalettes: Record<KoEffectKind, string[]> = {
+      starburst: ["#fff6e4", "#ffd23f", "#ffe9a8", "#ffffff"],
+      gavel: ["#8a5a2b", "#c99355", "#ffd23f", "#3a2412", "#fff6e4"],
+      fireworks: ["#ff2d3a", "#ffd23f", "#36e0cf", "#ff5ba6", "#7fc8ff", "#ffffff"],
+      "gold-burst": ["#ffd23f", "#ffb52e", "#fff1a8", "#e09a12", "#ffffff"],
+    };
+    const palette =
+      event.knockout && this.koEffect
+        ? [...koPalettes[this.koEffect], event.team === "red" ? "#ff2d3a" : "#2f74ff"]
+        : [
+            event.team === "red" ? "#ff2d3a" : "#2f74ff",
+            this.team === "red" ? "#ff2d3a" : "#2f74ff",
+            "#ffd23f",
+            "#fff6e4",
+            "#ff8a3d",
+            "#ff5ba6",
+            "#36e0cf",
+            "#ffb52e",
+          ];
     const floorY = event.y - 1.5 + 0.05;
     for (let i = 0; i < event.count; i++) {
       const p = this.particles[this.confettiNext.index % MAX_PARTICLES];
@@ -1442,9 +1740,6 @@ export class Renderer {
       const step = frameDt / 0.25;
       this.emotePull = this.emotePull < pullTarget ? Math.min(pullTarget, this.emotePull + step) : Math.max(pullTarget, this.emotePull - step);
     }
-    const lookX = cx + dirX * 20;
-    const lookY = cy + dirY * 20;
-    const lookZ = cz + dirZ * 20;
     if (this.emotePull > 0.001) {
       const eased = this.emotePull * this.emotePull * (3 - 2 * this.emotePull);
       const pull = eased * 0.85 * (1 - fpEase * 0.6);
@@ -1452,6 +1747,23 @@ export class Renderer {
       cy += 0.14 * eased * (1 - fpEase * 0.6);
       cz -= dirZ * pull;
     }
+
+    // Run 2.8 wall-clip guard (all maps): after interpolation, the FP dolly mix, the emote
+    // pull-back and the opening push-in, re-run the shared 0.24 m camera sphere cast from this
+    // frame's shoulder pivot to the candidate lens. Anything on the line cuts the camera back
+    // in front of it before it is placed. First-person frames use the eye inside the 0.38 m
+    // body capsule, which always stays clear of walls with the 0.08 m near plane.
+    if (fpEase < 0.999) {
+      const safe = clampRenderCamera(this.map, px, py, pz, renderYaw, p.aiming, p.sprinting, p.crouchBlend, cx, cy, cz);
+      if (safe.clipped) {
+        cx = safe.x;
+        cy = safe.y;
+        cz = safe.z;
+      }
+    }
+    const lookX = cx + dirX * 20;
+    const lookY = cy + dirY * 20;
+    const lookZ = cz + dirZ * 20;
 
     this.camera.position.set(cx, cy, cz);
     this.camera.lookAt(lookX, lookY, lookZ);
@@ -1525,6 +1837,11 @@ export class Renderer {
     if (p.specialTimer > 0 && specialForPolitician(sim.politicianId).kind === "rally") {
       this.addConfettiRain(px, py, pz, frameDt);
     }
+
+    // Run 2.8: pickup pads/icons, CTF flags and the equipped sprint trail.
+    this.updatePickupFx(sim);
+    this.updateFlagFx(sim);
+    if (!p.dead && (p.sprinting || p.sliding) && p.speed > 3.4) this.addTrail(px, py, pz, frameDt);
 
     this.updateTracers(frameDt);
     this.updateConfetti(frameDt);

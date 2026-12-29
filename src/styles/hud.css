@@ -1891,3 +1891,386 @@
     animation: none;
   }
 }
+
+/* ==========================================================================
+   Run 2.8: shield bar, damage feedback, CTF scoreboard and results screen
+   ========================================================================== */
+
+/* Shield row sits above the approval (health) figure and bar. */
+.shield-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 6px;
+}
+
+.shield-tag {
+  flex: none;
+  font-size: 9.5px;
+  font-weight: 750;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: #1f5fa8;
+}
+
+.shield-track {
+  position: relative;
+  flex: 1 1 auto;
+  height: 7px;
+  overflow: hidden;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 3px;
+  background: var(--track);
+}
+
+.shield-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(90deg, #2f8fe6, #6cc6ff);
+  transform-origin: left center;
+  transition: transform 120ms linear;
+}
+
+.shield-row.is-regen .shield-track {
+  box-shadow: 0 0 0 1px rgba(108, 198, 255, 0.75), 0 0 10px rgba(108, 198, 255, 0.65);
+  animation: shield-regen-pulse 620ms ease-in-out infinite;
+}
+
+.shield-num {
+  flex: none;
+  min-width: 24px;
+  font-size: 12px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: #1f5fa8;
+}
+
+@keyframes shield-regen-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+/* Split damage numbers (blue = shield absorbed, red = health lost). */
+.damage-numbers {
+  position: absolute;
+  left: 50%;
+  top: 44%;
+  z-index: 14;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  pointer-events: none;
+  animation: damage-float 950ms var(--ease-out) forwards;
+}
+
+.damage-num {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 34px;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  text-shadow: 0 2px 0 rgba(21, 11, 19, 0.55);
+  font-variant-numeric: tabular-nums;
+}
+
+.damage-num small {
+  font-family: var(--font-sans);
+  font-style: normal;
+  font-weight: 750;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+}
+
+.damage-num--shield {
+  color: #8fd6ff;
+}
+
+.damage-num--health {
+  color: #ff6558;
+}
+
+.damage-tag {
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-family: var(--font-sans);
+  font-weight: 800;
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  color: var(--ink);
+  background: var(--gold, #ffd23f);
+}
+
+@keyframes damage-float {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 0) scale(1.25);
+  }
+  14% {
+    opacity: 1;
+    transform: translate(-50%, -14px) scale(1);
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -46px) scale(0.96);
+  }
+}
+
+/* Shield-break screen crack: SVG fractures flash in white-blue and fade. */
+.shield-crack {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  pointer-events: none;
+  animation: shield-crack-fade 1600ms ease-out forwards;
+}
+
+.shield-crack svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 0 6px rgba(140, 214, 255, 0.9));
+}
+
+@keyframes shield-crack-fade {
+  0% {
+    opacity: 1;
+  }
+  12% {
+    opacity: 1;
+  }
+  30% {
+    opacity: 0.55;
+  }
+  60% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Low-health warning: slow red pulse at the edges plus a compact tag. */
+.low-health-vignette {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(160, 12, 18, 0) 42%, rgba(170, 14, 20, 0.55) 100%);
+  animation: low-health-pulse 900ms ease-in-out infinite;
+}
+
+.low-health-tag {
+  position: absolute;
+  left: 50%;
+  bottom: 22%;
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  transform: translateX(-50%);
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 120, 110, 0.85);
+  background: rgba(60, 6, 10, 0.82);
+  font-family: var(--font-sans);
+  font-weight: 750;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: #ffd9d4;
+  animation: low-health-pulse 900ms ease-in-out infinite;
+}
+
+.low-health-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ff4d42;
+}
+
+@keyframes low-health-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* Headshot hit marker: gold ticks. */
+.hitmarker--headshot .hitmarker-tick {
+  background: var(--gold, #ffd23f);
+  border-color: var(--ink);
+}
+
+/* Headshot icon on knockout feed lines. */
+.feed-headshot {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-right: 4px;
+  color: var(--gold, #ffd23f);
+  vertical-align: -2px;
+}
+
+/* Capture the Flag scoreboard strip and event ticker. */
+.ctf-strip {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.ctf-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--ink);
+  background: var(--card);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.ctf-chip-flag {
+  width: 9px;
+  height: 11px;
+  border-radius: 1px;
+  background: var(--red);
+}
+
+.ctf-chip--blue .ctf-chip-flag {
+  background: var(--blue, #1d4e9e);
+}
+
+.ctf-chip--carried {
+  background: var(--gold, #ffd23f);
+}
+
+.ctf-chip--dropped {
+  background: var(--paper);
+  border-style: dashed;
+}
+
+.hud-ctf-event {
+  position: absolute;
+  left: 50%;
+  top: 21%;
+  z-index: 13;
+  transform: translateX(-50%);
+  padding: 6px 18px;
+  border-radius: 8px;
+  border: 2px solid var(--ink);
+  background: var(--card);
+  box-shadow: 3px 3px 0 var(--hud-shadow-strong);
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 20px;
+  white-space: nowrap;
+  color: var(--ink);
+  animation: ctf-event-in 300ms var(--ease-out) both;
+}
+
+.hud-ctf-event.ctf-event--red {
+  border-color: var(--red);
+}
+
+.hud-ctf-event.ctf-event--blue {
+  border-color: var(--blue, #1d4e9e);
+}
+
+@keyframes ctf-event-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -8px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+/* Results screen: match stats grid and the two action buttons. */
+.match-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0 auto 14px;
+  max-width: 360px;
+}
+
+.match-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 4px;
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--paper);
+}
+
+.match-stat-label {
+  font-size: 9.5px;
+  font-weight: 750;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--label-ink);
+}
+
+.match-stat-value {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 20px;
+  line-height: 1.05;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.match-over-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.match-over-btn--ghost {
+  background: var(--card);
+  color: var(--ink);
+  font-size: 20px;
+  min-width: 190px;
+  min-height: 46px;
+}
+
+.match-over-btn--ghost:hover {
+  background: var(--paper);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .damage-numbers,
+  .shield-crack,
+  .low-health-vignette,
+  .low-health-tag,
+  .hud-ctf-event,
+  .shield-row.is-regen .shield-track {
+    animation: none;
+  }
+}

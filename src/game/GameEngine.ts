@@ -1,6 +1,7 @@
 import type { GameSettings, Quality } from "../state/settings";
 import {
   publishHud,
+  pulseDamage,
   pulseHit,
   resetHits,
   snapshotFromSimulation,
@@ -57,6 +58,8 @@ import {
 } from "./simulation";
 import type { PoliticianLoadout, SimulationState } from "./types";
 import { clamp } from "./math";
+import { cameraClearanceAt } from "./camera";
+import type { CtfState, MatchMode, PlayerStats } from "./types";
 
 const HUD_INTERVAL = 1 / 20;
 
@@ -80,6 +83,11 @@ export interface BotDebugStats {
   yaw: number;
   mode: BotMode;
   hp: number;
+  /** Run 2.8: bot shield pool and its 5 s regeneration timer. */
+  shield: number;
+  shieldRegenTimer: number;
+  /** Capture the Flag role by slot (attack / defend / escort; "skirmish" outside CTF). */
+  ctfRole: string;
   active: boolean;
   respawn: number;
   seesPlayer: boolean;
@@ -127,6 +135,9 @@ function botDebugStats(sim: SimulationState, bot: BotState): BotDebugStats {
     yaw: Number(bot.yaw.toFixed(3)),
     mode: bot.mode,
     hp: Number(bot.hp.toFixed(1)),
+    shield: Number(bot.shield.toFixed(1)),
+    shieldRegenTimer: Number(bot.shieldRegenTimer.toFixed(2)),
+    ctfRole: bot.ctfRole,
     active: bot.active,
     respawn: Number(bot.respawnTimer.toFixed(2)),
     seesPlayer: bot.seesPlayer,
@@ -194,6 +205,18 @@ export interface EngineDebugStats {
   meleeCooldown: number;
   fireStreak: number;
   hp: number;
+  /** Run 2.8: 100 shield over 100 health, secondary weapon, camera clearance, pickups and CTF. */
+  shield: number;
+  shieldRegenTimer: number;
+  shieldCrackTimer: number;
+  crackSerial: number;
+  heartbeatTimer: number;
+  secondaryWeapon: string;
+  mode: MatchMode;
+  cameraClearance: number;
+  pickups: Array<{ id: number; kind: string; x: number; y: number; z: number; active: boolean; respawn: number }>;
+  ctf: CtfState | null;
+  stats: PlayerStats;
   opinion: number;
   specialTimer: number;
   specialKind: string;
@@ -471,9 +494,14 @@ export class GameEngine {
       for (const event of this.sim.events) {
         if (event.type === "hitmarker") {
           this.hitCount++;
-          pulseHit(event.kind);
+          pulseHit(event.kind, event.headshot === true);
           playSfx("hitTick", { gain: event.kind === "knockout" ? 1.3 : 1 });
           this.callbacks.onHit?.(event.kind);
+        } else if (event.type === "damage") {
+          // Run 2.8 damage feedback: split shield / health floating numbers (the vignette and
+          // directional arc read the HUD snapshot's hurtTimer and hurtAngle).
+          pulseDamage({ shield: event.shield, health: event.health, headshot: event.headshot, fatal: event.fatal });
+          this.renderer.onSimEvent(event);
         } else if (event.type === "emote") {
           // Paired beat for the player's own clips only; bot celebrations play the emote callout, no music.
           const def = emoteById(event.id);
@@ -661,6 +689,7 @@ export class GameEngine {
       kos: this.sim.playerKos,
       memeKos: this.sim.memeKos,
       captures: this.sim.captures,
+      cashDrops: this.sim.stats.cashPickups,
       dailyFirst: true,
     });
     if (summary.levelAfter > summary.levelBefore) {
@@ -677,7 +706,9 @@ export class GameEngine {
       this.emoteMusicSerial = -1;
     }
     this.closeEmoteWheel();
-    this.sim = createSimulation(this.loadout, this.sim.baseFov, this.map);
+    // Play Again keeps the same map and mode (Skirmish or Capture the Flag).
+    const keepMode: PoliticianLoadout = { ...this.loadout, mode: this.sim.mode };
+    this.sim = createSimulation(keepMode, this.sim.baseFov, this.map);
     this.sim.playerFlair = bannerFlair(getProfile().equipped.banner);
     this.sim.aimFromEye = this.renderer.isFirstPerson();
     this.renderer.syncBots(this.sim);
@@ -732,6 +763,34 @@ export class GameEngine {
       meleeCooldown: Number(p.meleeCooldown.toFixed(2)),
       fireStreak: p.fireStreak,
       hp: Number(p.hp.toFixed(1)),
+      shield: Number(p.shield.toFixed(1)),
+      shieldRegenTimer: Number(p.shieldRegenTimer.toFixed(2)),
+      shieldCrackTimer: Number(p.shieldCrackTimer.toFixed(2)),
+      crackSerial: p.crackSerial,
+      heartbeatTimer: Number(p.heartbeatTimer.toFixed(2)),
+      secondaryWeapon: p.secondaryWeapon,
+      mode: this.sim.mode,
+      cameraClearance: Number(cameraClearanceAt(this.map, cam.x, cam.y, cam.z).toFixed(2)),
+      pickups: this.sim.pickups.map((pk) => ({
+        id: pk.id,
+        kind: pk.kind,
+        x: pk.x,
+        y: pk.y,
+        z: pk.z,
+        active: pk.active,
+        respawn: Number(pk.respawnTimer.toFixed(1)),
+      })),
+      ctf: this.sim.ctf
+        ? {
+            ...this.sim.ctf,
+            flags: {
+              red: { ...this.sim.ctf.flags.red },
+              blue: { ...this.sim.ctf.flags.blue },
+            },
+            home: { red: { ...this.sim.ctf.home.red }, blue: { ...this.sim.ctf.home.blue } },
+          }
+        : null,
+      stats: { ...this.sim.stats },
       opinion: Number(p.opinion.toFixed(1)),
       specialTimer: Number(p.specialTimer.toFixed(2)),
       specialKind: specialForPolitician(this.sim.politicianId).kind,
@@ -771,6 +830,7 @@ export class GameEngine {
       dummies: this.sim.bots.map((d) => ({
         id: d.id,
         hp: Number(d.hp.toFixed(1)),
+        shield: Number(d.shield.toFixed(1)),
         active: d.active,
         respawn: Number(d.respawnTimer.toFixed(2)),
         recoil: Number(Math.hypot(d.recoilX, d.recoilZ).toFixed(2)),

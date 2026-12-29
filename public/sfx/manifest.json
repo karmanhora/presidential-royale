@@ -1,0 +1,14 @@
+{
+  "note": "Run 2.8 sample layers. These WAV files are original synthesized stand-ins generated with the Python standard library (scripts notes in README Run 2.8). The Arcade Guns pack and its bullet-sounds mapping were not present in the workspace, so the same file names are used as drop-in slots: replace any file with an Arcade Guns recording of the same name and audio.ts loads it with no code change.",
+  "format": "44.1 kHz, 16-bit, mono PCM WAV",
+  "layers": {
+    "arcade-rifle.wav": { "sfx": "rifle", "weapon": "Talking Point Rifle", "gain": 0.55 },
+    "arcade-smg.wav": { "sfx": "filibusterSmg", "weapon": "Filibuster SMG", "gain": 0.55 },
+    "arcade-scatter.wav": { "sfx": "scatter", "weapon": "Wave Scattergun", "gain": 0.6 },
+    "arcade-marksman.wav": { "sfx": "exitPoll", "weapon": "Exit Poll Marksman", "gain": 0.65 },
+    "arcade-redtape.wav": { "sfx": "redTapeFire", "weapon": "Red Tape Launcher", "gain": 0.5 },
+    "arcade-pork.wav": { "sfx": "porkThump", "weapon": "Pork Barrel", "gain": 0.45 },
+    "shell-drop.wav": { "sfx": "casing", "use": "brass casing eject", "gain": 0.55 },
+    "ricochet.wav": { "sfx": "ricochet", "use": "metal and marble impacts", "gain": 0.5 }
+  }
+}

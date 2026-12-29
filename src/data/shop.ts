@@ -11,7 +11,16 @@ import { rarityFromName } from "./rarity";
 
 export const COSMETICS = cosmeticsRaw as unknown as CosmeticsData;
 
-export type ShopCategory = "emotes" | "weapon-skins" | "suits" | "ties" | "hats" | "back-bling" | "banners";
+export type ShopCategory =
+  | "emotes"
+  | "weapon-skins"
+  | "suits"
+  | "ties"
+  | "hats"
+  | "back-bling"
+  | "banners"
+  | "trails"
+  | "ko";
 
 export interface CategoryDef {
   id: ShopCategory;
@@ -27,6 +36,8 @@ export const SHOP_CATEGORIES: readonly CategoryDef[] = [
   { id: "hats", label: "Hats", kicker: "Headwear · team colours" },
   { id: "back-bling", label: "Back Bling", kicker: "Back racks · team trim" },
   { id: "banners", label: "Banners", kicker: "Nameplate · KO feed flair" },
+  { id: "trails", label: "Trails", kicker: "Sprint ribbon · cosmetic only" },
+  { id: "ko", label: "KO Effects", kicker: "Knockout burst · cosmetic only" },
 ];
 
 /** Category jump chips on the store nav: one per section heading, in page order. */
@@ -36,7 +47,14 @@ export const SHOP_SECTIONS: readonly { id: ShopCategory; label: string }[] = [
   { id: "suits", label: "Suits & Ties" },
   { id: "hats", label: "Hats & Bling" },
   { id: "banners", label: "Banners" },
+  { id: "trails", label: "Trails" },
+  { id: "ko", label: "KO Effects" },
 ];
+
+/** Run 2.8 trail cosmetics: a ribbon behind a sprinting or sliding operative. */
+export type TrailKind = "confetti" | "sparkler" | "stardust" | "rally-ribbon";
+/** Run 2.8 knockout effects: the burst that plays on the player's knockouts. */
+export type KoEffectKind = "starburst" | "gavel" | "fireworks" | "gold-burst";
 
 /** Procedural hat models (src/game/cosmetics/accessories.ts). */
 export type HatKind = "campaign-cap" | "hard-hat" | "ranger-hat" | "top-hat";
@@ -91,8 +109,14 @@ export interface ShopItem {
   backBling?: BackBlingKind;
   /** Banner items. */
   banner?: BannerDef;
+  /** Run 2.8 trail items. */
+  trail?: TrailKind;
+  /** Run 2.8 knockout effect items. */
+  ko?: KoEffectKind;
   /** Short KO feed flair tag for banner items (shown on knockout feed lines the wearer scores). */
   flair?: string;
+  /** Owned from the first launch even though the price is 0 (starter emotes, trail and KO). */
+  starter?: boolean;
   /** Campaign Trail Pass premium preview only; never purchasable. */
   premiumOnly?: boolean;
 }
@@ -132,6 +156,7 @@ for (const emote of EMOTES) {
     blurb: emote.blurb,
     note: `${emote.duration.toFixed(1)} s · ${emote.twoHand ? "two hands, weapon away" : "one hand"}`,
     emote,
+    ...(emote.price === 0 ? { starter: true } : {}),
   });
 }
 
@@ -293,7 +318,69 @@ for (const b of BANNER_ITEMS) {
   });
 }
 
+// Run 2.8: trail and knockout-effect cosmetics (shown in the Locker and the Lobby 3D preview).
+const TRAIL_ITEMS: Array<{
+  trail: TrailKind;
+  id: string;
+  name: string;
+  price: number;
+  rarity: Rarity;
+  blurb: string;
+  starter?: boolean;
+}> = [
+  { trail: "confetti", id: "trail-confetti", name: "Confetti Trail", price: 0, rarity: "common", blurb: "A thin ribbon of paper scraps behind every sprint.", starter: true },
+  { trail: "sparkler", id: "trail-sparkler", name: "Sparkler Trail", price: 300, rarity: "common", blurb: "A warm gold spark trail that pops against any tarmac." },
+  { trail: "stardust", id: "trail-stardust", name: "Stardust Trail", price: 500, rarity: "rare", blurb: "Blue-white star dust that hangs in the air behind a slide." },
+  { trail: "rally-ribbon", id: "trail-rally-ribbon", name: "Rally Ribbon", price: 800, rarity: "legendary", blurb: "A long party-colour ribbon for the front-runner's sprint." },
+];
+for (const t of TRAIL_ITEMS) {
+  items.push({
+    id: t.id,
+    category: "trails",
+    name: t.name,
+    rarity: t.rarity,
+    price: t.price,
+    blurb: t.blurb,
+    note: "Sprint trail · cosmetic only",
+    trail: t.trail,
+    ...(t.starter ? { starter: true } : {}),
+  });
+}
+
+const KO_ITEMS: Array<{
+  ko: KoEffectKind;
+  id: string;
+  name: string;
+  price: number;
+  rarity: Rarity;
+  blurb: string;
+  starter?: boolean;
+}> = [
+  { ko: "starburst", id: "ko-starburst", name: "Starburst KO", price: 0, rarity: "common", blurb: "A quick cream star burst on every knockout you score.", starter: true },
+  { ko: "gavel", id: "ko-gavel", name: "Gavel Drop", price: 350, rarity: "rare", blurb: "An oversized gavel stamp lands with the knockout." },
+  { ko: "fireworks", id: "ko-fireworks", name: "Fireworks Finale", price: 600, rarity: "rare", blurb: "Party-colour fireworks for the big finish." },
+  { ko: "gold-burst", id: "ko-gold-burst", name: "Gold Standard KO", price: 900, rarity: "legendary", blurb: "Solid gold rays and a shower of flakes." },
+];
+for (const k of KO_ITEMS) {
+  items.push({
+    id: k.id,
+    category: "ko",
+    name: k.name,
+    rarity: k.rarity,
+    price: k.price,
+    blurb: k.blurb,
+    note: "Knockout effect · cosmetic only",
+    ko: k.ko,
+    ...(k.starter ? { starter: true } : {}),
+  });
+}
+
 export const SHOP_ITEMS: readonly ShopItem[] = items;
+
+/** Items every profile owns from the first launch (starter emotes, starter trail, starter KO). */
+export const STARTER_ITEMS: readonly string[] = SHOP_ITEMS.filter(
+  (item) => item.starter === true || (item.category === "emotes" && item.price === 0),
+).map((item) => item.id);
 
 /** Items that are only previewed on the locked premium pass lane. */
 export const PREMIUM_PREVIEW_ITEMS: Record<string, ShopItem> = {
@@ -378,6 +465,17 @@ export function resolveHat(itemId: string | null | undefined): HatKind | null {
 export function resolveBackBling(itemId: string | null | undefined): BackBlingKind | null {
   if (!itemId) return null;
   return shopItem(itemId)?.backBling ?? null;
+}
+
+/** Run 2.8: equipped trail and knockout-effect kinds. */
+export function resolveTrail(itemId: string | null | undefined): TrailKind | null {
+  if (!itemId) return null;
+  return shopItem(itemId)?.trail ?? null;
+}
+
+export function resolveKoEffect(itemId: string | null | undefined): KoEffectKind | null {
+  if (!itemId) return null;
+  return shopItem(itemId)?.ko ?? null;
 }
 
 export function tieBaseFor(suit: SuitDef | null, team: "red" | "blue"): string | null {

@@ -7,6 +7,7 @@ import type { GameMap, NavGraph } from "./maps/types";
 import { clamp, lerp, rayAABB, rayCylinder, resolveCircleAgainstSolids } from "./math";
 import type { BotEquipped, BotState, SimulationState } from "./types";
 import { reloadCuesFor, weaponById, type WeaponDef, type WeaponId } from "./weapons";
+import { CTF, PICKUPS, botNeedsPickup } from "./pickups";
 
 /**
  * Run 2.4: the 5v5 bot brain. Every difficulty and movement value lives in BOT_CONFIG below.
@@ -76,6 +77,14 @@ export const BOT_CONFIG = {
   fireFacingAngle: 0.3,
   /** Reserve ammo multiplier applied to the carried weapon's own reserve. */
   reserveMult: 4,
+  /** Run 2.8: bot shield pool (matches SHIELD_MAX in simulation.ts: 100 shield + 100 health). */
+  maxShield: 100,
+  /** Bot shield regeneration delay in seconds (matches SHIELD_REGEN_DELAY). */
+  shieldRegenDelay: 5,
+  /** Bot shield regeneration rate per second (matches SHIELD_REGEN_RATE). */
+  shieldRegenRate: 20,
+  /** Capture the Flag: run speed with a flag or toward a flag goal (m/s). */
+  ctfRunSpeed: 4.6,
 } as const;
 
 /** Per-weapon bot tuning: aim error scale, burst size and the pause between bursts. */
@@ -100,9 +109,43 @@ export interface BotContext {
   rand(): number;
   cue(name: SfxName, x?: number, z?: number, value?: number): void;
   /** The bot's shot hit the player. */
-  damagePlayer(damage: number, fromX: number, fromZ: number, shooter: BotState): void;
+  damagePlayer(damage: number, fromX: number, fromZ: number, shooter: BotState, opts?: { headshot?: boolean }): void;
   /** The bot's shot hit another bot. */
-  damageBot(shooter: BotState, victimId: number, damage: number, dirX: number, dirZ: number, weapon: WeaponDef): void;
+  damageBot(
+    shooter: BotState,
+    victimId: number,
+    damage: number,
+    dirX: number,
+    dirZ: number,
+    weapon: WeaponDef,
+    opts?: { headshot?: boolean },
+  ): void;
+}
+
+/** Run 2.8 bot head hitbox: narrower cylinder at the top of the body (1.50-1.85 m). */
+const BOT_HEAD_RADIUS = 0.27;
+const BOT_HEAD_BOTTOM = 1.5;
+const BOT_HEAD_TOP = 1.85;
+/** Player head hitbox radius (m); the vertical band follows the crouch blend. */
+const PLAYER_HEAD_RADIUS = 0.25;
+const PLAYER_HEAD_BOTTOM_STAND = 1.46;
+const PLAYER_HEAD_TOP_STAND = 1.8;
+const PLAYER_HEAD_BOTTOM_CROUCH = 0.86;
+const PLAYER_HEAD_TOP_CROUCH = 1.12;
+/** Marksman headshots are an instant knockout: 200 damage = full shield + health. */
+const MARKSMAN_HEADSHOT_DAMAGE = 200;
+
+/** Capture the Flag roles by squad slot: three attackers, one defender, one escort. */
+export function ctfRoleForSlot(slot: number, ctf: boolean): BotState["ctfRole"] {
+  if (!ctf) return "skirmish";
+  switch (slot % 5) {
+    case 1:
+      return "defend";
+    case 3:
+      return "escort";
+    default:
+      return "attack";
+  }
 }
 
 // Same body and collision values as the player (simulation.ts PLAYER_RADIUS / STEP_UP / heights).
@@ -234,6 +277,9 @@ export function createBot(team: Team, map: GameMap, spec: BotSpawnSpec): BotStat
     active: true,
     hp: BOT_CONFIG.maxHp,
     maxHp: BOT_CONFIG.maxHp,
+    shield: BOT_CONFIG.maxShield,
+    shieldRegenTimer: 0,
+    ctfRole: "skirmish",
     flashTimer: 0,
     respawnTimer: 0,
     spawnTimer: 0.3 + spec.slot * 0.05,
@@ -314,6 +360,9 @@ export function resetBot(sim: SimulationState, bot: BotState): void {
   bot.facing = spawn.yaw + Math.PI;
   bot.active = true;
   bot.hp = bot.maxHp;
+  bot.shield = BOT_CONFIG.maxShield;
+  bot.shieldRegenTimer = 0;
+  bot.ctfRole = ctfRoleForSlot(bot.slot, sim.mode === "ctf");
   bot.flashTimer = 0;
   bot.respawnTimer = 0;
   bot.recoilX = 0;
@@ -671,6 +720,10 @@ interface TargetPoint {
   radius: number;
   bottom: number;
   top: number;
+  /** Run 2.8 head hitbox: radius and vertical band of the head cylinder. */
+  headRadius: number;
+  headBottom: number;
+  headTop: number;
   alive: boolean;
 }
 
@@ -688,6 +741,9 @@ function targetPoint(sim: SimulationState, target: BotState | "player" | null): 
       radius: BOT_CONFIG.playerHitRadius,
       bottom: p.y + 0.15,
       top: p.y + lerp(1.8, 1.12, p.crouchBlend),
+      headRadius: PLAYER_HEAD_RADIUS,
+      headBottom: p.y + lerp(PLAYER_HEAD_BOTTOM_STAND, PLAYER_HEAD_BOTTOM_CROUCH, p.crouchBlend),
+      headTop: p.y + lerp(PLAYER_HEAD_TOP_STAND, PLAYER_HEAD_TOP_CROUCH, p.crouchBlend),
       alive: !p.dead,
     };
   }
@@ -700,6 +756,9 @@ function targetPoint(sim: SimulationState, target: BotState | "player" | null): 
     radius: BOT_TARGET_RADIUS,
     bottom: target.y + BOT_TARGET_BOTTOM,
     top: target.y + BOT_TARGET_TOP,
+    headRadius: BOT_HEAD_RADIUS,
+    headBottom: target.y + BOT_HEAD_BOTTOM,
+    headTop: target.y + BOT_HEAD_TOP,
     alive: target.active,
   };
 }
@@ -746,6 +805,7 @@ function fireBotShot(sim: SimulationState, bot: BotState, target: BotState | "pl
   let dirZAcc = 0;
   let hitPoint: { x: number; y: number; z: number } | null = null;
   let hitAnyTarget = false;
+  let hitHeadAny = false;
 
   for (let i = 0; i < pellets; i++) {
     const yawP = yaw + (pellets > 1 ? (ctx.rand() * 2 - 1) * pelletSpread : 0);
@@ -765,18 +825,30 @@ function fireBotShot(sim: SimulationState, bot: BotState, target: BotState | "pl
       if (groundT > 0 && groundT < bestT) bestT = groundT;
     }
     let hitTarget = false;
+    let hitHead = false;
     if (tp.alive) {
-      const t = rayCylinder(eyeX, eyeY, eyeZ, dx, dy, dz, tp.x, tp.z, tp.radius, tp.bottom, tp.top, bestT);
-      if (t < bestT) {
-        bestT = t;
+      const prevT = bestT;
+      const t = rayCylinder(eyeX, eyeY, eyeZ, dx, dy, dz, tp.x, tp.z, tp.radius, tp.bottom, tp.top, prevT);
+      const th = rayCylinder(eyeX, eyeY, eyeZ, dx, dy, dz, tp.x, tp.z, tp.headRadius, tp.headBottom, tp.headTop, prevT);
+      const tMin = Math.min(t, th);
+      if (tMin < prevT) {
+        bestT = tMin;
         hitTarget = true;
+        hitHead = Number.isFinite(th);
       }
     }
     if (i === 0 || hitTarget) hitPoint = { x: eyeX + dx * bestT, y: eyeY + dy * bestT, z: eyeZ + dz * bestT };
     if (hitTarget) hitAnyTarget = true;
     if (hitTarget) {
       const falloffT = clamp((bestT - weapon.falloffStart) / Math.max(0.01, weapon.falloffEnd - weapon.falloffStart), 0, 1);
-      totalDamage += weapon.damage * lerp(1, weapon.minDamageMult, falloffT);
+      let dmg = weapon.damage * lerp(1, weapon.minDamageMult, falloffT);
+      // Run 2.8 bot headshots: Marksman headshot = 200 damage (instant knockout); every other
+      // weapon doubles the pellet damage.
+      if (hitHead) {
+        dmg = weapon.id === "marksman" ? MARKSMAN_HEADSHOT_DAMAGE : dmg * 2;
+        hitHeadAny = true;
+      }
+      totalDamage += dmg;
       const hl = Math.hypot(dx, dz) || 1;
       dirXAcc += dx / hl;
       dirZAcc += dz / hl;
@@ -802,9 +874,97 @@ function fireBotShot(sim: SimulationState, bot: BotState, target: BotState | "pl
   ctx.cue(weapon.fireSfx, bot.x, bot.z);
 
   if (totalDamage > 0) {
-    if (target === "player") ctx.damagePlayer(totalDamage, bot.x, bot.z, bot);
-    else ctx.damageBot(bot, target.id, totalDamage, dirXAcc || -Math.sin(yaw), dirZAcc || -Math.cos(yaw), weapon);
+    if (target === "player") ctx.damagePlayer(totalDamage, bot.x, bot.z, bot, { headshot: hitHeadAny });
+    else ctx.damageBot(bot, target.id, totalDamage, dirXAcc || -Math.sin(yaw), dirZAcc || -Math.cos(yaw), weapon, { headshot: hitHeadAny });
   }
+}
+
+/* ------------------------------ Run 2.8: pickups and Capture the Flag ------------------------------ */
+
+/** True while this bot carries the enemy flag. */
+function botCarryingFlag(sim: SimulationState, bot: BotState): boolean {
+  if (!sim.ctf) return false;
+  const enemy: Team = bot.team === "red" ? "blue" : "red";
+  const flag = sim.ctf.flags[enemy];
+  return flag.state === "carried" && flag.carrier === bot.id;
+}
+
+interface BotGoal {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** Nearest active pickup this bot would use (health, shield, ammo) within reach, else null. */
+function botPickupGoal(sim: SimulationState, bot: BotState): BotGoal | null {
+  const weapon = weaponById(bot.weaponId);
+  let best: BotGoal | null = null;
+  let bestDist: number = PICKUPS.botSeekRange;
+  for (const pk of sim.pickups) {
+    if (!pk.active) continue;
+    if (!botNeedsPickup(pk.kind, bot.hp, bot.shield, bot.ammo, bot.reserve, weapon.magSize)) continue;
+    const d = Math.hypot(pk.x - bot.x, pk.z - bot.z);
+    if (d < bestDist) {
+      bestDist = d;
+      best = { x: pk.x, y: pk.y, z: pk.z };
+    }
+  }
+  return best;
+}
+
+/**
+ * Capture the Flag goal for a bot: carriers run their flag home; defenders guard the own flag
+ * (or chase the enemy carrier / touch a dropped flag to return it); escorts hover ahead of the
+ * team's carrier; attackers go for the enemy flag (or support the carrier on the way home).
+ */
+function ctfBotGoal(sim: SimulationState, bot: BotState): BotGoal | null {
+  const ctf = sim.ctf;
+  if (!ctf) return null;
+  const own = bot.team;
+  const enemy: Team = own === "red" ? "blue" : "red";
+  const ownFlag = ctf.flags[own];
+  const enemyFlag = ctf.flags[enemy];
+  const homeOwn = ctf.home[own];
+  if (enemyFlag.state === "carried" && enemyFlag.carrier === bot.id) {
+    return { x: homeOwn.x, y: homeOwn.y, z: homeOwn.z };
+  }
+  const allyCarrier = (): BotGoal | null => {
+    if (enemyFlag.state !== "carried") return null;
+    if (enemyFlag.carrier === "player" && sim.team === own && !sim.player.dead) {
+      return { x: sim.player.x, y: sim.player.y, z: sim.player.z };
+    }
+    if (typeof enemyFlag.carrier === "number") {
+      const c = sim.bots[enemyFlag.carrier];
+      if (c && c.active && c.team === own) return { x: c.x, y: c.y, z: c.z };
+    }
+    return null;
+  };
+  if (bot.ctfRole === "defend") {
+    if (ownFlag.state === "dropped") return { x: ownFlag.x, y: ownFlag.y, z: ownFlag.z };
+    if (ownFlag.state === "carried") {
+      if (ownFlag.carrier === "player" && sim.team === enemy && !sim.player.dead) {
+        return { x: sim.player.x, y: sim.player.y, z: sim.player.z };
+      }
+      if (typeof ownFlag.carrier === "number") {
+        const c = sim.bots[ownFlag.carrier];
+        if (c && c.active && c.team === enemy) return { x: c.x, y: c.y, z: c.z };
+      }
+    }
+    return { x: homeOwn.x, y: homeOwn.y, z: homeOwn.z };
+  }
+  const ally = allyCarrier();
+  if (bot.ctfRole === "escort") {
+    if (ally) {
+      const dx = homeOwn.x - ally.x;
+      const dz = homeOwn.z - ally.z;
+      const d = Math.hypot(dx, dz) || 1;
+      return { x: ally.x + (dx / d) * 2.4, y: ally.y, z: ally.z + (dz / d) * 2.4 };
+    }
+    return { x: enemyFlag.x, y: enemyFlag.y, z: enemyFlag.z };
+  }
+  // Attack (and any unknown role): take the enemy flag; if a team mate already carries it, screen.
+  if (ally) return { x: (ally.x + homeOwn.x) * 0.5, y: ally.y, z: (ally.z + homeOwn.z) * 0.5 };
+  return { x: enemyFlag.x, y: enemyFlag.y, z: enemyFlag.z };
 }
 
 /* ------------------------------ fixed-step update ------------------------------ */
@@ -998,6 +1158,8 @@ export function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: Bo
   const ai = WEAPON_AI[weapon.id] ?? WEAPON_AI.rifle;
 
   // --- State choice.
+  // Run 2.8: refresh the Capture the Flag role (skirmish maps use "skirmish").
+  bot.ctfRole = ctfRoleForSlot(bot.slot, sim.ctf !== null);
   if (bot.mode !== "retreat" && bot.hp < cfg.retreatHp && bot.retreatCooldown <= 0 && bot.hasTarget && tp && targetLive) {
     bot.mode = "retreat";
     bot.retreatNode = pickCoverNode(sim, bot, tp.x, tp.y, tp.z, targetLive);
@@ -1118,29 +1280,60 @@ export function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: Bo
       }
     }
   } else {
-    // Patrol between districts along the waypoint graph, spread across the squad.
-    const route = sim.map.nav.patrolRoute;
-    const len = Math.max(1, route.length);
-    let stop = sim.map.nav.waypoints[route[bot.patrolIndex % len]];
-    if (Math.hypot(stop.x - bot.x, stop.z - bot.z) < 1.6 && Math.abs(stop.y - bot.y) < 1.3) {
-      bot.patrolIndex = (bot.patrolIndex + bot.patrolStride) % len;
-      bot.path = [];
-      bot.pathGoal = -1;
-      stop = sim.map.nav.waypoints[route[bot.patrolIndex % len]];
+    // Run 2.8: a bot that needs health, shield or ammo makes for the nearest active pickup.
+    // In Capture the Flag the squad runs its role goal (attack / defend / escort / carrier home).
+    const carrying = sim.ctf !== null && botCarryingFlag(sim, bot);
+    const pickup = botPickupGoal(sim, bot);
+    const ctfGoal = sim.ctf ? ctfBotGoal(sim, bot) : null;
+    const goal = pickup ?? ctfGoal;
+    if (goal) {
+      const holdDist = ctfGoal && !pickup && bot.ctfRole === "defend" ? 2.8 : 1.0;
+      const onStation = Math.hypot(goal.x - bot.x, goal.z - bot.z) < holdDist && Math.abs(goal.y - bot.y) < 1.5;
+      if (!onStation) {
+        const [tx, tz] = steerGoal(sim.map, bot, goal.x, goal.z, goal.y, (pickup !== null || carrying) && bot.stuckTimer < 0.3);
+        const dx = tx - bot.x;
+        const dz = tz - bot.z;
+        const dl = Math.hypot(dx, dz) || 1;
+        wishX = dx / dl;
+        wishZ = dz / dl;
+        // Carrier speed penalty matches the player's: the shared carrier multiplier applies below.
+        speed = carrying || pickup ? cfg.ctfRunSpeed : cfg.patrolSpeed * 1.35;
+      } else if (ctfGoal && bot.ctfRole === "defend" && sim.ctf) {
+        // On guard: face the enemy HQ so an incoming carrier is met head-on.
+        const eh = sim.ctf.home[bot.team === "red" ? "blue" : "red"];
+        const mx = eh.x - bot.x;
+        const mz = eh.z - bot.z;
+        if (Math.hypot(mx, mz) > 0.1) desiredYaw = Math.atan2(-mx, -mz);
+      }
+      if (!bot.reloading && bot.ammo < weapon.magSize * 0.5 && bot.reserve > 0) startReload(bot, ctx);
+    } else {
+      // Patrol between districts along the waypoint graph, spread across the squad.
+      const route = sim.map.nav.patrolRoute;
+      const len = Math.max(1, route.length);
+      let stop = sim.map.nav.waypoints[route[bot.patrolIndex % len]];
+      if (Math.hypot(stop.x - bot.x, stop.z - bot.z) < 1.6 && Math.abs(stop.y - bot.y) < 1.3) {
+        bot.patrolIndex = (bot.patrolIndex + bot.patrolStride) % len;
+        bot.path = [];
+        bot.pathGoal = -1;
+        stop = sim.map.nav.waypoints[route[bot.patrolIndex % len]];
+      }
+      // Each bot walks to its own side of the stop so squad mates fan out.
+      const lateral = 1.1;
+      const ox = Math.cos(bot.id * 2.399 + 0.7) * lateral;
+      const oz = Math.sin(bot.id * 2.399 + 0.7) * lateral;
+      const [tx, tz] = steerGoal(sim.map, bot, stop.x + ox, stop.z + oz, stop.y, false);
+      const dx = tx - bot.x;
+      const dz = tz - bot.z;
+      const dl = Math.hypot(dx, dz) || 1;
+      wishX = dx / dl;
+      wishZ = dz / dl;
+      speed = cfg.patrolSpeed;
+      if (!bot.reloading && bot.ammo < weapon.magSize * 0.5 && bot.reserve > 0) startReload(bot, ctx);
     }
-    // Each bot walks to its own side of the stop so squad mates fan out.
-    const lateral = 1.1;
-    const ox = Math.cos(bot.id * 2.399 + 0.7) * lateral;
-    const oz = Math.sin(bot.id * 2.399 + 0.7) * lateral;
-    const [tx, tz] = steerGoal(sim.map, bot, stop.x + ox, stop.z + oz, stop.y, false);
-    const dx = tx - bot.x;
-    const dz = tz - bot.z;
-    const dl = Math.hypot(dx, dz) || 1;
-    wishX = dx / dl;
-    wishZ = dz / dl;
-    speed = cfg.patrolSpeed;
-    if (!bot.reloading && bot.ammo < weapon.magSize * 0.5 && bot.reserve > 0) startReload(bot, ctx);
   }
+
+  // Run 2.8: flag carriers move slower (same multiplier as the player's carrier penalty).
+  if (sim.ctf && botCarryingFlag(sim, bot)) speed *= CTF.carrierSpeedMult;
 
   // Facing: the target while fighting or alert, otherwise the direction of travel.
   if (desiredYaw === null && speed > 0.05) desiredYaw = Math.atan2(-wishX, -wishZ);

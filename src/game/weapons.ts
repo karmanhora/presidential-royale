@@ -317,6 +317,16 @@ export const PRIMARY_WEAPON_IDS: readonly WeaponId[] = ["rifle", "scattergun", "
 
 export const DEFAULT_PRIMARY: WeaponId = "rifle";
 
+/**
+ * Run 2.8 secondary rule: slot 2 is always a different weapon class than slot 1. A Wave
+ * Scattergun primary pairs with the Talking Point Rifle; every other primary (Rifle, SMG,
+ * Marksman, Red Tape) pairs with the Wave Scattergun. Derived from the primary, so the two
+ * slots can never hold the same class.
+ */
+export function secondaryWeaponFor(primary: WeaponId): WeaponId {
+  return primary === "scattergun" ? "rifle" : "scattergun";
+}
+
 /** One reload sound cue: `at` is the reload progress (0..1) that matches the viewmodel hand pose. */
 export interface ReloadCue {
   at: number;

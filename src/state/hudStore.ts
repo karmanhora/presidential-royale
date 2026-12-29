@@ -19,11 +19,31 @@ import {
 } from "../game/weapons";
 import { crosshairGapForSpread, shotSpread } from "../game/aim";
 import { currentWeapon } from "../game/simulation";
-import type { FeedEntry, SimulationState } from "../game/types";
+import type { FeedEntry, MatchMode, PlayerStats, SimulationState } from "../game/types";
 
 export interface HudSnapshot {
   hp: number;
   maxHp: number;
+  /** Run 2.8: 100 shield over 100 health. Shield absorbs first and regenerates 5 s after a hit. */
+  shield: number;
+  maxShield: number;
+  shieldRegenTimer: number;
+  shieldCrackTimer: number;
+  crackSerial: number;
+  lowHealth: boolean;
+  mode: MatchMode;
+  /** Capture the Flag scoreboard (zeroed in Skirmish). */
+  ctfRed: number;
+  ctfBlue: number;
+  ctfTarget: number;
+  ctfEvent: string;
+  ctfEventSerial: number;
+  ctfEventTeam: Team | null;
+  ctfEventTimer: number;
+  ctfRedFlag: string;
+  ctfBlueFlag: string;
+  /** Player match stats for the results screen. */
+  stats: PlayerStats;
   ammo: number;
   reserve: number;
   weaponId: WeaponId;
@@ -106,9 +126,22 @@ export type HitKind = "hit" | "knockout";
 export interface HitSnapshot {
   id: number;
   kind: HitKind;
+  /** Run 2.8: the hit was a headshot (headshot colour and ding). */
+  headshot: boolean;
+}
+
+/** One damage event on the player, for the split shield / health floating numbers. */
+export interface DamageSnapshot {
+  id: number;
+  shield: number;
+  health: number;
+  headshot: boolean;
+  fatal: boolean;
 }
 
 export const MAX_HP = 100;
+export const MAX_SHIELD = 100;
+const EMPTY_STATS: PlayerStats = { shotsFired: 0, shotsHit: 0, headshots: 0, damageDealt: 0, deaths: 0, cashPickups: 0 };
 
 const INITIAL_FEED: FeedEntry[] = [
   { id: -1, line: "O'Bama ▸ Shrub", team: "blue" },
@@ -118,6 +151,23 @@ const INITIAL_FEED: FeedEntry[] = [
 const INITIAL_HUD: HudSnapshot = {
   hp: MAX_HP,
   maxHp: MAX_HP,
+  shield: MAX_SHIELD,
+  maxShield: MAX_SHIELD,
+  shieldRegenTimer: 0,
+  shieldCrackTimer: 0,
+  crackSerial: 0,
+  lowHealth: false,
+  mode: "skirmish",
+  ctfRed: 0,
+  ctfBlue: 0,
+  ctfTarget: 3,
+  ctfEvent: "",
+  ctfEventSerial: 0,
+  ctfEventTeam: null,
+  ctfEventTimer: 0,
+  ctfRedFlag: "home",
+  ctfBlueFlag: "home",
+  stats: EMPTY_STATS,
   ammo: RIFLE.magSize,
   reserve: RIFLE.reserveStart,
   weaponId: "rifle",
@@ -187,14 +237,17 @@ const INITIAL_HUD: HudSnapshot = {
   botReactTimer: 0,
 };
 
-const INITIAL_HIT: HitSnapshot = { id: 0, kind: "hit" };
+const INITIAL_HIT: HitSnapshot = { id: 0, kind: "hit", headshot: false };
+const INITIAL_DAMAGE: DamageSnapshot = { id: 0, shield: 0, health: 0, headshot: false, fatal: false };
 
 type Listener = () => void;
 
 let hudSnapshot: HudSnapshot = INITIAL_HUD;
 let hitSnapshot: HitSnapshot = INITIAL_HIT;
+let damageSnapshot: DamageSnapshot = INITIAL_DAMAGE;
 const hudListeners = new Set<Listener>();
 const hitListeners = new Set<Listener>();
+const damageListeners = new Set<Listener>();
 
 export function formatMatchTime(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds + 0.0001));
@@ -245,9 +298,27 @@ export function snapshotFromSimulation(sim: SimulationState, view?: ViewSnapshot
     const relFwd = p.hurtDirX * fx + p.hurtDirZ * fz;
     hurtAngle = Math.round((Math.atan2(relRight, relFwd) * 180) / Math.PI);
   }
+  const ctf = sim.ctf;
   return {
     hp: Math.round(p.hp * 10) / 10,
     maxHp: MAX_HP,
+    shield: Math.round(p.shield * 10) / 10,
+    maxShield: MAX_SHIELD,
+    shieldRegenTimer: tenths(p.shieldRegenTimer),
+    shieldCrackTimer: Math.round(p.shieldCrackTimer * 20) / 20,
+    crackSerial: p.crackSerial,
+    lowHealth: !p.dead && !sim.matchOver && p.hp > 0 && p.hp <= 35,
+    mode: sim.mode,
+    ctfRed: ctf ? ctf.captures.red : 0,
+    ctfBlue: ctf ? ctf.captures.blue : 0,
+    ctfTarget: ctf ? ctf.target : 3,
+    ctfEvent: ctf ? ctf.eventText : "",
+    ctfEventSerial: ctf ? ctf.eventSerial : 0,
+    ctfEventTeam: ctf ? ctf.eventTeam : null,
+    ctfEventTimer: ctf && !sim.matchOver ? tenths(ctf.eventTimer) : 0,
+    ctfRedFlag: ctf ? ctf.flags.red.state : "home",
+    ctfBlueFlag: ctf ? ctf.flags.blue.state : "home",
+    stats: { ...sim.stats },
     ammo: p.ammo[p.weaponSlot],
     reserve: p.reserve[p.weaponSlot],
     weaponId: weapon.id,
@@ -324,7 +395,13 @@ function feedEqual(a: FeedEntry[], b: FeedEntry[]): boolean {
   if (a === b) return true;
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
-    if (a[i].id !== b[i].id || a[i].line !== b[i].line || a[i].team !== b[i].team || a[i].flair !== b[i].flair) {
+    if (
+      a[i].id !== b[i].id ||
+      a[i].line !== b[i].line ||
+      a[i].team !== b[i].team ||
+      a[i].flair !== b[i].flair ||
+      Boolean(a[i].headshot) !== Boolean(b[i].headshot)
+    ) {
       return false;
     }
   }
@@ -335,6 +412,28 @@ function hudEqual(a: HudSnapshot, b: HudSnapshot): boolean {
   return (
     a.hp === b.hp &&
     a.maxHp === b.maxHp &&
+    a.shield === b.shield &&
+    a.maxShield === b.maxShield &&
+    a.shieldRegenTimer === b.shieldRegenTimer &&
+    a.shieldCrackTimer === b.shieldCrackTimer &&
+    a.crackSerial === b.crackSerial &&
+    a.lowHealth === b.lowHealth &&
+    a.mode === b.mode &&
+    a.ctfRed === b.ctfRed &&
+    a.ctfBlue === b.ctfBlue &&
+    a.ctfTarget === b.ctfTarget &&
+    a.ctfEvent === b.ctfEvent &&
+    a.ctfEventSerial === b.ctfEventSerial &&
+    a.ctfEventTeam === b.ctfEventTeam &&
+    a.ctfEventTimer === b.ctfEventTimer &&
+    a.ctfRedFlag === b.ctfRedFlag &&
+    a.ctfBlueFlag === b.ctfBlueFlag &&
+    a.stats.shotsFired === b.stats.shotsFired &&
+    a.stats.shotsHit === b.stats.shotsHit &&
+    a.stats.headshots === b.stats.headshots &&
+    a.stats.damageDealt === b.stats.damageDealt &&
+    a.stats.deaths === b.stats.deaths &&
+    a.stats.cashPickups === b.stats.cashPickups &&
     a.ammo === b.ammo &&
     a.reserve === b.reserve &&
     a.weaponId === b.weaponId &&
@@ -417,14 +516,16 @@ export function getHudSnapshot(): HudSnapshot {
 }
 
 /** Hitmarkers are event-driven, so they can appear immediately without per-frame renders. */
-export function pulseHit(kind: HitKind): void {
-  hitSnapshot = { id: hitSnapshot.id + 1, kind };
+export function pulseHit(kind: HitKind, headshot = false): void {
+  hitSnapshot = { id: hitSnapshot.id + 1, kind, headshot };
   for (const listener of hitListeners) listener();
 }
 
 export function resetHits(): void {
-  hitSnapshot = { id: 0, kind: "hit" };
+  hitSnapshot = { id: 0, kind: "hit", headshot: false };
+  damageSnapshot = INITIAL_DAMAGE;
   for (const listener of hitListeners) listener();
+  for (const listener of damageListeners) listener();
 }
 
 export function subscribeHits(listener: Listener): () => void {
@@ -434,4 +535,19 @@ export function subscribeHits(listener: Listener): () => void {
 
 export function getHitSnapshot(): HitSnapshot {
   return hitSnapshot;
+}
+
+/** Damage events on the player (split shield / health numbers, shield crack, red vignette). */
+export function pulseDamage(d: { shield: number; health: number; headshot: boolean; fatal: boolean }): void {
+  damageSnapshot = { id: damageSnapshot.id + 1, shield: d.shield, health: d.health, headshot: d.headshot, fatal: d.fatal };
+  for (const listener of damageListeners) listener();
+}
+
+export function subscribeDamage(listener: Listener): () => void {
+  damageListeners.add(listener);
+  return () => damageListeners.delete(listener);
+}
+
+export function getDamageSnapshot(): DamageSnapshot {
+  return damageSnapshot;
 }

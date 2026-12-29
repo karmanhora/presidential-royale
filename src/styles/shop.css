@@ -471,7 +471,8 @@
 
 .lobby-panel > .loadout-body,
 .lobby-panel > .shop,
-.lobby-panel > .pass {
+.lobby-panel > .pass,
+.lobby-panel > .locker-body {
   flex: 1 1 auto;
   min-height: 0;
 }
@@ -490,7 +491,8 @@
 }
 
 .lobby-shell--shop,
-.lobby-shell--pass {
+.lobby-shell--pass,
+.lobby-shell--locker {
   grid-template-rows: auto minmax(0, 1fr);
 }
 

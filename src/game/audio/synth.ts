@@ -105,7 +105,22 @@ export type SfxName =
   | "pumpBack"
   | "pumpForward"
   | "tapeRoll"
-  | "tapeSlap";
+  | "tapeSlap"
+  // Run 2.8: shield/health feedback, pickups, Capture the Flag, headshot ding, ricochet.
+  | "shieldHit"
+  | "shieldBreak"
+  | "shieldRegen"
+  | "heartbeat"
+  | "headshotDing"
+  | "ricochet"
+  | "pickupHealth"
+  | "pickupShield"
+  | "pickupAmmo"
+  | "pickupCash"
+  | "flagPickup"
+  | "flagDrop"
+  | "flagReturn"
+  | "flagScore";
 
 export const SOUND_NAMES: readonly SfxName[] = [
   "rifle",
@@ -195,6 +210,20 @@ export const SOUND_NAMES: readonly SfxName[] = [
   "pumpForward",
   "tapeRoll",
   "tapeSlap",
+  "shieldHit",
+  "shieldBreak",
+  "shieldRegen",
+  "heartbeat",
+  "headshotDing",
+  "ricochet",
+  "pickupHealth",
+  "pickupShield",
+  "pickupAmmo",
+  "pickupCash",
+  "flagPickup",
+  "flagDrop",
+  "flagReturn",
+  "flagScore",
 ];
 
 export interface SfxOptions {
@@ -1771,6 +1800,201 @@ export const SOUND_DEFS: Record<SfxName, SoundDef> = {
       mechClick(ctx, dest, at + 0.1, 0.15 * g, 2400, 0.024);
       tone(ctx, dest, at + 0.1, { type: "triangle", f0: 640, f1: 420, dur: 0.04, gain: 0.06 * g });
       noise(ctx, dest, at + 0.15, { dur: 0.14, gain: 0.09 * g, attack: 0.02, filter: { type: "bandpass", f0: 2600, f1: 1400, q: 2.6 } });
+    },
+  },
+
+  // --- Run 2.8: shield and health feedback ------------------------------------
+
+  shieldHit: {
+    throttleMs: 55,
+    dur: 0.3,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      // Shield eats a round: glassy energy ping with a short electric sizzle.
+      tone(ctx, dest, at, { type: "triangle", f0: 1180, f1: 900, dur: 0.1, gain: 0.2 * g, attack: 0.002 });
+      tone(ctx, dest, at, { f0: 2360, f1: 1980, dur: 0.14, gain: 0.08 * g, attack: 0.002 });
+      noise(ctx, dest, at, { dur: 0.11, gain: 0.14 * g, attack: 0.002, filter: { type: "bandpass", f0: 3400, f1: 1700, q: 1.8 } });
+      tone(ctx, dest, at + 0.015, { type: "sawtooth", f0: 300, f1: 140, dur: 0.08, gain: 0.07 * g, filter: { type: "lowpass", f0: 1400, q: 0.8 } });
+    },
+  },
+
+  shieldBreak: {
+    throttleMs: 120,
+    dur: 0.7,
+    play(ctx, dest, at, opts) {
+      const g = (opts.gain ?? 1) * 1.05;
+      // Shield collapse: bright glass shatter over a falling power-down sweep and a low thump.
+      for (let i = 0; i < 7; i++) {
+        const f = 1900 + ((i * 733) % 2400);
+        const dt = i * 0.022;
+        noise(ctx, dest, at + dt, { dur: 0.06, gain: 0.16 * g, attack: 0.001, filter: { type: "bandpass", f0: f, q: 2.4 } });
+        tone(ctx, dest, at + dt, { type: "triangle", f0: f * 1.3, f1: f * 0.8, dur: 0.1, gain: 0.055 * g, attack: 0.001 });
+      }
+      tone(ctx, dest, at, { type: "sawtooth", f0: 720, f1: 110, dur: 0.42, gain: 0.16 * g, attack: 0.004, filter: { type: "lowpass", f0: 1800, f1: 420, q: 1.2 } });
+      tone(ctx, dest, at, { type: "square", f0: 380, f1: 90, dur: 0.3, gain: 0.08 * g, attack: 0.004, filter: { type: "lowpass", f0: 900, q: 0.8 } });
+      tone(ctx, dest, at, { f0: 130, f1: 48, dur: 0.22, gain: 0.34 * g, attack: 0.003 });
+      noise(ctx, dest, at + 0.06, { dur: 0.36, gain: 0.1 * g, attack: 0.03, filter: { type: "highpass", f0: 4200, q: 0.7 } });
+    },
+  },
+
+  shieldRegen: {
+    throttleMs: 300,
+    dur: 0.6,
+    play(ctx, dest, at, opts) {
+      const g = (opts.gain ?? 1) * 0.8;
+      // Shield coming back: soft rising shimmer.
+      tone(ctx, dest, at, { f0: 440, f1: 880, dur: 0.32, gain: 0.1 * g, attack: 0.05 });
+      tone(ctx, dest, at + 0.08, { type: "triangle", f0: 660, f1: 1320, dur: 0.34, gain: 0.07 * g, attack: 0.05 });
+      bell(ctx, dest, at + 0.24, 1320, 0.06 * g, 0.3, 0.8);
+      noise(ctx, dest, at, { dur: 0.4, gain: 0.03 * g, attack: 0.12, filter: { type: "highpass", f0: 3600, q: 0.6 } });
+    },
+  },
+
+  heartbeat: {
+    throttleMs: 180,
+    dur: 0.5,
+    play(ctx, dest, at, opts) {
+      const g = (opts.gain ?? 1) * 0.9;
+      // Low-health warning: lub-dub pair of low, soft thumps.
+      tone(ctx, dest, at, { f0: 82, f1: 46, dur: 0.13, gain: 0.42 * g, attack: 0.012 });
+      noise(ctx, dest, at, { kind: "brown", dur: 0.1, gain: 0.14 * g, attack: 0.01, filter: { type: "lowpass", f0: 210, q: 0.7 } });
+      tone(ctx, dest, at + 0.15, { f0: 68, f1: 40, dur: 0.15, gain: 0.3 * g, attack: 0.012 });
+      noise(ctx, dest, at + 0.15, { kind: "brown", dur: 0.1, gain: 0.1 * g, attack: 0.01, filter: { type: "lowpass", f0: 180, q: 0.7 } });
+    },
+  },
+
+  headshotDing: {
+    throttleMs: 60,
+    dur: 0.7,
+    play(ctx, dest, at, opts) {
+      const g = (opts.gain ?? 1) * 0.95;
+      // Headshot knockout: bright two-tone ding with a metallic ring.
+      bell(ctx, dest, at, 1760, 0.2 * g, 0.5, 1.4);
+      bell(ctx, dest, at + 0.055, 2637, 0.14 * g, 0.42, 1.5);
+      tone(ctx, dest, at, { f0: 3520, dur: 0.26, gain: 0.04 * g, attack: 0.002 });
+      noise(ctx, dest, at, { dur: 0.03, gain: 0.12 * g, attack: 0.001, filter: { type: "highpass", f0: 5600, q: 0.7 } });
+    },
+  },
+
+  ricochet: {
+    throttleMs: 45,
+    dur: 0.6,
+    play(ctx, dest, at, opts) {
+      const g = (opts.gain ?? 1) * 0.8;
+      const p = (opts.pitch ?? 1) * (0.9 + Math.random() * 0.22);
+      // Ricochet whine: fast falling sine whistle with a short bright ping and air hiss.
+      const f = 3100 * p;
+      tone(ctx, dest, at, { f0: f, f1: f * 0.34, dur: 0.34, gain: 0.12 * g, attack: 0.004 });
+      tone(ctx, dest, at, { f0: f * 0.5, f1: f * 0.17, dur: 0.38, gain: 0.06 * g, attack: 0.004 });
+      noise(ctx, dest, at, { dur: 0.025, gain: 0.2 * g, filter: { type: "highpass", f0: 5200, q: 0.7 } });
+      noise(ctx, dest, at + 0.02, { dur: 0.3, gain: 0.035 * g, attack: 0.02, filter: { type: "bandpass", f0: f * 0.7, f1: f * 0.3, q: 4 } });
+    },
+  },
+
+  // --- Run 2.8: map pickups and Capture the Flag -------------------------------
+
+  pickupHealth: {
+    throttleMs: 90,
+    dur: 0.5,
+    play(ctx, dest, at, opts) {
+      const g = (opts.gain ?? 1) * 0.95;
+      // Health: warm rising two-note chime plus a soft heartbeat thump.
+      bell(ctx, dest, at, 523.25, 0.16 * g, 0.26, 1.0);
+      bell(ctx, dest, at + 0.09, 783.99, 0.18 * g, 0.34, 1.1);
+      tone(ctx, dest, at, { f0: 120, f1: 70, dur: 0.12, gain: 0.2 * g, attack: 0.006 });
+    },
+  },
+
+  pickupShield: {
+    throttleMs: 90,
+    dur: 0.5,
+    play(ctx, dest, at, opts) {
+      const g = (opts.gain ?? 1) * 0.95;
+      // Shield: bright crystal arpeggio with a glassy shimmer.
+      bell(ctx, dest, at, 880, 0.13 * g, 0.24, 1.3);
+      bell(ctx, dest, at + 0.06, 1318.5, 0.13 * g, 0.26, 1.3);
+      bell(ctx, dest, at + 0.12, 1760, 0.12 * g, 0.34, 1.4);
+      noise(ctx, dest, at, { dur: 0.28, gain: 0.04 * g, attack: 0.03, filter: { type: "highpass", f0: 4600, q: 0.7 } });
+    },
+  },
+
+  pickupAmmo: {
+    throttleMs: 90,
+    dur: 0.4,
+    play(ctx, dest, at, opts) {
+      const g = (opts.gain ?? 1) * 0.95;
+      // Ammo: two magazine clacks and a brass tick.
+      mechClick(ctx, dest, at, 0.2 * g, 1500, 0.03);
+      mechClick(ctx, dest, at + 0.07, 0.2 * g, 900, 0.04);
+      tone(ctx, dest, at + 0.07, { f0: 220, f1: 130, dur: 0.07, gain: 0.2 * g, attack: 0.002 });
+      tone(ctx, dest, at + 0.15, { type: "triangle", f0: 2200, f1: 1700, dur: 0.09, gain: 0.06 * g, attack: 0.002 });
+    },
+  },
+
+  pickupCash: {
+    throttleMs: 90,
+    dur: 0.6,
+    play(ctx, dest, at, opts) {
+      const g = (opts.gain ?? 1) * 0.95;
+      // Campaign Cash: register cha-ching and coin sparkle.
+      bell(ctx, dest, at, 1568, 0.15 * g, 0.22, 1.3);
+      bell(ctx, dest, at + 0.07, 2093, 0.16 * g, 0.4, 1.4);
+      for (let i = 0; i < 3; i++) {
+        tone(ctx, dest, at + 0.14 + i * 0.04, { f0: 3100 + i * 380, f1: 3260 + i * 380, dur: 0.09, gain: 0.05 * g, attack: 0.002 });
+      }
+    },
+  },
+
+  flagPickup: {
+    throttleMs: 150,
+    dur: 0.5,
+    play(ctx, dest, at, opts) {
+      const g = (opts.gain ?? 1) * 0.95;
+      // Flag taken: quick rising brass call and cloth whip.
+      brass(ctx, dest, at, 392, 0.14, 0.16 * g, 1600);
+      brass(ctx, dest, at + 0.1, 587.33, 0.2, 0.17 * g, 1900);
+      noise(ctx, dest, at, { dur: 0.16, gain: 0.1 * g, attack: 0.02, filter: { type: "bandpass", f0: 900, f1: 2000, q: 1.2 } });
+    },
+  },
+
+  flagDrop: {
+    throttleMs: 150,
+    dur: 0.5,
+    play(ctx, dest, at, opts) {
+      const g = (opts.gain ?? 1) * 0.95;
+      // Flag dropped: falling two-note brass and a dull ground thud.
+      brass(ctx, dest, at, 440, 0.14, 0.16 * g, 1300);
+      brass(ctx, dest, at + 0.1, 311.13, 0.24, 0.17 * g, 1000);
+      tone(ctx, dest, at, { f0: 140, f1: 62, dur: 0.16, gain: 0.26 * g, attack: 0.004 });
+      noise(ctx, dest, at, { dur: 0.12, gain: 0.09 * g, attack: 0.01, filter: { type: "lowpass", f0: 900, q: 0.8 } });
+    },
+  },
+
+  flagReturn: {
+    throttleMs: 150,
+    dur: 0.6,
+    play(ctx, dest, at, opts) {
+      const g = (opts.gain ?? 1) * 0.95;
+      // Flag home: two-note chime and a soft whoosh.
+      bell(ctx, dest, at, 698.46, 0.14 * g, 0.24, 1.1);
+      bell(ctx, dest, at + 0.1, 1046.5, 0.15 * g, 0.36, 1.2);
+      noise(ctx, dest, at, { dur: 0.24, gain: 0.06 * g, attack: 0.05, filter: { type: "bandpass", f0: 700, f1: 1800, q: 1.0 } });
+    },
+  },
+
+  flagScore: {
+    throttleMs: 200,
+    // The crowd swell runs to ~1.2 s after the fanfare; the voice lifetime must cover it.
+    dur: 1.45,
+    play(ctx, dest, at, opts) {
+      const g = (opts.gain ?? 1) * 1.0;
+      // Capture: three-note brass fanfare, bell sparkle, stamp thud and a crowd swell.
+      brass(ctx, dest, at, 392, 0.15, 0.17 * g, 1500);
+      brass(ctx, dest, at + 0.13, 523.25, 0.15, 0.18 * g, 1800);
+      brass(ctx, dest, at + 0.26, 783.99, 0.4, 0.2 * g, 2100);
+      bell(ctx, dest, at + 0.26, 1568, 0.08 * g, 0.5, 0.8);
+      kick(ctx, dest, at + 0.26, 0.36 * g, 130, 50, 0.18);
+      crowd(ctx, dest, at + 0.28, 0.2 * g, 0.85, 320, 1.08);
     },
   },
 };

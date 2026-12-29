@@ -3,6 +3,7 @@
  * Everything here is pure data and pure functions so the profile store, the UI and the probes
  * all agree on one set of numbers.
  */
+import { PICKUPS } from "../game/pickups";
 
 /** Earn table (Campaign Cash / XP). Every match is settled once, when it ends. */
 export const EARN = {
@@ -27,6 +28,8 @@ export interface PayoutInput {
   kos: number;
   memeKos: number;
   captures: number;
+  /** Run 2.8: Campaign Cash drops collected on the map this match. */
+  cashDrops?: number;
   dailyFirst: boolean;
 }
 
@@ -74,6 +77,16 @@ export function computePayout(input: PayoutInput): PayoutResult {
       detail: `${EARN.districtCapture.cash} CC · ${EARN.districtCapture.xp} XP each`,
       cash: input.captures * EARN.districtCapture.cash,
       xp: input.captures * EARN.districtCapture.xp,
+    });
+  }
+  const cashDrops = input.cashDrops ?? 0;
+  if (cashDrops > 0) {
+    lines.push({
+      key: "cashdrop",
+      label: `Cash drops × ${cashDrops}`,
+      detail: `${PICKUPS.cash} CC · ${PICKUPS.cashXp} XP each`,
+      cash: cashDrops * PICKUPS.cash,
+      xp: cashDrops * PICKUPS.cashXp,
     });
   }
   if (input.dailyFirst) {

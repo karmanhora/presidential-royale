@@ -44,6 +44,8 @@ export interface AudioDebug {
   ambience: boolean;
   played: Record<string, number>;
   last: VoiceLog | null;
+  /** Run 2.8 sample layers loaded from public/sfx/ and how many layers were mixed in. */
+  samples: { files: string[]; loaded: number; failed: number; layers: number };
   /** Emote groove diagnostics: running flag, start count and last beat. */
   emoteMusic: boolean;
   emoteMusicStarts: number;
@@ -93,6 +95,73 @@ const IMPACT_SFX: Record<ImpactSurface, SfxName> = {
 };
 const TOWN_HALL_X = 0;
 const TOWN_HALL_Z = 0;
+
+/**
+ * Run 2.8 sample layers: WAV files in public/sfx/ mixed under the synth voice for the same SfxName.
+ * Each sample plays through the voice's gain and filter chain, so distance, pan and throttling
+ * match the synth layer. Replace a file with the same name (for example an Arcade Guns sample)
+ * and the loader picks it up with no code change. See public/sfx/manifest.json.
+ */
+const SAMPLE_LAYERS: Partial<Record<SfxName, { file: string; gain: number }>> = {
+  rifle: { file: "arcade-rifle.wav", gain: 0.55 },
+  filibusterSmg: { file: "arcade-smg.wav", gain: 0.55 },
+  scatter: { file: "arcade-scatter.wav", gain: 0.6 },
+  exitPoll: { file: "arcade-marksman.wav", gain: 0.65 },
+  redTapeFire: { file: "arcade-redtape.wav", gain: 0.5 },
+  porkThump: { file: "arcade-pork.wav", gain: 0.45 },
+  casing: { file: "shell-drop.wav", gain: 0.55 },
+  ricochet: { file: "ricochet.wav", gain: 0.5 },
+};
+const SAMPLE_FILES: readonly string[] = Array.from(new Set(Object.values(SAMPLE_LAYERS).map((l) => l!.file)));
+const sampleBuffers = new Map<string, AudioBuffer>();
+const sampleDebug = { loaded: 0, failed: 0, layers: 0 };
+let samplesRequested = false;
+let ricochetNextAt = 0;
+
+/** Fetch and decode every public/sfx/ sample once the AudioContext exists. Safe to re-call. */
+async function loadSamples(): Promise<void> {
+  const c = ctx;
+  if (!c || samplesRequested) return;
+  samplesRequested = true;
+  const base = typeof import.meta !== "undefined" && import.meta.env ? import.meta.env.BASE_URL || "/" : "/";
+  for (const file of SAMPLE_FILES) {
+    try {
+      const res = await fetch(`${base}sfx/${file}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.arrayBuffer();
+      const buf = await new Promise<AudioBuffer>((resolve, reject) => {
+        c.decodeAudioData(data, resolve, (err) => reject(err));
+      });
+      sampleBuffers.set(file, buf);
+      sampleDebug.loaded += 1;
+    } catch {
+      sampleDebug.failed += 1;
+    }
+  }
+}
+
+/** Mix the sample layer for this cue into the voice's gain node (after the synth layer). */
+function layerSample(name: SfxName, voiceGain: GainNode, at: number, opts: SfxOptions): void {
+  if (!ctx) return;
+  const layer = SAMPLE_LAYERS[name];
+  if (!layer) return;
+  const buf = sampleBuffers.get(layer.file);
+  if (!buf) return;
+  try {
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const pitch = opts.pitch ?? 1;
+    if (Math.abs(pitch - 1) > 0.001) src.playbackRate.value = clampNum(pitch, 0.6, 1.8);
+    const g = ctx.createGain();
+    g.gain.value = layer.gain * Math.max(0, opts.gain ?? 1);
+    src.connect(g);
+    g.connect(voiceGain);
+    src.start(Math.max(0, at));
+    sampleDebug.layers += 1;
+  } catch {
+    // A missing or undecodable sample must never break a cue.
+  }
+}
 
 interface Voice {
   gain: GainNode;
@@ -236,6 +305,8 @@ export function unlockAudio(): void {
       master = chain.master;
       sfxBus = chain.sfxBus;
       ambBus = chain.ambBus;
+      // Kick off the public/sfx/ sample fetch as soon as the context exists.
+      void loadSamples();
     } catch {
       ctx = null;
       master = null;
@@ -370,6 +441,7 @@ function startVoice(name: SfxName, at: number, opts: SfxOptions, plan: VoicePlan
   } catch {
     // A failed voice must never break gameplay.
   }
+  layerSample(name, gain, at, { ...opts, gain: gainValue });
   return true;
 }
 
@@ -497,7 +569,20 @@ export function playImpact(
   }
   if (!takeThrottle(name, def)) return;
   const pan = panFor(x - listenerX, z - listenerZ, listenerYaw, dist);
-  startVoice(name, ctx.currentTime + LOOKAHEAD, {}, { gain, pan, cutoff: distanceCutoff(dist, hear), dist, world: true });
+  const at = ctx.currentTime + LOOKAHEAD;
+  startVoice(name, at, {}, { gain, pan, cutoff: distanceCutoff(dist, hear), dist, world: true });
+  // Run 2.8 ricochet: hard surfaces (metal, marble) sometimes throw a short whine after the hit.
+  const rdef = SOUND_DEFS.ricochet;
+  if (
+    rdef &&
+    (surface === "metal" || surface === "marble") &&
+    ctx.currentTime >= ricochetNextAt &&
+    Math.random() < (surface === "metal" ? 0.4 : 0.18) &&
+    takeThrottle("ricochet", rdef)
+  ) {
+    ricochetNextAt = ctx.currentTime + 0.22;
+    startVoice("ricochet", at + 0.035, { pitch: 0.9 + Math.random() * 0.3, gain: 0.75 }, { gain: gain * 0.85, pan, cutoff: distanceCutoff(dist, hear), dist, world: true });
+  }
 }
 
 /**
@@ -615,6 +700,7 @@ export function getAudioDebug(): AudioDebug {
     ambience: ambienceRig !== null,
     played: { ...played },
     last: lastVoice,
+    samples: { files: [...SAMPLE_FILES], loaded: sampleDebug.loaded, failed: sampleDebug.failed, layers: sampleDebug.layers },
     emoteMusic: emoteMusicStop !== null,
     emoteMusicStarts,
     lastEmoteBeat,

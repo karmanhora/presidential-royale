@@ -730,6 +730,17 @@ export async function loadRedactedMap(): Promise<GameMap> {
     spawnSafeZones,
     zones,
     pads,
+    // Run 2.8 pickups on open sand and lane ground (verified clear of colliders by the Run 2.8 probe).
+    pickups: [
+      { kind: "health", x: -13, z: 18 },
+      { kind: "health", x: 13, z: -18 },
+      { kind: "shield", x: -33, z: -8 },
+      { kind: "shield", x: 33, z: 8 },
+      { kind: "ammo", x: -13, z: -18 },
+      { kind: "ammo", x: 13, z: 18 },
+      { kind: "cash", x: -33, z: 16 },
+      { kind: "cash", x: 33, z: -16 },
+    ],
     powerPad,
     rampHeightAt,
     supportHeightAt,

@@ -329,6 +329,9 @@ export function ShopScreen({ politicianName, candidateKey }: ShopScreenProps) {
   const hats = itemsInCategory("hats");
   const backBlings = itemsInCategory("back-bling");
   const bannerItems = itemsInCategory("banners");
+  // Run 2.8: trail and knockout-effect cosmetics (starter item is owned from the first launch).
+  const trailItems = itemsInCategory("trails");
+  const koItems = itemsInCategory("ko");
   const equippableSuitName = profile.equipped.suit ? shopItem(profile.equipped.suit)?.name ?? null : null;
 
   return (
@@ -599,6 +602,80 @@ export function ShopScreen({ politicianName, candidateKey }: ShopScreenProps) {
               <div className="banner-action">
                 <ItemActions item={item} {...actionProps} />
               </div>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section id="shop-trails" className="shop-section shop-section--trails" aria-labelledby="shop-trails-heading">
+        <header className="shop-section-head">
+          <span className="shop-section-no" aria-hidden="true">
+            06
+          </span>
+          <div>
+            <h3 id="shop-trails-heading" className="shop-section-title">
+              Trails
+            </h3>
+            <p className="shop-section-kicker">A ribbon behind every sprint and slide · cosmetic only · equip in the Locker</p>
+          </div>
+        </header>
+        <div className="emote-placards">
+          {trailItems.map((item) => (
+            <article key={item.id} className={`placard placard--${item.rarity}${flashId === item.id ? " is-flash" : ""}`} data-testid={`shop-item-${item.id}`}>
+              <span className="placard-pin" aria-hidden="true" />
+              <div className="placard-body">
+                <h4 className="placard-name">{item.name}</h4>
+                <p className="placard-blurb">{item.blurb}</p>
+                <p className="placard-note">{item.note}</p>
+              </div>
+              <footer className="placard-foot">
+                {!ownsItem(profile, item.id) ? (
+                  <span className="price-tag" data-testid={`tag-price-${item.id}`}>
+                    <CoinIcon size={18} />
+                    {formatCash(item.price)}
+                  </span>
+                ) : (
+                  <span className="price-tag price-tag--owned">In your folder</span>
+                )}
+                <ItemActions item={item} {...actionProps} />
+              </footer>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section id="shop-ko" className="shop-section shop-section--ko" aria-labelledby="shop-ko-heading">
+        <header className="shop-section-head">
+          <span className="shop-section-no" aria-hidden="true">
+            07
+          </span>
+          <div>
+            <h3 id="shop-ko-heading" className="shop-section-title">
+              KO Effects
+            </h3>
+            <p className="shop-section-kicker">The burst on every knockout you score · cosmetic only · equip in the Locker</p>
+          </div>
+        </header>
+        <div className="emote-placards">
+          {koItems.map((item) => (
+            <article key={item.id} className={`placard placard--${item.rarity}${flashId === item.id ? " is-flash" : ""}`} data-testid={`shop-item-${item.id}`}>
+              <span className="placard-pin" aria-hidden="true" />
+              <div className="placard-body">
+                <h4 className="placard-name">{item.name}</h4>
+                <p className="placard-blurb">{item.blurb}</p>
+                <p className="placard-note">{item.note}</p>
+              </div>
+              <footer className="placard-foot">
+                {!ownsItem(profile, item.id) ? (
+                  <span className="price-tag" data-testid={`tag-price-${item.id}`}>
+                    <CoinIcon size={18} />
+                    {formatCash(item.price)}
+                  </span>
+                ) : (
+                  <span className="price-tag price-tag--owned">In your folder</span>
+                )}
+                <ItemActions item={item} {...actionProps} />
+              </footer>
             </article>
           ))}
         </div>

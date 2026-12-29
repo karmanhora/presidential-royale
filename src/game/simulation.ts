@@ -42,9 +42,13 @@ import {
   resolveCircleAgainstSolids,
 } from "./math";
 import { OPINION, SPECIAL_TUNING, specialForPolitician, type SpecialDef } from "./specials";
+import { CTF, PICKUPS, botNeedsPickup, type PickupKind } from "./pickups";
+import { cameraPivotBlocked, resolveCameraCollision } from "./camera";
 import type {
   BotState,
   CameraPose,
+  CtfState,
+  MatchMode,
   PlayerState,
   PoliticianLoadout,
   SimulationInput,
@@ -56,10 +60,10 @@ import {
   MELEE,
   PRIMARY_WEAPON_IDS,
   RIFLE,
-  SCATTERGUN,
   TAPE,
   meleeSkinById,
   reloadCuesFor,
+  secondaryWeaponFor,
   weaponById,
   type WeaponDef,
   type WeaponId,
@@ -71,6 +75,21 @@ export const PLAYER_HEIGHT_STAND = 1.8;
 export const PLAYER_HEIGHT_CROUCH = 1.12;
 export const STEP_UP = 0.55;
 export const MATCH_START_SECONDS = 222;
+/** Run 2.8 health model: 100 shield over 100 health. */
+export const HEALTH_MAX = 100;
+export const SHIELD_MAX = 100;
+/** Seconds without taking damage before the shield starts to regenerate. */
+export const SHIELD_REGEN_DELAY = 5;
+/** Shield points restored per second once regeneration starts. */
+export const SHIELD_REGEN_RATE = 20;
+/** Health at or below which the low-health heartbeat and pulse warn the player. */
+export const LOW_HEALTH = 35;
+/** Head hitbox on a bot target: radius and feet-relative band above the body cylinder. */
+export const BOT_HEAD_RADIUS = 0.27;
+export const BOT_HEAD_BOTTOM = 1.5;
+export const BOT_HEAD_TOP = 1.85;
+/** Marksman headshots are an instant knockout: 200 damage = full 100 shield + 100 health. */
+export const MARKSMAN_HEADSHOT_DAMAGE = 200;
 const GRAVITY = -19.5;
 const JUMP_SPEED = 6.55;
 const WALK_SPEED = 5.1;
@@ -108,10 +127,9 @@ const BOT_REACT_TIME = 2.2;
 /** Deadpan bot lines when it watches the player's emote (original, parody only). */
 const BOT_REACT_LINES = ["Noted.", "Bold move.", "I'll allow it.", "Cute routine.", "Focus, candidate."] as const;
 
-// The camera stops for solids and for camera-only blockers (Maple Heights: HQ canopy columns;
-// Capitol Hill Plaza: stair slices). Player movement and weapon rays use sim.map.solids only.
-const CAMERA_RAY_PAD = 0.16; // gap kept between the camera and a blocker
-const BODY_HALF_WIDTH = 0.34; // operative body half-width for sight-line rays
+// Camera collision lives in camera.ts (shared with the renderer): a 0.24 m sphere sweep from
+// the shoulder pivot and from the operative's body edges against map.cameraBlockers. Player
+// movement and weapon rays use sim.map.solids only.
 const BODY_RADIUS = 0.42; // radius kept around the operative so the camera stays outside it
 
 export const EMPTY_INPUT: SimulationInput = {
@@ -139,6 +157,30 @@ export const EMPTY_INPUT: SimulationInput = {
 
 function makeCamera(): CameraPose {
   return { x: 0, y: 3, z: 0, dirX: 1, dirY: 0, dirZ: 0, fov: 78 };
+}
+
+/** Capture the Flag starts with both flags at home and zero captures. */
+function makeCtfState(map: GameMap, team: Team): CtfState {
+  const rival: Team = team === "red" ? "blue" : "red";
+  const flagAt = (side: Team) => {
+    const s = map.spawns[side];
+    return { state: "home" as const, carrier: null, x: s.x, y: s.y, z: s.z, returnTimer: 0 };
+  };
+  return {
+    active: true,
+    target: CTF.target,
+    captures: { red: 0, blue: 0 },
+    flags: { red: flagAt("red"), blue: flagAt("blue") },
+    home: {
+      red: { x: map.spawns.red.x, y: map.spawns.red.y, z: map.spawns.red.z },
+      blue: { x: map.spawns.blue.x, y: map.spawns.blue.y, z: map.spawns.blue.z },
+    },
+    eventSerial: 0,
+    eventText: "",
+    eventTimer: 0,
+    eventTeam: null,
+  };
+  void rival;
 }
 
 /** Publish one sound cue. The audio layer alone decides how it sounds. */
@@ -180,6 +222,10 @@ export function createSimulation(
   const opponent = getPolitician(firstRival.politicianId);
   const primaryId: WeaponId = PRIMARY_WEAPON_IDS.includes(loadout.primary) ? loadout.primary : RIFLE.id;
   const primaryDef = weaponById(primaryId);
+  // Run 2.8 secondary rule: slot 2 is always a different class than the primary.
+  const secondaryId = secondaryWeaponFor(primaryId);
+  const secondaryDef = weaponById(secondaryId);
+  const mode: MatchMode = loadout.mode === "ctf" && map.id === "maple-heights" ? "ctf" : "skirmish";
   const player: PlayerState = {
     x: spawn.x,
     y: spawn.y,
@@ -202,14 +248,20 @@ export function createSimulation(
     sprinting: false,
     aiming: false,
     speed: 0,
-    hp: 100,
+    hp: HEALTH_MAX,
+    shield: SHIELD_MAX,
+    shieldRegenTimer: 0,
+    shieldCrackTimer: 0,
+    crackSerial: 0,
+    heartbeatTimer: 0,
     weaponSlot: 0,
     primaryWeapon: primaryId,
     slot1Weapon: primaryId,
+    secondaryWeapon: secondaryId,
     savedPrimaryAmmo: primaryDef.magSize,
     savedPrimaryReserve: primaryDef.reserveStart,
-    ammo: [primaryDef.magSize, SCATTERGUN.magSize],
-    reserve: [primaryDef.reserveStart, SCATTERGUN.reserveStart],
+    ammo: [primaryDef.magSize, secondaryDef.magSize],
+    reserve: [primaryDef.reserveStart, secondaryDef.reserveStart],
     meleeSkin: loadout.melee ?? "letter-opener",
     meleeTimer: 0,
     meleeCooldown: 0,
@@ -254,6 +306,18 @@ export function createSimulation(
     time: 0,
     matchTimer: MATCH_START_SECONDS,
     map,
+    mode,
+    pickups: map.pickups.map((spot, index) => ({
+      id: index,
+      kind: spot.kind,
+      x: spot.x,
+      y: spot.y ?? 0,
+      z: spot.z,
+      active: true,
+      respawnTimer: 0,
+    })),
+    ctf: mode === "ctf" ? makeCtfState(map, team) : null,
+    stats: { shotsFired: 0, shotsHit: 0, headshots: 0, damageDealt: 0, deaths: 0, cashPickups: 0 },
     team,
     politicianId: loadout.politician.id,
     classId: loadout.classId,
@@ -361,9 +425,29 @@ export function setBaseFov(sim: SimulationState, fov: number): void {
   sim.baseFov = clamp(fov, 60, 110);
 }
 
-/** Weapon held in a slot: slot 1 carries the loadout primary or the power weapon, slot 2 the Wave Scattergun. */
+/**
+ * Weapon held in a slot: slot 1 carries the loadout primary or the power weapon, slot 2 the
+ * secondary from the Run 2.8 rule (a different class than the primary: Scattergun primary →
+ * Talking Point Rifle; any other primary → Wave Scattergun).
+ */
 export function slotWeaponId(p: PlayerState, slot: 0 | 1): WeaponId {
-  return slot === 0 ? p.slot1Weapon : "scattergun";
+  return slot === 0 ? p.slot1Weapon : p.secondaryWeapon;
+}
+
+/** True while the player carries the enemy flag in Capture the Flag (speed penalty applies). */
+export function playerCarryingFlag(sim: SimulationState): boolean {
+  if (!sim.ctf) return false;
+  const enemy: Team = sim.team === "red" ? "blue" : "red";
+  const flag = sim.ctf.flags[enemy];
+  return flag.state === "carried" && flag.carrier === "player";
+}
+
+/** True while this bot carries the enemy flag. */
+export function botCarryingFlag(sim: SimulationState, bot: BotState): boolean {
+  if (!sim.ctf) return false;
+  const enemy: Team = bot.team === "red" ? "blue" : "red";
+  const flag = sim.ctf.flags[enemy];
+  return flag.state === "carried" && flag.carrier === bot.id;
 }
 
 export function currentWeapon(sim: SimulationState): WeaponDef {
@@ -411,12 +495,22 @@ export function stepSimulation(
   if (sim.matchOver) return;
   if (sim.botEmoteCooldown > 0) sim.botEmoteCooldown = Math.max(0, sim.botEmoteCooldown - dt);
 
-  // Match clock: first to SCORE_TARGET electoral votes, or the leader when time runs out; a tie goes to sudden death.
+  // Match clock: Skirmish is first to SCORE_TARGET electoral votes; Capture the Flag is first
+  // to CTF.target captures. At 0:00 the leader wins; a tie goes to sudden death.
   if (sim.matchTimer > 0) {
     sim.matchTimer = Math.max(0, sim.matchTimer - dt);
     if (sim.matchTimer <= 0 && !sim.suddenDeath) {
       const rival = sim.botTeam;
-      if (sim.score[sim.team] > sim.score[rival]) endMatch(sim, sim.team);
+      if (sim.mode === "ctf" && sim.ctf) {
+        const mine = sim.ctf.captures[sim.team];
+        const theirs = sim.ctf.captures[rival];
+        if (mine > theirs) endMatch(sim, sim.team);
+        else if (theirs > mine) endMatch(sim, rival);
+        else {
+          sim.suddenDeath = true;
+          cue(sim, "crowdGasp");
+        }
+      } else if (sim.score[sim.team] > sim.score[rival]) endMatch(sim, sim.team);
       else if (sim.score[rival] > sim.score[sim.team]) endMatch(sim, rival);
       else {
         sim.suddenDeath = true;
@@ -429,6 +523,7 @@ export function stepSimulation(
   // Knocked-out player: the camera holds at HQ while the respawn timer runs and the squads play on.
   if (p.dead) {
     if (p.hurtTimer > 0) p.hurtTimer = Math.max(0, p.hurtTimer - dt);
+    if (p.shieldCrackTimer > 0) p.shieldCrackTimer = Math.max(0, p.shieldCrackTimer - dt);
     p.respawnTimer -= dt;
     p.vx = 0;
     p.vz = 0;
@@ -441,11 +536,32 @@ export function stepSimulation(
     updateTapeZones(sim, dt);
     updateDummies(sim, dt);
     stepBots(sim, dt, makeBotCtx(sim));
+    updatePickups(sim, dt);
+    updateCtf(sim, dt);
     if (p.dead && p.respawnTimer <= 0) respawnPlayer(sim);
     return;
   }
   if (p.spawnProtect > 0) p.spawnProtect = Math.max(0, p.spawnProtect - dt);
   if (p.hurtTimer > 0) p.hurtTimer = Math.max(0, p.hurtTimer - dt);
+  if (p.shieldCrackTimer > 0) p.shieldCrackTimer = Math.max(0, p.shieldCrackTimer - dt);
+
+  // Run 2.8 shield: regenerates SHIELD_REGEN_DELAY seconds after the last hit.
+  if (p.shieldRegenTimer > 0) {
+    p.shieldRegenTimer = Math.max(0, p.shieldRegenTimer - dt);
+    if (p.shieldRegenTimer === 0 && p.shield < SHIELD_MAX) cue(sim, "shieldRegen");
+  } else if (p.shield < SHIELD_MAX) {
+    p.shield = Math.min(SHIELD_MAX, p.shield + SHIELD_REGEN_RATE * dt);
+  }
+  // Low-health heartbeat: a pulsing cue that speeds up as Approval drops.
+  if (p.hp > 0 && p.hp <= LOW_HEALTH) {
+    p.heartbeatTimer -= dt;
+    if (p.heartbeatTimer <= 0) {
+      cue(sim, "heartbeat");
+      p.heartbeatTimer = 0.5 + 0.5 * Math.max(0, p.hp / LOW_HEALTH);
+    }
+  } else {
+    p.heartbeatTimer = 0;
+  }
 
   // Look. First-person ADS slows the view (the scope more) so the sight picture stays steady;
   // third-person aiming is unchanged. The gate matches the aim state below: a held RMB does not
@@ -635,6 +751,8 @@ export function stepSimulation(
         : p.sprinting
           ? SPRINT_SPEED
           : WALK_SPEED;
+    // Capture the Flag: carrying the enemy flag slows the carrier down (player and bots alike).
+    if (sim.ctf && playerCarryingFlag(sim)) maxSpeed *= CTF.carrierSpeedMult;
     // Character specials: Amtrak Joel dash speed, The Rally King aura speed for the caster.
     if (p.specialTimer > 0) {
       const kind = specialForPolitician(sim.politicianId).kind;
@@ -842,22 +960,8 @@ export function stepSimulation(
   updateTapeZones(sim, dt);
   updateDummies(sim, dt);
   stepBots(sim, dt, makeBotCtx(sim));
-}
-
-function cameraPivotBlocked(sim: SimulationState, x: number, y: number, z: number): boolean {
-  for (const s of sim.map.cameraBlockers) {
-    if (
-      x > s.minX - 0.18 &&
-      x < s.maxX + 0.18 &&
-      z > s.minZ - 0.18 &&
-      z < s.maxZ + 0.18 &&
-      y > s.minY - 0.05 &&
-      y < s.maxY + 0.2
-    ) {
-      return true;
-    }
-  }
-  return false;
+  updatePickups(sim, dt);
+  updateCtf(sim, dt);
 }
 
 function updateCamera(sim: SimulationState, dt: number, snap: boolean): void {
@@ -881,7 +985,7 @@ function updateCamera(sim: SimulationState, dt: number, snap: boolean): void {
   let shoulder = 0;
   for (const scale of [1, 0.65, 0.3, 0]) {
     const candidate = desiredShoulder * scale;
-    if (!cameraPivotBlocked(sim, p.x + rx * candidate, pivotY, p.z + rz * candidate)) {
+    if (!cameraPivotBlocked(sim.map, p.x + rx * candidate, pivotY, p.z + rz * candidate)) {
       shoulder = candidate;
       break;
     }
@@ -898,52 +1002,31 @@ function updateCamera(sim: SimulationState, dt: number, snap: boolean): void {
   const pivotX = p.x + rx * shoulder;
   const pivotZ = p.z + rz * shoulder;
 
-  let nearest = rawDist;
-  for (const s of sim.map.cameraBlockers) {
-    const t = rayAABB(pivotX, pivotY, pivotZ, -dirX, -dirY, -dirZ, s, nearest);
-    if (t < nearest) nearest = t;
-  }
-  // Do not let an upward look push the camera through the ground.
-  if (dirY > 0.001) {
-    const groundHit = (pivotY - 0.3) / (dirY * rawDist);
-    if (groundHit < 1) nearest = Math.min(nearest, rawDist * Math.max(0.12, groundHit));
-  }
   // Floor keeps the camera outside a 0.42 m body radius around the player. A shoulder
   // offset of 0.42 m or more clears the body, so the camera may then collapse onto the
   // pivot instead of stopping inside a blocker right behind it.
   const minDist =
     shoulder >= BODY_RADIUS ? 0.05 : Math.sqrt(BODY_RADIUS * BODY_RADIUS - shoulder * shoulder);
-  let allowed = Math.max(minDist, nearest - CAMERA_RAY_PAD);
-  // The pivot ray clears the right shoulder only. Also trace from the operative's
-  // centre and both body edges to the camera: a thin column (or any blocker) on one
-  // of those sight lines pulls the camera in front of it. Repeat because a shorter
-  // distance changes the sight lines.
-  for (let pass = 0; pass < 3; pass++) {
-    const d = Math.min(rawDist, allowed);
-    const cx = pivotX - dirX * d;
-    const cy = pivotY - dirY * d;
-    const cz = pivotZ - dirZ * d;
-    let cut = allowed;
-    for (const lateral of [-BODY_HALF_WIDTH, 0, BODY_HALF_WIDTH]) {
-      const qx = p.x + rx * lateral;
-      const qz = p.z + rz * lateral;
-      const vx = cx - qx;
-      const vy = cy - pivotY;
-      const vz = cz - qz;
-      const len = Math.hypot(vx, vy, vz);
-      if (len < 1e-4) continue;
-      for (const s of sim.map.cameraBlockers) {
-        const t = rayAABB(qx, pivotY, qz, vx / len, vy / len, vz / len, s, len);
-        if (t >= len) continue;
-        // Axial distance to the hit (lateral offsets do not change it), less the pad.
-        cut = Math.min(cut, Math.max(minDist, (t * d) / len - CAMERA_RAY_PAD));
-      }
-    }
-    if (cut >= allowed - 1e-4) break;
-    allowed = cut;
-  }
+  // Run 2.8: a 0.24 m camera sphere sweeps from the pivot and from the operative's body
+  // edges (shared solver, camera.ts). The camera pulls in on the same step a blocker cuts it
+  // and eases back out, so running or sliding into a wall can never leave the lens behind it.
+  const hit = resolveCameraCollision(
+    sim.map,
+    pivotX,
+    pivotY,
+    pivotZ,
+    dirX,
+    dirY,
+    dirZ,
+    rawDist,
+    minDist,
+    p.x,
+    p.z,
+    p.y,
+  );
+  const allowed = hit.dist;
   if (snap) {
-    p.cameraDist = Math.min(rawDist, allowed);
+    p.cameraDist = allowed;
   } else if (allowed < p.cameraDist) {
     p.cameraDist = allowed;
   } else {
@@ -1125,6 +1208,8 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
     weapon: weapon.id,
   });
 
+  sim.stats.shotsFired += 1;
+
   // Lobbed projectiles (Red Tape glob, Pork Barrel) skip the hitscan path.
   if (weapon.projectile !== "none") {
     launchProjectile(sim, weapon, muzzleX, muzzleY, muzzleZ, vdx, vdy, vdz);
@@ -1151,6 +1236,8 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
     dummy: BotState;
     damage: number;
     pellets: number;
+    /** Run 2.8: at least one pellet struck the head hitbox (x2, or 200 for the Marksman). */
+    headshot: boolean;
     dirX: number;
     dirZ: number;
   };
@@ -1180,10 +1267,12 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
     }
 
     let hitDummy: BotState | null = null;
+    let hitHead = false;
     let dummyT = bestT;
     for (const d of sim.bots) {
       if (!d.active || d.team === sim.team) continue;
-      const t = rayCylinder(
+      const prevT = dummyT;
+      const bodyT = rayCylinder(
         aimX,
         aimY,
         aimZ,
@@ -1195,11 +1284,28 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
         BOT_HIT_RADIUS,
         d.anchorY + BOT_HIT_BOTTOM,
         d.anchorY + BOT_HIT_TOP,
-        dummyT,
+        prevT,
       );
-      if (t < dummyT) {
+      // Run 2.8 head hitbox: the narrower cylinder at the top of the body (1.50-1.85 m).
+      const headT = rayCylinder(
+        aimX,
+        aimY,
+        aimZ,
+        dx,
+        dy,
+        dz,
+        d.anchorX,
+        d.anchorZ,
+        BOT_HEAD_RADIUS,
+        d.anchorY + BOT_HEAD_BOTTOM,
+        d.anchorY + BOT_HEAD_TOP,
+        prevT,
+      );
+      const t = Math.min(bodyT, headT);
+      if (t < prevT) {
         dummyT = t;
         hitDummy = d;
+        hitHead = Number.isFinite(headT);
       }
     }
 
@@ -1224,11 +1330,15 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
         0,
         1,
       );
-      const damage = weapon.damage * lerp(1, weapon.minDamageMult, falloffT);
+      let damage = weapon.damage * lerp(1, weapon.minDamageMult, falloffT);
+      // Headshots: Marksman = 200 damage (instant knockout through 100 shield + 100 health);
+      // every other gun doubles the pellet damage.
+      if (hitHead) damage = weapon.id === "marksman" ? MARKSMAN_HEADSHOT_DAMAGE : damage * 2;
       const existing = aggregates.get(hitDummy.id);
       if (existing) {
         existing.damage += damage;
         existing.pellets += 1;
+        existing.headshot = existing.headshot || hitHead;
         existing.dirX += dx / horiz;
         existing.dirZ += dz / horiz;
       } else {
@@ -1236,6 +1346,7 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
           dummy: hitDummy,
           damage,
           pellets: 1,
+          headshot: hitHead,
           dirX: dx / horiz,
           dirZ: dz / horiz,
         });
@@ -1249,18 +1360,23 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
   let hitAny = false;
   let knockoutAny = false;
 
+  let headshotAny = false;
   for (const agg of aggregates.values()) {
     const len = Math.hypot(agg.dirX, agg.dirZ) || 1;
     const push = weapon.knockback * agg.pellets * 3.0;
     const ko = damageDummy(sim, agg.dummy, agg.damage, agg.dirX / len, agg.dirZ / len, push, weapon.burstCount, {
       mark: true,
+      headshot: agg.headshot,
     });
     hitAny = true;
     if (ko) knockoutAny = true;
+    if (agg.headshot) headshotAny = true;
   }
 
   if (hitAny) {
-    sim.events.push({ type: "hitmarker", kind: knockoutAny ? "knockout" : "hit" });
+    sim.stats.shotsHit += 1;
+    if (headshotAny) sim.stats.headshots += 1;
+    sim.events.push({ type: "hitmarker", kind: knockoutAny ? "knockout" : "hit", headshot: headshotAny });
     cue(sim, "confettiPop", undefined, undefined, knockoutAny ? 1.5 : 1);
   }
 }
@@ -1291,9 +1407,15 @@ function endMatch(sim: SimulationState, winner: Team): void {
 }
 
 /** Knockout bookkeeping: rotating feed line, rotating banner gag and their sound cues. */
-function registerKnockout(sim: SimulationState, team: Team, line: string, flair: string | null = null): void {
+function registerKnockout(
+  sim: SimulationState,
+  team: Team,
+  line: string,
+  flair: string | null = null,
+  headshot = false,
+): void {
   sim.knockoutCount++;
-  sim.feed.unshift({ id: sim.knockoutCount, line, team, flair });
+  sim.feed.unshift({ id: sim.knockoutCount, line, team, flair, ...(headshot ? { headshot: true } : {}) });
   if (sim.feed.length > 3) sim.feed.pop();
   sim.bannerSerial++;
   const kind = KNOCKOUT_BANNER_KINDS[(sim.knockoutCount - 1) % KNOCKOUT_BANNER_KINDS.length];
@@ -1378,14 +1500,26 @@ function allyCelebration(sim: SimulationState, chance: number): void {
 }
 
 /** Add a knockout to the team score (KNOCKOUT_VOTES each) and end the match at 270. */
-function creditKnockout(sim: SimulationState, credit: KnockoutCredit, victim: string, lineOverride?: string): void {
+function creditKnockout(
+  sim: SimulationState,
+  credit: KnockoutCredit,
+  victim: string,
+  lineOverride?: string,
+  headshot = false,
+): void {
   sim.score[credit.team] += KNOCKOUT_VOTES;
-  registerKnockout(sim, credit.team, lineOverride ?? `${credit.name} \u25b8 ${victim}`, credit.flair);
+  registerKnockout(sim, credit.team, lineOverride ?? `${credit.name} \u25b8 ${victim}`, credit.flair, headshot);
   if (credit.byPlayer) sim.playerKos += 1;
   // Bots occasionally emote after a knockout: the scorer if a bot, else one allied bot.
   if (credit.bot) tryBotEmote(sim, credit.bot, BOT_KO_EMOTE_CHANCE);
   else if (credit.byPlayer) allyCelebration(sim, BOT_KO_EMOTE_CHANCE * 0.6);
-  if (sim.score[credit.team] >= sim.targetScore || sim.suddenDeath) endMatch(sim, credit.team);
+  // Skirmish ends at 270 electoral votes. Capture the Flag is decided by captures; a knockout
+  // only ends a CTF match once the clock has expired into sudden death.
+  if (sim.mode === "ctf") {
+    if (sim.suddenDeath) endMatch(sim, credit.team);
+  } else if (sim.score[credit.team] >= sim.targetScore || sim.suddenDeath) {
+    endMatch(sim, credit.team);
+  }
 }
 
 /**
@@ -1393,7 +1527,14 @@ function creditKnockout(sim: SimulationState, credit: KnockoutCredit, victim: st
  * and the TRUE ding rings). Otherwise Approval drops, the HUD shows where the shot came from, a
  * hit sound plays, and at 0 the player is knocked out for RESPAWN_TIME seconds.
  */
-function damagePlayer(sim: SimulationState, damage: number, fromX: number, fromZ: number, shooter: BotState | null = null): void {
+function damagePlayer(
+  sim: SimulationState,
+  damage: number,
+  fromX: number,
+  fromZ: number,
+  shooter: BotState | null = null,
+  opts: { headshot?: boolean } = {},
+): void {
   const p = sim.player;
   if (p.dead || sim.matchOver || p.spawnProtect > 0) return;
   // Fact-Check Shield: every hit is absorbed while the bubble is up. No HP loss, no hurt cue.
@@ -1402,15 +1543,45 @@ function damagePlayer(sim: SimulationState, damage: number, fromX: number, fromZ
     cue(sim, "shieldOn");
     return;
   }
-  p.hp -= damage;
+  // Run 2.8 health model: shield absorbs first, then health. Every hit restarts the 5 s
+  // shield regeneration delay and shows the directional indicator + red vignette.
+  let remaining = Math.max(0, damage);
+  let shieldDmg = 0;
+  let healthDmg = 0;
+  if (p.shield > 0) {
+    shieldDmg = Math.min(p.shield, remaining);
+    p.shield -= shieldDmg;
+    remaining -= shieldDmg;
+    if (p.shield <= 1e-6) {
+      p.shield = 0;
+      p.shieldCrackTimer = 1.6;
+      p.crackSerial += 1;
+      cue(sim, "shieldBreak");
+    } else {
+      cue(sim, "shieldHit");
+    }
+  }
+  if (remaining > 0) {
+    healthDmg = Math.min(p.hp, remaining);
+    p.hp = Math.max(0, p.hp - remaining);
+    cue(sim, "hurt");
+  }
+  p.shieldRegenTimer = SHIELD_REGEN_DELAY;
   const dx = fromX - p.x;
   const dz = fromZ - p.z;
   const len = Math.hypot(dx, dz) || 1;
   p.hurtDirX = dx / len;
   p.hurtDirZ = dz / len;
   p.hurtTimer = 1.15;
-  cue(sim, "hurt");
-  if (p.hp > 0) return;
+  const fatal = p.hp <= 0;
+  sim.events.push({
+    type: "damage",
+    shield: shieldDmg,
+    health: healthDmg,
+    headshot: opts.headshot === true,
+    fatal,
+  });
+  if (!fatal) return;
 
   p.hp = 0;
   p.dead = true;
@@ -1425,10 +1596,13 @@ function damagePlayer(sim: SimulationState, damage: number, fromX: number, fromZ
   p.reloading = false;
   p.reloadTimer = 0;
   p.spawnProtect = 0;
+  p.heartbeatTimer = 0;
+  sim.stats.deaths += 1;
+  if (opts.headshot) cue(sim, "headshotDing");
   const credit: KnockoutCredit = shooter
     ? botCredit(shooter)
     : { team: sim.botTeam, name: botLastName(sim), flair: null, byPlayer: false, bot: null };
-  creditKnockout(sim, credit, playerLastName(sim));
+  creditKnockout(sim, credit, playerLastName(sim), undefined, opts.headshot === true);
 }
 
 /** Put the player back on their HQ pad with full approval, ammo and a short spawn shield. */
@@ -1438,7 +1612,11 @@ function respawnPlayer(sim: SimulationState): void {
   p.dead = false;
   p.respawnTimer = 0;
   p.spawnProtect = 1.5;
-  p.hp = 100;
+  p.hp = HEALTH_MAX;
+  p.shield = SHIELD_MAX;
+  p.shieldRegenTimer = 0;
+  p.shieldCrackTimer = 0;
+  p.heartbeatTimer = 0;
   p.x = spawn.x;
   p.y = spawn.y;
   p.z = spawn.z;
@@ -1462,8 +1640,9 @@ function respawnPlayer(sim: SimulationState): void {
   p.savedPrimaryAmmo = primary.magSize;
   p.savedPrimaryReserve = primary.reserveStart;
   p.weaponSlot = 0;
-  p.ammo = [primary.magSize, SCATTERGUN.magSize];
-  p.reserve = [primary.reserveStart, SCATTERGUN.reserveStart];
+  const secondary = weaponById(p.secondaryWeapon);
+  p.ammo = [primary.magSize, secondary.magSize];
+  p.reserve = [primary.reserveStart, secondary.reserveStart];
   p.reloading = false;
   p.reloadTimer = 0;
   p.reloadCuesSent = 0;
@@ -1511,14 +1690,16 @@ function makeBotCtx(sim: SimulationState): BotContext {
   return {
     rand: () => rand(sim),
     cue: (name, x, z, value) => cue(sim, name, x, z, value),
-    damagePlayer: (damage, fromX, fromZ, shooter) => damagePlayer(sim, damage, fromX, fromZ, shooter),
-    damageBot: (shooter, victimId, damage, dirX, dirZ, weapon) => {
+    damagePlayer: (damage, fromX, fromZ, shooter, opts) =>
+      damagePlayer(sim, damage, fromX, fromZ, shooter, opts),
+    damageBot: (shooter, victimId, damage, dirX, dirZ, weapon, opts) => {
       const victim = sim.bots[victimId];
       if (!victim || !victim.active) return;
       damageDummy(sim, victim, damage, dirX, dirZ, weapon.knockback * 3, 8, {
         credit: botCredit(shooter),
         opinion: false,
         burstDy: 0.35,
+        headshot: opts?.headshot === true,
       });
     },
   };
@@ -1536,14 +1717,36 @@ function damageDummy(
   dirZ: number,
   push: number,
   burstCount: number,
-  opts: { feedLine?: string; burstDy?: number; mark?: boolean; opinion?: boolean; credit?: KnockoutCredit } = {},
+  opts: {
+    feedLine?: string;
+    burstDy?: number;
+    mark?: boolean;
+    opinion?: boolean;
+    credit?: KnockoutCredit;
+    headshot?: boolean;
+  } = {},
 ): boolean {
   const len = Math.hypot(dirX, dirZ) || 1;
   const ux = dirX / len;
   const uz = dirZ / len;
   d.recoilVX = clamp(d.recoilVX + ux * push, -12, 12);
   d.recoilVZ = clamp(d.recoilVZ + uz * push, -12, 12);
-  d.hp -= damage;
+  // Run 2.8 health model: the bot's shield absorbs first, then health. The shield regenerates
+  // after 5 s without damage (updateDummies). The player's damage stat counts effective damage.
+  const effective = Math.min(damage, d.shield + d.hp);
+  let remaining = Math.max(0, damage);
+  if (d.shield > 0) {
+    const absorb = Math.min(d.shield, remaining);
+    d.shield -= absorb;
+    remaining -= absorb;
+    if (d.shield <= 1e-6) {
+      d.shield = 0;
+      cue(sim, "shieldBreak", d.x, d.z);
+    }
+  }
+  if (remaining > 0) d.hp -= remaining;
+  d.shieldRegenTimer = SHIELD_REGEN_DELAY;
+  if (!opts.credit) sim.stats.damageDealt += effective;
   d.flashTimer = 0.1;
   // A bot taking a hit drops any celebration emote at once.
   const victim = d;
@@ -1568,7 +1771,8 @@ function damageDummy(
       // Economy: a knockout landed while one of the player's meme effects runs is a meme knockout.
       if (memeActive(sim)) sim.memeKos += 1;
     }
-    creditKnockout(sim, credit, victimName(d), opts.feedLine);
+    creditKnockout(sim, credit, victimName(d), opts.feedLine, opts.headshot === true);
+    if (opts.headshot) cue(sim, "headshotDing");
   } else if (!opts.credit) {
     // Shot by the player: the bot turns toward the player and hunts, even from outside the view cone.
     onBotDamaged(sim, d);
@@ -1597,6 +1801,11 @@ function updateDummies(sim: SimulationState, dt: number): void {
     if (d.slowTimer > 0) d.slowTimer = Math.max(0, d.slowTimer - dt);
     if (d.markTimer > 0) d.markTimer = Math.max(0, d.markTimer - dt);
     if (d.bumpTimer > 0) d.bumpTimer = Math.max(0, d.bumpTimer - dt);
+    // Run 2.8 bot shield: regenerates 5 s after the last hit.
+    if (d.active) {
+      if (d.shieldRegenTimer > 0) d.shieldRegenTimer = Math.max(0, d.shieldRegenTimer - dt);
+      else if (d.shield < SHIELD_MAX) d.shield = Math.min(SHIELD_MAX, d.shield + SHIELD_REGEN_RATE * dt);
+    }
 
     if (!d.active) {
       d.respawnTimer -= dt;
@@ -1630,6 +1839,253 @@ function updateDummies(sim: SimulationState, dt: number): void {
     if (Math.abs(d.recoilZ) < 1e-4 && Math.abs(d.recoilVZ) < 1e-3) {
       d.recoilZ = 0;
       d.recoilVZ = 0;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Run 2.8 map pickups (health +50, shield +50, ammo, Campaign Cash drops)
+// ---------------------------------------------------------------------------
+
+const PICKUP_SFX: Record<PickupKind, SfxName> = {
+  health: "pickupHealth",
+  shield: "pickupShield",
+  ammo: "pickupAmmo",
+  cash: "pickupCash",
+};
+
+/**
+ * One pickup collected by the player or a bot. Returns false when the collector would waste it
+ * (full health, full shield, full reserves); cash is always collected (the player only).
+ */
+function collectPickup(sim: SimulationState, pk: SimulationState["pickups"][number], who: "player" | BotState): boolean {
+  if (who === "player") {
+    const p = sim.player;
+    if (pk.kind === "health") {
+      if (p.hp >= HEALTH_MAX - 0.01) return false;
+      p.hp = Math.min(HEALTH_MAX, p.hp + PICKUPS.health);
+    } else if (pk.kind === "shield") {
+      if (p.shield >= SHIELD_MAX - 0.01) return false;
+      p.shield = Math.min(SHIELD_MAX, p.shield + PICKUPS.shield);
+    } else if (pk.kind === "ammo") {
+      const w0 = weaponById(slotWeaponId(p, 0));
+      const w1 = weaponById(slotWeaponId(p, 1));
+      const cap0 = w0.reserveStart * PICKUPS.reserveCapMult;
+      const cap1 = w1.reserveStart * PICKUPS.reserveCapMult;
+      if (p.reserve[0] >= cap0 && p.reserve[1] >= cap1) return false;
+      p.reserve[0] = Math.min(cap0, p.reserve[0] + w0.magSize * PICKUPS.ammoMags);
+      p.reserve[1] = Math.min(cap1, p.reserve[1] + w1.magSize * PICKUPS.ammoMags);
+    } else {
+      sim.stats.cashPickups += 1;
+    }
+    cue(sim, PICKUP_SFX[pk.kind], pk.x, pk.z);
+    return true;
+  }
+  const bot = who;
+  const mag = weaponById(bot.weaponId).magSize;
+  if (!botNeedsPickup(pk.kind, bot.hp, bot.shield, bot.ammo, bot.reserve, mag)) return false;
+  if (pk.kind === "health") bot.hp = Math.min(bot.maxHp, bot.hp + PICKUPS.health);
+  else if (pk.kind === "shield") bot.shield = Math.min(SHIELD_MAX, bot.shield + PICKUPS.shield);
+  else if (pk.kind === "ammo") bot.reserve += mag * PICKUPS.ammoMags;
+  cue(sim, PICKUP_SFX[pk.kind], pk.x, pk.z);
+  return true;
+}
+
+/** Rotating pickup respawn timers and collection by the player and by bots. */
+function updatePickups(sim: SimulationState, dt: number): void {
+  const p = sim.player;
+  for (const pk of sim.pickups) {
+    if (!pk.active) {
+      pk.respawnTimer -= dt;
+      if (pk.respawnTimer <= 0) {
+        pk.active = true;
+        pk.respawnTimer = 0;
+        cue(sim, "padSpawn", pk.x, pk.z);
+      }
+      continue;
+    }
+    if (
+      !p.dead &&
+      Math.abs(p.y - pk.y) <= PICKUPS.height &&
+      Math.hypot(p.x - pk.x, p.z - pk.z) <= PICKUPS.radius &&
+      collectPickup(sim, pk, "player")
+    ) {
+      pk.active = false;
+      pk.respawnTimer = PICKUPS.respawn;
+      continue;
+    }
+    for (const bot of sim.bots) {
+      if (!bot.active) continue;
+      if (Math.abs(bot.y - pk.y) > PICKUPS.height) continue;
+      if (Math.hypot(bot.x - pk.x, bot.z - pk.z) > PICKUPS.botRadius) continue;
+      if (collectPickup(sim, pk, bot)) {
+        pk.active = false;
+        pk.respawnTimer = PICKUPS.respawn;
+        break;
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Run 2.8 Capture the Flag (Maple Heights)
+// ---------------------------------------------------------------------------
+
+function teamWord(team: Team): string {
+  return team === "red" ? "Red" : "Blue";
+}
+
+function ctfEvent(sim: SimulationState, text: string, team: Team): void {
+  const ctf = sim.ctf;
+  if (!ctf) return;
+  ctf.eventSerial += 1;
+  ctf.eventText = text;
+  ctf.eventTimer = CTF.eventTime;
+  ctf.eventTeam = team;
+}
+
+/**
+ * Capture the Flag tick (runs after movement and bots every step, including while the player
+ * is knocked out): carried flags follow their carrier and score at the carrier's HQ; dropped
+ * flags count down their return timer and can be returned early by their own team; an enemy
+ * walking over a home or dropped flag takes it. First team to CTF.target captures wins.
+ */
+function updateCtf(sim: SimulationState, dt: number): void {
+  const ctf = sim.ctf;
+  if (!ctf || !ctf.active) return;
+  if (ctf.eventTimer > 0) ctf.eventTimer = Math.max(0, ctf.eventTimer - dt);
+  if (sim.matchOver) return;
+  const p = sim.player;
+  const teams: Team[] = ["red", "blue"];
+  for (const owner of teams) {
+    const flag = ctf.flags[owner];
+    const enemy: Team = owner === "red" ? "blue" : "red";
+
+    if (flag.state === "carried") {
+      // Find the carrier; a knocked-out or missing carrier drops the flag where it fell.
+      let bx = flag.x;
+      let by = flag.y;
+      let bz = flag.z;
+      let alive = false;
+      if (flag.carrier === "player") {
+        bx = p.x;
+        by = p.y;
+        bz = p.z;
+        alive = sim.team === enemy && !p.dead;
+      } else if (typeof flag.carrier === "number") {
+        const bot = sim.bots[flag.carrier];
+        if (bot) {
+          bx = bot.x;
+          by = bot.y;
+          bz = bot.z;
+          alive = bot.active && bot.team === enemy;
+        }
+      }
+      if (!alive) {
+        flag.state = "dropped";
+        flag.carrier = null;
+        flag.returnTimer = CTF.returnTime;
+        flag.x = bx;
+        flag.y = by;
+        flag.z = bz;
+        ctfEvent(sim, `${teamWord(owner)} flag dropped — returns in ${CTF.returnTime}s`, enemy);
+        cue(sim, "flagDrop", bx, bz);
+        continue;
+      }
+      flag.x = bx;
+      flag.y = by;
+      flag.z = bz;
+      // Score when the carrier reaches their own HQ.
+      const home = ctf.home[enemy];
+      if (Math.hypot(bx - home.x, bz - home.z) <= CTF.hqRadius && Math.abs(by - home.y) < 3) {
+        ctf.captures[enemy] += 1;
+        const hs = ctf.home[owner];
+        flag.state = "home";
+        flag.carrier = null;
+        flag.returnTimer = 0;
+        flag.x = hs.x;
+        flag.y = hs.y;
+        flag.z = hs.z;
+        ctfEvent(sim, `${teamWord(enemy)} captured the ${teamWord(owner)} flag! (${ctf.captures[enemy]}/${ctf.target})`, enemy);
+        cue(sim, "flagScore", home.x, home.z);
+        if (ctf.captures[enemy] >= ctf.target || sim.suddenDeath) {
+          endMatch(sim, enemy);
+          return;
+        }
+      }
+      continue;
+    }
+
+    if (flag.state === "dropped") {
+      flag.returnTimer -= dt;
+      if (flag.returnTimer <= 0) {
+        const hs = ctf.home[owner];
+        flag.state = "home";
+        flag.x = hs.x;
+        flag.y = hs.y;
+        flag.z = hs.z;
+        flag.returnTimer = 0;
+        ctfEvent(sim, `${teamWord(owner)} flag returned to base`, owner);
+        cue(sim, "flagReturn", hs.x, hs.z);
+        continue;
+      }
+      // The owner team touches its dropped flag to return it at once.
+      const ownTouchPlayer =
+        sim.team === owner &&
+        !p.dead &&
+        Math.abs(p.y - flag.y) <= PICKUPS.height &&
+        Math.hypot(p.x - flag.x, p.z - flag.z) <= CTF.pickupRadius;
+      const ownTouchBot = ownTouchPlayer
+        ? null
+        : sim.bots.find(
+            (bot) =>
+              bot.active &&
+              bot.team === owner &&
+              Math.abs(bot.y - flag.y) <= PICKUPS.height &&
+              Math.hypot(bot.x - flag.x, bot.z - flag.z) <= CTF.pickupRadius,
+          ) ?? null;
+      if (ownTouchPlayer || ownTouchBot) {
+        const hs = ctf.home[owner];
+        const tx = ownTouchPlayer ? p.x : ownTouchBot!.x;
+        const tz = ownTouchPlayer ? p.z : ownTouchBot!.z;
+        flag.state = "home";
+        flag.x = hs.x;
+        flag.y = hs.y;
+        flag.z = hs.z;
+        flag.returnTimer = 0;
+        ctfEvent(sim, `${teamWord(owner)} flag returned to base`, owner);
+        cue(sim, "flagReturn", tx, tz);
+        continue;
+      }
+    }
+
+    // An enemy picks up a home or dropped flag.
+    if (
+      sim.team === enemy &&
+      !p.dead &&
+      Math.abs(p.y - flag.y) <= PICKUPS.height &&
+      Math.hypot(p.x - flag.x, p.z - flag.z) <= CTF.pickupRadius
+    ) {
+      flag.state = "carried";
+      flag.carrier = "player";
+      flag.returnTimer = 0;
+      ctfEvent(sim, `You took the ${teamWord(owner)} flag — run it home!`, enemy);
+      cue(sim, "flagPickup", flag.x, flag.z);
+      continue;
+    }
+    const taker = sim.bots.find(
+      (bot) =>
+        bot.active &&
+        bot.team === enemy &&
+        Math.abs(bot.y - flag.y) <= PICKUPS.height &&
+        Math.hypot(bot.x - flag.x, bot.z - flag.z) <= CTF.pickupRadius,
+    );
+    if (taker) {
+      flag.state = "carried";
+      flag.carrier = taker.id;
+      flag.returnTimer = 0;
+      ctfEvent(sim, `${teamWord(enemy)} took the ${teamWord(owner)} flag`, enemy);
+      cue(sim, "flagPickup", flag.x, flag.z);
     }
   }
 }

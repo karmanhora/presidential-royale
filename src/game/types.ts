@@ -1,7 +1,7 @@
 import type { CampaignClass, Politician, Team } from "../data/roster";
 import type { EmoteId } from "../data/emotes";
 import type { SfxName } from "./audio/synth";
-import type { GameMap } from "./maps/types";
+import type { GameMap, MapPickupKind } from "./maps/types";
 import type { BannerKind, MemeItemId, PadId, TauntId } from "./meme";
 import type { SpecialKind } from "./specials";
 import type { MeleeSkinId, WeaponId } from "./weapons";
@@ -67,7 +67,21 @@ export interface MuzzleEvent {
 export interface HitmarkerEvent {
   type: "hitmarker";
   kind: "hit" | "knockout";
+  /** Run 2.8: the hit was a headshot (gold hitmarker + ding on knockout). */
+  headshot?: boolean;
 }
+
+/** Run 2.8: the player took damage, split into the shield and health parts for HUD numbers. */
+export interface DamageEvent {
+  type: "damage";
+  shield: number;
+  health: number;
+  headshot: boolean;
+  fatal: boolean;
+}
+
+/** Match modes: Skirmish (electoral votes) and Capture the Flag (Maple Heights). */
+export type MatchMode = "skirmish" | "ctf";
 
 /** Sound cue published by the simulation. The audio layer alone decides how it sounds. */
 export interface SfxEvent {
@@ -140,6 +154,7 @@ export type SimEvent =
   | BurstEvent
   | MuzzleEvent
   | HitmarkerEvent
+  | DamageEvent
   | SfxEvent
   | MeleeEvent
   | ExplosionEvent
@@ -169,12 +184,24 @@ export interface PlayerState {
   sprinting: boolean;
   aiming: boolean;
   speed: number;
-  /** Approval (HP): 100 max; the Mission Accomplished banner zone regenerates it. */
+  /** Approval (HP): 100 max; health pickups restore it. */
   hp: number;
+  /** Run 2.8 shield: 100 max, absorbs damage before health and regenerates after 5 s without damage. */
+  shield: number;
+  /** Seconds until shield regeneration starts (reset by every hit). */
+  shieldRegenTimer: number;
+  /** Seconds left on the shield-break screen crack overlay. */
+  shieldCrackTimer: number;
+  /** Increments on every shield break so the HUD replays the crack animation. */
+  crackSerial: number;
+  /** Seconds until the next low-health heartbeat cue. */
+  heartbeatTimer: number;
   weaponSlot: 0 | 1;
   /** Loadout primary; slot 1 carries slot1Weapon (the primary, or the power weapon on pickup). */
   primaryWeapon: WeaponId;
   slot1Weapon: WeaponId;
+  /** Slot 2 weapon: always a different class than the primary (secondaryWeaponFor). */
+  secondaryWeapon: WeaponId;
   savedPrimaryAmmo: number;
   savedPrimaryReserve: number;
   ammo: [number, number];
@@ -238,6 +265,9 @@ export interface DummyState {
   active: boolean;
   hp: number;
   maxHp: number;
+  /** Run 2.8 shield: absorbs damage before health; regenerates after 5 s without damage. */
+  shield: number;
+  shieldRegenTimer: number;
   flashTimer: number;
   respawnTimer: number;
   spawnTimer: number;
@@ -340,6 +370,8 @@ export interface BotState extends DummyState {
   knockVZ: number;
   /** Seconds left staggered by the Debate Mic or held in the Filibuster Beam (no steering, no fire). */
   stunTimer: number;
+  /** Run 2.8 Capture the Flag: role in the squad plan (attack, defend, escort or skirmish). */
+  ctfRole: "attack" | "defend" | "escort" | "skirmish";
 }
 
 export interface TapeZoneState {
@@ -393,6 +425,56 @@ export interface FeedEntry {
   team: Team;
   /** Banner flair tag of the scorer (shown on live knockout lines). */
   flair?: string | null;
+  /** Run 2.8: the knockout was a headshot (feed shows a headshot icon). */
+  headshot?: boolean;
+}
+
+/** One health, shield, ammo or Campaign Cash pickup on the map (Run 2.8). */
+export interface PickupState {
+  id: number;
+  kind: MapPickupKind;
+  x: number;
+  y: number;
+  z: number;
+  active: boolean;
+  respawnTimer: number;
+}
+
+/** One team flag in Capture the Flag (Run 2.8). */
+export interface CtfFlagState {
+  state: "home" | "carried" | "dropped";
+  /** "player" or a bot id while carried; null otherwise. */
+  carrier: "player" | number | null;
+  x: number;
+  y: number;
+  z: number;
+  /** Seconds until a dropped flag returns to its HQ (0 otherwise). */
+  returnTimer: number;
+}
+
+export interface CtfState {
+  active: boolean;
+  /** Captures needed to win. */
+  target: number;
+  captures: Record<Team, number>;
+  /** flags[team] is that team's own flag. */
+  flags: Record<Team, CtfFlagState>;
+  home: Record<Team, { x: number; y: number; z: number }>;
+  /** HUD ticker for the latest flag event. */
+  eventSerial: number;
+  eventText: string;
+  eventTimer: number;
+  eventTeam: Team | null;
+}
+
+/** Player match stats for the results screen (Run 2.8). */
+export interface PlayerStats {
+  shotsFired: number;
+  shotsHit: number;
+  headshots: number;
+  damageDealt: number;
+  deaths: number;
+  cashPickups: number;
 }
 
 export interface KnockoutBanner {
@@ -446,8 +528,14 @@ export interface BotReact {
 export interface SimulationState {
   time: number;
   matchTimer: number;
-  /** Active arena: solids, ramps, zones, spawns, pads, navigation and lighting all come from here. */
+  /** Available arena and the active mode (Run 2.8). */
   map: GameMap;
+  mode: MatchMode;
+  /** Run 2.8 pickups and Capture the Flag state (ctf is null outside CTF). */
+  pickups: PickupState[];
+  ctf: CtfState | null;
+  /** Player results-screen stats. */
+  stats: PlayerStats;
   team: Team;
   politicianId: string;
   classId: CampaignClass["id"];
@@ -543,4 +631,6 @@ export interface PoliticianLoadout {
   primary: WeaponId;
   /** Melee skin (same stats). */
   melee: MeleeSkinId;
+  /** Match mode: skirmish (default) or Capture the Flag on Maple Heights. */
+  mode?: MatchMode;
 }

@@ -213,8 +213,20 @@ function impactSurfaceAt(x: number, y: number, z: number): ImpactSurface {
     }
   }
   if (bestTag !== null) {
-    if (bestTag.includes("crates")) return "wood";
-    if (bestTag === "roof-ac" || bestTag === "hq-canopy-column" || bestTag.includes("parapet")) return "metal";
+    if (bestTag.includes("crates") || bestTag === "crate" || bestTag === "bench" || bestTag === "debate-table") return "wood";
+    if (
+      bestTag === "roof-ac" ||
+      bestTag === "hq-canopy-column" ||
+      bestTag.includes("parapet") ||
+      bestTag === "car" ||
+      bestTag === "bus" ||
+      bestTag === "van" ||
+      bestTag === "hydrant" ||
+      bestTag === "bin" ||
+      bestTag === "mailbox"
+    ) {
+      return "metal";
+    }
     return "marble";
   }
   return surfaceAt(x, y, z) === "hard" ? "marble" : "grass";
@@ -230,6 +242,17 @@ export const MAPLE_MAP: GameMap = {
   spawnSafeZones: { blue: ZONES[0], red: ZONES[4] },
   zones: ZONES,
   pads: PAD_SPOTS.map((spot) => ({ ...spot, y: 0 })),
+  // Run 2.8 pickups: two of each kind, all on open ground along the main lanes.
+  pickups: [
+    { kind: "health", x: -12.5, z: 6.8 },
+    { kind: "health", x: 12.5, z: 6.8 },
+    { kind: "shield", x: 0, z: 16.5 },
+    { kind: "shield", x: 0, z: -16.5 },
+    { kind: "ammo", x: -13.5, z: 0 },
+    { kind: "ammo", x: 13.5, z: 0 },
+    { kind: "cash", x: -30, z: -16.5 },
+    { kind: "cash", x: 30, z: 16.5 },
+  ],
   powerPad: { x: POWER_PAD.x, y: 0, z: POWER_PAD.z, radius: POWER_PAD.radius, respawn: POWER_PAD.respawn },
   rampHeightAt,
   supportHeightAt,

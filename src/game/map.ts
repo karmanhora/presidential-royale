@@ -198,7 +198,51 @@ function canopyColumnSolids(): Solid[] {
   );
 }
 
-export const SOLIDS: readonly Solid[] = [...buildSolids(), ...canopyColumnSolids()];
+/**
+ * Run 2.8 prop collision: every parked car, campaign bus, news van, bench, hydrant, trash bin,
+ * mailbox, the debate table and the redacted crate are solid. Yard signs (thin lawn stakes) are
+ * the only intentionally pass-through props; see README "Maple Heights prop collision".
+ * Footprints come from the visual builders in src/game/render/buildArena.ts (buildProps).
+ */
+function maplePropSolids(): Solid[] {
+  const out: Solid[] = [];
+  // Axis-aligned footprint of a prop with half extents (hx, hz) around (x, z), from y0 to y1.
+  const prop = (x: number, z: number, hx: number, hz: number, y1: number, tag: string, y0 = 0): void => {
+    out.push(solid(x - hx, x + hx, y0, y1, z - hz, z + hz, tag));
+  };
+  // Vehicles: car body 4.2 x 1.78 m (wheels included +0.04), buses 7.2 x 2.26, van 4.8 x 2.0.
+  // Yaw 0 / PI: long axis on X; yaw PI/2: long axis on Z.
+  const car = (x: number, z: number, alongX: boolean, tag = "car", y1 = 1.52): void =>
+    alongX ? prop(x, z, 2.12, 0.93, y1, tag) : prop(x, z, 0.93, 2.12, y1, tag);
+  car(-46.6, 12.6, true);
+  car(46.6, 12.6, true);
+  car(-11.9, 13.5, false);
+  car(10.9, 13.4, false);
+  prop(-39.3, 12.4, 3.64, 1.15, 2.92, "bus");
+  prop(39.3, 12.4, 3.64, 1.15, 2.92, "bus");
+  prop(-9.4, 13.2, 1.02, 2.45, 2.62, "van");
+  // Benches on the HQ plazas (1.62 m wide, 0.6 m deep, 0.86 m tall).
+  prop(-33.0, 8.45, 0.84, 0.34, 0.88, "bench");
+  prop(33.0, 8.45, 0.84, 0.34, 0.88, "bench");
+  // Barrel planters by the library steps sit inside the library footprint (solid already).
+  // Hydrants (0.36 m wide, 0.74 m tall).
+  for (const [x, z] of [[12.9, 15.0], [-12.9, 15.0], [-28.2, -14.9], [28.2, 14.9]] as const) {
+    prop(x, z, 0.2, 0.2, 0.74, "hydrant");
+  }
+  // Trash bins (0.6 m across, 0.96 m tall).
+  prop(26.7, 8.7, 0.31, 0.31, 0.96, "bin");
+  prop(-26.7, 8.7, 0.31, 0.31, 0.96, "bin");
+  // Mailboxes (post and box, 0.5 x 0.5 m footprint, 1.36 m tall).
+  for (const [x, z] of [[-34.6, 9.85], [34.6, 9.85], [-8.4, 16.4], [8.4, 16.4]] as const) {
+    prop(x, z, 0.25, 0.25, 1.36, "mailbox");
+  }
+  // Debate table (1.84 x 0.74 m top, 0.82 m tall) and redacted crate (0.95 x 0.72 m, 0.81 m tall).
+  prop(-5.1, 7.25, 0.95, 0.4, 0.82, "debate-table");
+  prop(-18.3, 15.44, 0.55, 0.46, 0.82, "crate");
+  return out;
+}
+
+export const SOLIDS: readonly Solid[] = [...buildSolids(), ...canopyColumnSolids(), ...maplePropSolids()];
 
 /** Canopy columns are part of SOLIDS now; no extra camera-only blockers remain. */
 export const CAMERA_OCCLUDERS: readonly Solid[] = [];

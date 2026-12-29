@@ -21,9 +21,11 @@ interface ArenaProps {
   settings: GameSettings;
   paused: boolean;
   onPauseRequest: () => void;
+  /** Run 2.8: Return to Lobby on the results screen. */
+  onReturnToLobby: () => void;
 }
 
-export function Arena({ loadout, map, settings, paused, onPauseRequest }: ArenaProps) {
+export function Arena({ loadout, map, settings, paused, onPauseRequest, onReturnToLobby }: ArenaProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const onPauseRef = useRef(onPauseRequest);
@@ -113,7 +115,7 @@ export function Arena({ loadout, map, settings, paused, onPauseRequest }: ArenaP
         aria-label={`${map.name} arena`}
         tabIndex={-1}
       />
-      {ready && <Hud onPlayAgain={playAgain} />}
+      {ready && <Hud onPlayAgain={playAgain} onReturnToLobby={onReturnToLobby} />}
       {ready && !locked && !paused && !hud.matchOver && (
         <div className="arena-lock">
           <button type="button" className="lock-card" onClick={requestLock}>

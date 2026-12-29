@@ -12,7 +12,7 @@ import {
   type PassReward,
 } from "../data/economy";
 import { DEFAULT_EMOTE, STARTER_EMOTES, type EmoteId } from "../data/emotes";
-import { shopItem, SHOP_ITEMS, type ShopCategory, type ShopItem } from "../data/shop";
+import { shopItem, SHOP_ITEMS, STARTER_ITEMS, type ShopCategory, type ShopItem } from "../data/shop";
 
 /**
  * Player campaign profile: Campaign Cash, XP/level, owned cosmetics, equipped slots, Campaign
@@ -31,6 +31,9 @@ export interface EquippedCosmetics {
   hat: string | null;
   backBling: string | null;
   banner: string | null;
+  /** Run 2.8: sprint/slide trail and knockout burst (owned starter items by default). */
+  trail: string | null;
+  ko: string | null;
 }
 
 export interface ProfileState {
@@ -89,7 +92,13 @@ const EQUIP_SLOT: Record<ShopCategory, keyof EquippedCosmetics> = {
   hats: "hat",
   "back-bling": "backBling",
   banners: "banner",
+  trails: "trail",
+  ko: "ko",
 };
+
+/** Run 2.8 starter items (emotes, trail, KO effect) are owned even though their price is 0. */
+const STARTER_ITEM_SET: ReadonlySet<string> = new Set(STARTER_ITEMS);
+const STARTER_EMOTE_SET: ReadonlySet<string> = new Set(STARTER_EMOTES);
 
 function defaultProfile(): ProfileState {
   return {
@@ -97,7 +106,7 @@ function defaultProfile(): ProfileState {
     xp: 0,
     cash: 0,
     donorDollars: 0,
-    owned: [...STARTER_EMOTES],
+    owned: [...STARTER_ITEMS],
     equipped: {
       emote: DEFAULT_EMOTE,
       weaponSkin: null,
@@ -106,6 +115,8 @@ function defaultProfile(): ProfileState {
       hat: null,
       backBling: null,
       banner: null,
+      trail: STARTER_ITEMS.includes("trail-confetti") ? "trail-confetti" : null,
+      ko: STARTER_ITEMS.includes("ko-starburst") ? "ko-starburst" : null,
     },
     passXp: 0,
     passClaimed: [],
@@ -125,7 +136,9 @@ function wholeNumber(value: unknown, fallback = 0, max = 100_000_000): number {
 
 function ownedItem(id: string): ShopItem | undefined {
   const item = shopItem(id);
-  return item && !item.premiumOnly && item.price > 0 ? item : undefined;
+  if (!item || item.premiumOnly) return undefined;
+  // Free items are ownable only when they are starters (starter emotes, trail confetti, starburst KO).
+  return item.price > 0 || item.starter === true || STARTER_ITEM_SET.has(id) || STARTER_EMOTE_SET.has(id) ? item : undefined;
 }
 
 /** Field-by-field migration from any stored shape (older version, missing fields, bad types). */
@@ -135,7 +148,7 @@ function sanitize(raw: unknown): ProfileState {
   const r = raw as Record<string, unknown>;
 
   // Unknown future versions keep every field they share with v1 and fall back per field.
-  const owned = new Set<string>(STARTER_EMOTES);
+  const owned = new Set<string>(STARTER_ITEMS);
   if (Array.isArray(r.owned)) {
     for (const id of r.owned) {
       if (typeof id === "string" && ownedItem(id)) owned.add(id);
@@ -159,6 +172,8 @@ function sanitize(raw: unknown): ProfileState {
     hat: pickEquipped("hat", eqRaw.hat),
     backBling: pickEquipped("backBling", eqRaw.backBling),
     banner: pickEquipped("banner", eqRaw.banner),
+    trail: pickEquipped("trail", eqRaw.trail) ?? (owned.has("trail-confetti") ? "trail-confetti" : null),
+    ko: pickEquipped("ko", eqRaw.ko) ?? (owned.has("ko-starburst") ? "ko-starburst" : null),
   };
 
   const claimed = new Set<number>();
@@ -289,6 +304,19 @@ export function equipItem(itemId: string): boolean {
   }
   const next = state.equipped[slot] === itemId ? null : itemId;
   commit({ ...state, equipped: { ...state.equipped, [slot]: next } });
+  return true;
+}
+
+/** Run 2.8 Locker: take one item off a slot (emotes fall back to the default emote). */
+export function clearSlot(category: ShopCategory): boolean {
+  const slot = EQUIP_SLOT[category];
+  if (slot === "emote") {
+    if (state.equipped.emote === DEFAULT_EMOTE) return false;
+    commit({ ...state, equipped: { ...state.equipped, emote: DEFAULT_EMOTE } });
+    return true;
+  }
+  if (state.equipped[slot] === null) return false;
+  commit({ ...state, equipped: { ...state.equipped, [slot]: null } });
   return true;
 }
 
