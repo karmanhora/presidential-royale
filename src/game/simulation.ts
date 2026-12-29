@@ -20,6 +20,7 @@ import {
   FILIBUSTER_RANGE,
   ITEM_TIMERS,
   KNOCKOUT_BANNER_KINDS,
+  MEME_ITEMS,
   MIC_CONE_COS,
   MIC_CONE_RANGE,
   PAD_PICKUP_RADIUS,
@@ -43,6 +44,7 @@ import {
 } from "./math";
 import { OPINION, SPECIAL_TUNING, specialForPolitician, type SpecialDef } from "./specials";
 import { CTF, PICKUPS, botNeedsPickup, type PickupKind } from "./pickups";
+import type { PickupToastKind } from "./types";
 import { cameraPivotBlocked, resolveCameraCollision } from "./camera";
 import type {
   BotState,
@@ -317,6 +319,8 @@ export function createSimulation(
       respawnTimer: 0,
     })),
     ctf: mode === "ctf" ? makeCtfState(map, team) : null,
+    toast: null,
+    toastSerial: 0,
     stats: { shotsFired: 0, shotsHit: 0, headshots: 0, damageDealt: 0, deaths: 0, cashPickups: 0 },
     team,
     politicianId: loadout.politician.id,
@@ -518,6 +522,12 @@ export function stepSimulation(
       }
       if (sim.matchOver) return;
     }
+  }
+
+  // Run 2.9: the pickup toast fades on its own timer, including while the player is knocked out.
+  if (sim.toast) {
+    sim.toast.timer -= dt;
+    if (sim.toast.timer <= 0) sim.toast = null;
   }
 
   // Knocked-out player: the camera holds at HQ while the respawn timer runs and the squads play on.
@@ -1854,6 +1864,15 @@ const PICKUP_SFX: Record<PickupKind, SfxName> = {
   cash: "pickupCash",
 };
 
+/** Run 2.9: seconds a pickup toast stays on the HUD. */
+export const PICKUP_TOAST_TIME = 2.8;
+
+/** Show a pickup toast (player pickups only: map pickups and meme power-up pads). */
+function pushPickupToast(sim: SimulationState, kind: PickupToastKind, text: string): void {
+  sim.toastSerial += 1;
+  sim.toast = { kind, text, timer: PICKUP_TOAST_TIME };
+}
+
 /**
  * One pickup collected by the player or a bot. Returns false when the collector would waste it
  * (full health, full shield, full reserves); cash is always collected (the player only).
@@ -1861,12 +1880,17 @@ const PICKUP_SFX: Record<PickupKind, SfxName> = {
 function collectPickup(sim: SimulationState, pk: SimulationState["pickups"][number], who: "player" | BotState): boolean {
   if (who === "player") {
     const p = sim.player;
+    let text: string;
     if (pk.kind === "health") {
       if (p.hp >= HEALTH_MAX - 0.01) return false;
+      const before = p.hp;
       p.hp = Math.min(HEALTH_MAX, p.hp + PICKUPS.health);
+      text = `+${Math.round(p.hp - before)} Health`;
     } else if (pk.kind === "shield") {
       if (p.shield >= SHIELD_MAX - 0.01) return false;
+      const before = p.shield;
       p.shield = Math.min(SHIELD_MAX, p.shield + PICKUPS.shield);
+      text = `+${Math.round(p.shield - before)} Shield`;
     } else if (pk.kind === "ammo") {
       const w0 = weaponById(slotWeaponId(p, 0));
       const w1 = weaponById(slotWeaponId(p, 1));
@@ -1875,10 +1899,13 @@ function collectPickup(sim: SimulationState, pk: SimulationState["pickups"][numb
       if (p.reserve[0] >= cap0 && p.reserve[1] >= cap1) return false;
       p.reserve[0] = Math.min(cap0, p.reserve[0] + w0.magSize * PICKUPS.ammoMags);
       p.reserve[1] = Math.min(cap1, p.reserve[1] + w1.magSize * PICKUPS.ammoMags);
+      text = `Ammo resupplied · +${PICKUPS.ammoMags} mag per slot`;
     } else {
       sim.stats.cashPickups += 1;
+      text = `Campaign Cash +${PICKUPS.cash} CC · +${PICKUPS.cashXp} XP`;
     }
     cue(sim, PICKUP_SFX[pk.kind], pk.x, pk.z);
+    pushPickupToast(sim, pk.kind, text);
     return true;
   }
   const bot = who;
@@ -2326,10 +2353,12 @@ function updateMeme(sim: SimulationState, input: SimulationInput, dt: number): v
       Math.abs(p.y - pad.y) <= 1.6 &&
       Math.hypot(p.x - pad.x, p.z - pad.z) <= PAD_PICKUP_RADIUS
     ) {
-      p.heldItem = pad.item;
+      const picked = pad.item;
+      p.heldItem = picked;
       pad.item = null;
       pad.respawnTimer = PAD_RESPAWN_TIME;
       cue(sim, "pickup", pad.x, pad.z);
+      pushPickupToast(sim, "item", `Picked up ${MEME_ITEMS[picked].name} — ${MEME_ITEMS[picked].cue}`);
     }
   }
 

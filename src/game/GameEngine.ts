@@ -43,6 +43,7 @@ import { specialForPolitician } from "./specials";
 import { InputController } from "./input";
 import { Renderer, type RenderStats } from "./render/Renderer";
 import { operativeLoadLog, type OperativeLoadRecord } from "./render/glbLoader";
+import { pickupLoadLog } from "./render/pickupModels";
 import type { CharacterDebugStats } from "./render/operative";
 import {
   ALLY_BOT_COUNT,
@@ -296,6 +297,8 @@ export interface EngineDebugStats {
   audio: AudioDebug;
   /** GLB fetches this session (key, duration, bytes, ok). */
   glbLoads: OperativeLoadRecord[];
+  /** Run 2.9 pickup / power-up GLB fetches (name, ok, duration). */
+  pickupModels: Array<{ name: string; ok: boolean; ms: number }>;
   /** Camera mode state (presentation only): B toggles it. */
   view: {
     mode: "first" | "third";
@@ -912,8 +915,14 @@ export class GameEngine {
       },
       audio: getAudioDebug(),
       glbLoads: [...operativeLoadLog],
+      pickupModels: pickupLoadLog.map((r) => ({ name: r.name, ok: r.ok, ms: r.ms })),
       view: this.renderer.getViewDebug(),
     };
+  }
+
+  /** QA hook: live pickup visuals (GLB ready, spin/bob, glow pulse) and the pickup GLB load log. */
+  debugPickupProbe() {
+    return { models: pickupLoadLog.map((r) => ({ ...r })), ...this.renderer.getPickupProbe() };
   }
 
   /** QA hook: apply damage to the player (checks that damage never cancels an emote). */

@@ -10,8 +10,7 @@ import { resolveAppliedCosmetics, type AppliedCosmetics, type EquippedIds } from
 import { QUALITY_SPEC, type Quality } from "../../state/settings";
 import { eyeY } from "../aim";
 import { clampRenderCamera } from "../camera";
-import type { MapSky } from "../maps/types";
-import type { GameMap } from "../maps/types";
+import type { GameMap, MapPickupKind, MapSky } from "../maps/types";
 import type { DistrictZone } from "../map";
 import { clamp, lerp } from "../math";
 import { specialForPolitician } from "../specials";
@@ -33,6 +32,15 @@ import { createArenaTextures, type ArenaTextureKey, type ArenaTextures } from ".
 import { MemeWorldFx } from "./memeFx";
 import { OperativeRig, type CharacterDebugStats } from "./operative";
 import { preloadWeaponModels, setWeaponEnvironment } from "./weaponModels";
+import {
+  FLAG_PICKUP_SCALE,
+  MAP_PICKUP_SCALES,
+  PickupModel,
+  loadPickupTemplate,
+  pickupLoadLog,
+  preloadPickupModels,
+  type PickupModelName,
+} from "./pickupModels";
 import { FirstPersonViewModel } from "./viewmodel";
 
 /** Equipped shop items and level title handed to the arena renderer when a match starts. */
@@ -314,15 +322,24 @@ function buildSky(sky: MapSky, sunDir: readonly [number, number, number]): THREE
 /* ------------------------------ Run 2.8: pickups, flags, trails, KO effects ------------------------------ */
 
 interface PickupVisual {
+  kind: MapPickupKind;
   group: THREE.Group;
+  /** Procedural pad (arc ring, beam, icon): shown while the GLB loads or if it fails. */
+  fallback: THREE.Group;
   /** Rotating pad arc (270 degrees, so the rotation reads clearly). */
   spin: THREE.Group;
   icon: THREE.Sprite;
+  /** Run 2.9 GLB prop + pack ring + glow halo; null until loaded. */
+  model: PickupModel | null;
 }
 
 interface FlagVisual {
   group: THREE.Group;
+  /** Procedural pole and cloth: shown while the flag GLB loads or if it fails. */
+  fallback: THREE.Group;
   cloth: THREE.Mesh;
+  /** Run 2.9 flag GLB prop (no pack ring; the HQ base glow marks the home spot). */
+  model: PickupModel | null;
 }
 
 const PICKUP_COLORS: Record<string, string> = {
@@ -1190,13 +1207,19 @@ export class Renderer {
     this.viewmodel.setAspect(width / height);
   };
 
-  /** Run 2.8: a rotating pad ring, a soft light beam and a hovering icon for every pickup spot. */
+  /**
+   * Run 2.9: every pickup spot shows its GLB prop (health / shield / ammo / cash) spinning and
+   * bobbing over the pack ring, with a pulsing additive halo ring. The Run 2.8 procedural pad
+   * (arc ring, beam, icon badge) stays as the fallback until the GLB is ready or if it fails.
+   */
   private buildPickupFx(sim: SimulationState): void {
+    preloadPickupModels(["health", "shield", "ammo", "cash"]);
     for (let i = 0; i < sim.pickups.length; i++) {
       const pk = sim.pickups[i];
       const color = PICKUP_COLORS[pk.kind] ?? "#ffffff";
       const group = new THREE.Group();
       group.position.set(pk.x, pk.y, pk.z);
+      const fallback = new THREE.Group();
       const spin = new THREE.Group();
       const ringMat = new THREE.MeshBasicMaterial({
         color,
@@ -1218,7 +1241,7 @@ export class Renderer {
         dot.position.set(Math.cos(a) * 0.76, 0.04, Math.sin(a) * 0.76);
         spin.add(dot);
       }
-      group.add(spin);
+      fallback.add(spin);
       const beam = new THREE.Mesh(
         new THREE.CylinderGeometry(0.4, 0.66, 2.5, 20, 1, true),
         new THREE.MeshBasicMaterial({
@@ -1232,7 +1255,7 @@ export class Renderer {
         }),
       );
       beam.position.y = 1.28;
-      group.add(beam);
+      fallback.add(beam);
       const tex = new THREE.CanvasTexture(drawPickupIcon(pk.kind));
       tex.colorSpace = THREE.SRGBColorSpace;
       const icon = new THREE.Sprite(
@@ -1240,9 +1263,20 @@ export class Renderer {
       );
       icon.scale.set(1.2, 1.2, 1);
       icon.position.y = 1.5;
-      group.add(icon);
+      fallback.add(icon);
+      group.add(fallback);
       this.scene.add(group);
-      this.pickupFx.push({ group, spin, icon });
+      const fx: PickupVisual = { kind: pk.kind, group, fallback, spin, icon, model: null };
+      this.pickupFx.push(fx);
+      void loadPickupTemplate(pk.kind)
+        .then((tpl) => {
+          if (this.disposed || !group.parent) return;
+          const model = new PickupModel(tpl, { scale: MAP_PICKUP_SCALES[pk.kind] });
+          group.add(model.root);
+          fallback.visible = false;
+          fx.model = model;
+        })
+        .catch(() => undefined);
     }
   }
 
@@ -1256,29 +1290,41 @@ export class Renderer {
       }
       fx.group.visible = pk.active;
       if (!pk.active) continue;
-      fx.spin.rotation.y = sim.time * 1.5 + i * 0.9;
-      fx.icon.position.y = 1.5 + Math.sin(sim.time * 2.4 + i * 1.3) * 0.11;
-      fx.icon.material.rotation = Math.sin(sim.time * 1.3 + i) * 0.07;
+      if (fx.model) {
+        fx.fallback.visible = false;
+        fx.model.update(sim.time, i * 0.9, { spin: 1.25, bob: 0.038, pulse: 1 });
+      } else {
+        fx.fallback.visible = true;
+        fx.spin.rotation.y = sim.time * 1.5 + i * 0.9;
+        fx.icon.position.y = 1.5 + Math.sin(sim.time * 2.4 + i * 1.3) * 0.11;
+        fx.icon.material.rotation = Math.sin(sim.time * 1.3 + i) * 0.07;
+      }
     }
   }
 
-  /** Run 2.8: Capture the Flag poles and cloth at both HQs (hidden outside CTF). */
+  /**
+   * Run 2.9: Capture the Flag uses the flag GLB props at both HQs (flag_red / flag_blue), spun
+   * around the pole and swaying; the HQ base glow is shown only while a flag is home. The
+   * procedural pole and cloth stay as the fallback until the GLB is ready or if it fails.
+   */
   private buildFlagFx(sim: SimulationState): void {
     if (!sim.ctf) return;
+    preloadPickupModels(["flag_red", "flag_blue"]);
     for (const team of ["red", "blue"] as Team[]) {
       const group = new THREE.Group();
+      const fallback = new THREE.Group();
       const pole = new THREE.Mesh(
         new THREE.CylinderGeometry(0.035, 0.05, 2.8, 8),
         new THREE.MeshBasicMaterial({ color: 0xe8e2d2, toneMapped: false }),
       );
       pole.position.y = 1.4;
-      group.add(pole);
+      fallback.add(pole);
       const finial = new THREE.Mesh(
         new THREE.SphereGeometry(0.09, 10, 8),
         new THREE.MeshBasicMaterial({ color: 0xffd23f, toneMapped: false }),
       );
       finial.position.y = 2.86;
-      group.add(finial);
+      fallback.add(finial);
       const cloth = new THREE.Mesh(
         new THREE.PlaneGeometry(1.3, 0.8, 6, 2),
         new THREE.MeshBasicMaterial({
@@ -1288,7 +1334,7 @@ export class Renderer {
         }),
       );
       cloth.position.set(0.68, 2.36, 0);
-      group.add(cloth);
+      fallback.add(cloth);
       const base = new THREE.Mesh(
         new THREE.RingGeometry(0.8, 1.05, 28),
         new THREE.MeshBasicMaterial({
@@ -1302,9 +1348,23 @@ export class Renderer {
       );
       base.rotation.x = -Math.PI / 2;
       base.position.y = 0.045;
-      group.add(base);
+      fallback.add(base);
+      group.add(fallback);
       this.scene.add(group);
-      this.flagFx[team] = { group, cloth };
+      const fx: FlagVisual = { group, fallback, cloth, model: null };
+      this.flagFx[team] = fx;
+      const modelName: PickupModelName = team === "red" ? "flag_red" : "flag_blue";
+      void loadPickupTemplate(modelName)
+        .then((tpl) => {
+          if (this.disposed || !group.parent || this.flagFx[team] !== fx) return;
+          const model = new PickupModel(tpl, { scale: FLAG_PICKUP_SCALE, poleSpin: true, withRing: false });
+          model.setGlowVisible(false);
+          group.add(model.root);
+          group.rotation.y = 0;
+          fallback.visible = false;
+          fx.model = model;
+        })
+        .catch(() => undefined);
     }
   }
 
@@ -1323,9 +1383,48 @@ export class Renderer {
       const lift = flag.state === "carried" ? 1.3 : flag.state === "dropped" ? 0.35 : 0;
       fx.group.position.set(flag.x, flag.y + lift, flag.z);
       const baseYaw = team === "red" ? 0 : Math.PI;
-      fx.group.rotation.y = baseYaw + Math.sin(sim.time * 1.7 + (team === "red" ? 0 : 1.9)) * 0.16;
-      fx.cloth.scale.x = 1 + Math.sin(sim.time * 6.2 + (team === "red" ? 0.3 : 1.1)) * 0.06;
+      const phase = team === "red" ? 0.3 : 1.1;
+      if (fx.model) {
+        fx.model.setGlowVisible(flag.state === "home");
+        fx.model.update(sim.time, phase, {
+          sway: flag.state === "carried" ? 0.14 : 0.24,
+          swayRate: 1.7,
+          yaw: baseYaw,
+          bob: flag.state === "home" ? 0.012 : 0.02,
+          pulse: flag.state === "home" ? 1 : 0,
+        });
+      } else {
+        fx.group.rotation.y = baseYaw + Math.sin(sim.time * 1.7 + phase) * 0.16;
+        fx.cloth.scale.x = 1 + Math.sin(sim.time * 6.2 + phase) * 0.06;
+      }
     }
+  }
+
+  /** QA: live pickup visuals (GLB ready, spin angle, bob offset, glow pulse) and GLB load log. */
+  getPickupProbe(): {
+    mapPickups: Array<{ kind: string; glb: boolean; fallback: boolean; model: ReturnType<PickupModel["getDebug"]> | null }>;
+    flags: Record<string, { glb: boolean; glow: boolean; rotY: number; bobM: number; fallback: boolean } | null>;
+    meme: ReturnType<MemeWorldFx["getProbe"]>;
+    loaded: string[];
+    failed: string[];
+  } {
+    const flags: Record<string, { glb: boolean; glow: boolean; rotY: number; bobM: number; fallback: boolean } | null> = {};
+    for (const team of ["red", "blue"] as const) {
+      const fx = this.flagFx[team];
+      if (!fx) {
+        flags[team] = null;
+        continue;
+      }
+      const d = fx.model?.getDebug() ?? null;
+      flags[team] = { glb: !!fx.model, glow: d?.glowVisible ?? false, rotY: d?.rotY ?? 0, bobM: d?.bobY ?? 0, fallback: fx.fallback.visible };
+    }
+    return {
+      mapPickups: this.pickupFx.map((fx) => ({ kind: fx.kind, glb: !!fx.model, fallback: fx.fallback.visible, model: fx.model?.getDebug() ?? null })),
+      flags,
+      meme: this.memeFx.getProbe(),
+      loaded: pickupLoadLog.filter((r) => r.ok).map((r) => r.name),
+      failed: pickupLoadLog.filter((r) => !r.ok).map((r) => r.name),
+    };
   }
 
   /** Run 2.8: trail ribbon behind a sprinting or sliding operative (cosmetic, from the Locker). */

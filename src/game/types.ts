@@ -440,6 +440,17 @@ export interface PickupState {
   respawnTimer: number;
 }
 
+/** Run 2.9 pickup toast: short HUD message when the player collects a pickup or power-up. */
+export type PickupToastKind = MapPickupKind | "item";
+
+/** Latest player pickup toast (Run 2.9). */
+export interface PickupToast {
+  kind: PickupToastKind;
+  text: string;
+  /** Seconds left on screen. */
+  timer: number;
+}
+
 /** One team flag in Capture the Flag (Run 2.8). */
 export interface CtfFlagState {
   state: "home" | "carried" | "dropped";
@@ -534,6 +545,9 @@ export interface SimulationState {
   /** Run 2.8 pickups and Capture the Flag state (ctf is null outside CTF). */
   pickups: PickupState[];
   ctf: CtfState | null;
+  /** Run 2.9 pickup toast (latest player pickup) and its monotonic serial for HUD replay. */
+  toast: PickupToast | null;
+  toastSerial: number;
   /** Player results-screen stats. */
   stats: PlayerStats;
   team: Team;

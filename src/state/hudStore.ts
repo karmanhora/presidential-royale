@@ -19,7 +19,7 @@ import {
 } from "../game/weapons";
 import { crosshairGapForSpread, shotSpread } from "../game/aim";
 import { currentWeapon } from "../game/simulation";
-import type { FeedEntry, MatchMode, PlayerStats, SimulationState } from "../game/types";
+import type { FeedEntry, MatchMode, PickupToastKind, PlayerStats, SimulationState } from "../game/types";
 
 export interface HudSnapshot {
   hp: number;
@@ -42,6 +42,11 @@ export interface HudSnapshot {
   ctfEventTimer: number;
   ctfRedFlag: string;
   ctfBlueFlag: string;
+  /** Run 2.9 pickup toast (latest player pickup). */
+  toastSerial: number;
+  toastText: string;
+  toastKind: PickupToastKind | null;
+  toastTimer: number;
   /** Player match stats for the results screen. */
   stats: PlayerStats;
   ammo: number;
@@ -167,6 +172,10 @@ const INITIAL_HUD: HudSnapshot = {
   ctfEventTimer: 0,
   ctfRedFlag: "home",
   ctfBlueFlag: "home",
+  toastSerial: 0,
+  toastText: "",
+  toastKind: null,
+  toastTimer: 0,
   stats: EMPTY_STATS,
   ammo: RIFLE.magSize,
   reserve: RIFLE.reserveStart,
@@ -318,6 +327,10 @@ export function snapshotFromSimulation(sim: SimulationState, view?: ViewSnapshot
     ctfEventTimer: ctf && !sim.matchOver ? tenths(ctf.eventTimer) : 0,
     ctfRedFlag: ctf ? ctf.flags.red.state : "home",
     ctfBlueFlag: ctf ? ctf.flags.blue.state : "home",
+    toastSerial: sim.toastSerial,
+    toastText: sim.toast ? sim.toast.text : "",
+    toastKind: sim.toast ? sim.toast.kind : null,
+    toastTimer: sim.toast && !sim.matchOver ? tenths(sim.toast.timer) : 0,
     stats: { ...sim.stats },
     ammo: p.ammo[p.weaponSlot],
     reserve: p.reserve[p.weaponSlot],
@@ -428,6 +441,10 @@ function hudEqual(a: HudSnapshot, b: HudSnapshot): boolean {
     a.ctfEventTimer === b.ctfEventTimer &&
     a.ctfRedFlag === b.ctfRedFlag &&
     a.ctfBlueFlag === b.ctfBlueFlag &&
+    a.toastSerial === b.toastSerial &&
+    a.toastText === b.toastText &&
+    a.toastKind === b.toastKind &&
+    (a.toastTimer > 0) === (b.toastTimer > 0) &&
     a.stats.shotsFired === b.stats.shotsFired &&
     a.stats.shotsHit === b.stats.shotsHit &&
     a.stats.headshots === b.stats.headshots &&

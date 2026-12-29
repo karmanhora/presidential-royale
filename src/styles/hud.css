@@ -2274,3 +2274,81 @@
     animation: none;
   }
 }
+
+
+/* Run 2.9 pickup toast: short confirmation when the player collects a pickup or power-up. */
+.hud-toast {
+  position: absolute;
+  left: 50%;
+  top: 61%;
+  z-index: 12;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 18px 6px 12px;
+  border-radius: 999px;
+  border: 2px solid var(--ink);
+  background: var(--card);
+  box-shadow: 3px 3px 0 var(--hud-shadow-strong);
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 19px;
+  line-height: 1.15;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: pickup-toast-in 240ms var(--ease-out) both;
+}
+
+.hud-toast-mark {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+  background: var(--accent, #f0c25a);
+  flex: none;
+}
+
+.hud-toast--health {
+  --accent: #2fbf71;
+  border-color: #17603a;
+}
+
+.hud-toast--shield {
+  --accent: #49b6ff;
+  border-color: #1b4f8f;
+}
+
+.hud-toast--ammo {
+  --accent: #ffc83d;
+  border-color: #7a560d;
+}
+
+.hud-toast--cash {
+  --accent: #8fdc5a;
+  border-color: #2c6a1f;
+}
+
+.hud-toast--item {
+  --accent: #f0c25a;
+  border-color: var(--ink);
+}
+
+@keyframes pickup-toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hud-toast {
+    animation: none;
+  }
+}

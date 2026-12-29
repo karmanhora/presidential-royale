@@ -1,11 +1,22 @@
 import * as THREE from "three";
 import type { Team } from "../../data/roster";
-import { ITEM_TIMERS, MEME_ITEMS, type MemeItemId } from "../meme";
+import { ITEM_TIMERS, MEME_ITEMS, PAD_ROTATION, type MemeItemId } from "../meme";
 import { clamp } from "../math";
 import type { SimulationState } from "../types";
+import {
+  MEME_PAD_SCALE,
+  MEME_PICKUP_MODEL,
+  MEME_PICKUP_MODELS,
+  PickupModel,
+  loadPickupTemplate,
+  preloadPickupModels,
+  type PickupModelDebug,
+} from "./pickupModels";
 
 /**
- * World-side visuals for the meme layer: pickup pads, the Sleepy Grenade, Zzz clouds and
+ * World-side visuals for the meme layer: pickup pads (Run 2.9 power-up GLB props; the
+ * procedural ring + label sprite stay as the load/failure fallback and the restock marker),
+ * the Sleepy Grenade, Zzz clouds and
  * sleep markers, the Filibuster speech-bubble stream and the Fact-Check Shield bubble.
  * Player-side gags (laser eyes, redaction bars, book, mic prop) live in the operative rig.
  */
@@ -361,6 +372,12 @@ export class MemeWorldFx {
   private readonly padIconTex: Record<MemeItemId, THREE.CanvasTexture>;
   private readonly padIcons: THREE.Sprite[] = [];
   private readonly padIconKeys: Array<MemeItemId | null> = [null, null, null];
+  /** Run 2.9: one PickupModel per meme item per pad, attached as each power-up GLB loads. */
+  private readonly padModels: Array<Partial<Record<MemeItemId, PickupModel>>> = [{}, {}, {}];
+  /** The GLB item currently shown on each pad (null while the procedural pad or restock ring shows). */
+  private readonly padShown: Array<MemeItemId | null> = [null, null, null];
+  /** Last simulation handed to update(); getProbe() reads pad state from it on demand. */
+  private lastSim: SimulationState | null = null;
 
   private readonly grenadeGroup = new THREE.Group();
   private readonly cloudGroup = new THREE.Group();
@@ -437,6 +454,22 @@ export class MemeWorldFx {
       sprite.visible = false;
       scene.add(sprite);
       this.padIcons.push(sprite);
+    }
+
+    // ---- Run 2.9: GLB pad props. Each power-up GLB becomes one spinning/bobbing prop per pad. ----
+    preloadPickupModels(MEME_PICKUP_MODELS);
+    for (const item of PAD_ROTATION) {
+      const name = MEME_PICKUP_MODEL[item];
+      void loadPickupTemplate(name)
+        .then((tpl) => {
+          for (let i = 0; i < PAD_COUNT; i++) {
+            const model = new PickupModel(tpl, { scale: MEME_PAD_SCALE[item] });
+            model.root.visible = false;
+            scene.add(model.root);
+            this.padModels[i][item] = model;
+          }
+        })
+        .catch(() => undefined);
     }
 
     // ---- Sleepy Grenade projectile. ----
@@ -602,6 +635,7 @@ export class MemeWorldFx {
     dt: number,
     camera: THREE.Camera,
   ): void {
+    this.lastSim = sim;
     const time = sim.time;
     this.updatePads(sim, time);
     this.updateGrenade(sim, time);
@@ -617,26 +651,56 @@ export class MemeWorldFx {
     for (let i = 0; i < PAD_COUNT; i++) {
       const pad = sim.pads[i];
       if (!pad) continue;
+      const models = this.padModels[i];
+      const icon = this.padIcons[i];
+      // Drop any prop that no longer matches this pad's current item.
+      if (this.padShown[i] !== null && this.padShown[i] !== pad.item) {
+        for (const item of PAD_ROTATION) {
+          const shown = models[item];
+          if (shown) shown.root.visible = false;
+        }
+        this.padShown[i] = null;
+      }
+      const model = pad.item ? models[pad.item] ?? null : null;
+      if (pad.item && model) {
+        // GLB prop mode: the pack prop, pack ring and halo pulse replace the procedural ring and label.
+        model.root.visible = true;
+        model.root.position.set(pad.x, pad.y, pad.z);
+        model.setPropVisible(true);
+        model.setGlowVisible(true);
+        model.update(time, i * 1.1, { spin: 1.15, bob: 0.042, pulse: 1 });
+        this.padShown[i] = pad.item;
+        // Hide the procedural instanced ring for this pad (zero scale) and its fallback label.
+        this.ringMatrix.makeScale(0, 0, 0);
+        this.ringMatrix.setPosition(pad.x, pad.y + PAD_RING_Y, pad.z);
+        this.ringMesh.setMatrixAt(i, this.ringMatrix);
+        colorDirty = true;
+        if (icon) {
+          icon.visible = false;
+          this.padIconKeys[i] = null;
+        }
+        continue;
+      }
+      // Procedural fallback (GLB still loading or failed): ring + label icon; an empty pad shows the restock ring only.
       this.ringMatrix.makeScale(breathe, 1, breathe);
       this.ringMatrix.setPosition(pad.x, pad.y + PAD_RING_Y, pad.z);
       this.ringMesh.setMatrixAt(i, this.ringMatrix);
       this.ringColor.set(pad.item ? PAD_ACTIVE : PAD_RESTOCK);
       this.ringMesh.setColorAt(i, this.ringColor);
       colorDirty = true;
-
-      const icon = this.padIcons[i];
-      if (!icon) continue;
-      if (pad.item) {
-        if (this.padIconKeys[i] !== pad.item) {
-          this.padIconKeys[i] = pad.item;
-          const mat = icon.material as THREE.SpriteMaterial;
-          mat.map = this.padIconTex[pad.item];
+      if (icon) {
+        if (pad.item) {
+          if (this.padIconKeys[i] !== pad.item) {
+            this.padIconKeys[i] = pad.item;
+            const mat = icon.material as THREE.SpriteMaterial;
+            mat.map = this.padIconTex[pad.item];
+          }
+          icon.visible = true;
+          icon.position.set(pad.x, pad.y + 2.26 + Math.sin(time * 2 + i * 1.7) * 0.07, pad.z);
+        } else {
+          this.padIconKeys[i] = null;
+          icon.visible = false;
         }
-        icon.visible = true;
-        icon.position.set(pad.x, pad.y + 2.26 + Math.sin(time * 2 + i * 1.7) * 0.07, pad.z);
-      } else {
-        this.padIconKeys[i] = null;
-        icon.visible = false;
       }
     }
     this.ringMesh.instanceMatrix.needsUpdate = true;
@@ -832,6 +896,17 @@ export class MemeWorldFx {
       this.shieldRim.visible = false;
       this.stampSprite.visible = false;
     }
+  }
+
+  /** QA: meme pad state (current item, GLB shown, loaded GLBs, live pulse/bob numbers). */
+  getProbe(): Array<{ id: string; item: string | null; glb: boolean; shown: string | null; loaded: string[]; model: PickupModelDebug | null }> {
+    const pads = this.lastSim?.pads ?? [];
+    return pads.map((pad, i) => {
+      const models = this.padModels[i];
+      const loaded = PAD_ROTATION.flatMap((item) => (models[item] ? [MEME_PICKUP_MODEL[item] as string] : []));
+      const model = pad.item ? models[pad.item] ?? null : null;
+      return { id: pad.id, item: pad.item, glb: !!model, shown: model ? pad.item : null, loaded, model: model ? model.getDebug() : null };
+    });
   }
 
   /** Debug helper: number of live speech bubbles. */

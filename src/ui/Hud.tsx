@@ -465,15 +465,30 @@ export function Hud({ onPlayAgain, onReturnToLobby }: HudProps) {
       </div>
 
       {ctf && hud.ctfEventTimer > 0 && hud.ctfEvent && (
-        <div className={`hud-ctf-event ctf-event--${hud.ctfEventTeam ?? "none"}`} key={hud.ctfEventSerial} role="status" aria-live="polite">
+        <div className={`hud-ctf-event ctf-event--${hud.ctfEventTeam ?? "none"}`} key={`ctf-event-${hud.ctfEventSerial}`} role="status" aria-live="polite">
           {hud.ctfEvent}
+        </div>
+      )}
+
+      {hud.toastTimer > 0 && hud.toastText && (
+        <div
+          className={`hud-toast hud-toast--${hud.toastKind ?? "item"}`}
+          key={`toast-${hud.toastSerial}`}
+          data-testid="pickup-toast"
+          data-kind={hud.toastKind ?? "item"}
+          data-serial={hud.toastSerial}
+          role="status"
+          aria-live="polite"
+        >
+          <span className="hud-toast-mark" aria-hidden="true" />
+          <span className="hud-toast-text">{hud.toastText}</span>
         </div>
       )}
 
       <KnockoutBanner hud={hud} />
       <SpecialBanner hud={hud} />
       {hud.captureTimer > 0 && hud.captureDistrict && (
-        <div className="hud-capture" key={hud.captureSerial} role="status" aria-live="polite">
+        <div className="hud-capture" key={`capture-${hud.captureSerial}`} role="status" aria-live="polite">
           <span>District captured</span>
           <strong>{hud.captureDistrict}</strong>
           <span className="hud-capture-reward">+25 CC · +50 XP</span>
