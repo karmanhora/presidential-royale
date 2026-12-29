@@ -833,8 +833,11 @@ export class FirstPersonViewModel {
     this.meleeOn = meleeOn;
     this.activeGun = gun;
 
-    // ADS blend (~180 ms) and scope state.
-    this.adsW = approach(this.adsW, p.aiming && !meleeOn ? 1 : 0, ADS_BLEND_RATE, d);
+    // ADS blend (~180 ms) and scope state. A reload takes the viewmodel out of ADS: the v3
+    // sights sit 7-36 cm from the eye, so the rolling reload pose cannot be drawn on top of
+    // them. The hip reload shows instead and the gun re-aims when the reload ends.
+    const wantAds = p.aiming && !meleeOn && !p.reloading;
+    this.adsW = approach(this.adsW, wantAds ? 1 : 0, ADS_BLEND_RATE, d);
     const ads = smoothstep(0, 1, this.adsW);
     this.scoped = !meleeOn && weaponId === "marksman" && this.adsW > 0.85;
     // The scoped Exit Poll hides gun and hands behind the reticle overlay at full ADS.
@@ -881,10 +884,14 @@ export class FirstPersonViewModel {
     const bobX = Math.sin(this.bobPhase) * 0.016 * moveAmt * bobMul;
     const bobY = -Math.abs(Math.sin(this.bobPhase)) * 0.013 * moveAmt * bobMul;
     const bobRoll = sprinting ? Math.sin(this.bobPhase) * 0.03 * (1 - 0.7 * ads) * (1 - this.sprintW) : 0;
-    // Breathing fades out with ADS: the v3 sights sit 7-55 cm from the eye, so any residual
-    // pivot translation would walk the Sight node off the reticle (marks it 13 px at 7 cm).
-    const breatheY = Math.sin(time * 1.7) * 0.0022 * (1 - ads);
-    const breathePitch = Math.sin(time * 1.1) * 0.0035 * (1 - ads);
+    // Breathing, sway and walk bob all fade out with ADS: the v3 sights sit 7-55 cm from the
+    // eye, so the old Run 1.9 amounts (kept for 0.46-0.95 m sights) walked the Sight node up to
+    // 15 px off the reticle while walking and 8 px on a turn. Recoil translation also fades
+    // (18 mm at 14 cm would throw the dot 96 px); the recoil rotation keeps 20 % so a shot reads.
+    const steady = 1 - ads;
+    const kickRot = 1 - 0.8 * ads;
+    const breatheY = Math.sin(time * 1.7) * 0.0022 * steady;
+    const breathePitch = Math.sin(time * 1.1) * 0.0035 * steady;
 
     // Reveal during the 250 ms camera dolly: the gun rises into frame.
     const rise = (1 - smoothstep(0, 1, clamp(reveal, 0, 1))) * 0.42;
@@ -895,14 +902,14 @@ export class FirstPersonViewModel {
     const recoilYaw = def.recoilYaw;
     const k = this.kick;
     this.swayPivot.position.set(
-      this.swayYaw * 0.22 + bobX,
-      this.swayPitch * -0.18 + bobY + breatheY - 0.24 * this.swapDip,
-      (0.012 + recoilPitch * 1.5) * k + (sprinting ? -0.012 * moveAmt : 0),
+      (this.swayYaw * 0.22 + bobX) * steady,
+      (this.swayPitch * -0.18 + bobY) * steady + breatheY - 0.24 * this.swapDip,
+      (0.012 + recoilPitch * 1.5) * k * steady + (sprinting ? -0.012 * moveAmt : 0),
     );
     this.swayPivot.rotation.set(
-      this.swayPitch + bobY * 0.6 + recoilPitch * 5.6 * k - 0.55 * this.swapDip + breathePitch,
-      this.swayYaw - recoilYaw * 2.6 * k * this.kickYaw,
-      bobRoll - recoilYaw * 5.5 * k * this.kickYaw,
+      (this.swayPitch + bobY * 0.6) * steady + recoilPitch * 5.6 * k * kickRot - 0.55 * this.swapDip + breathePitch,
+      this.swayYaw * steady - recoilYaw * 2.6 * k * this.kickYaw * kickRot,
+      bobRoll * steady - recoilYaw * 5.5 * k * this.kickYaw * kickRot,
     );
 
     // Gun pose: hip <-> ADS layout (Sight-centred), sprint carry, reload tilt, recoil position.
@@ -927,12 +934,12 @@ export class FirstPersonViewModel {
       // back a little so the magazine, the support hand and the well stay in view, clear of the
       // HUD panel, even when the magazine drops straight down (drop-style reloads).
       this.weaponPivot.position.set(
-        px - 0.07 * reloadW + this.swayYaw * 0.05,
+        px - 0.07 * reloadW + this.swayYaw * 0.05 * steady,
         py + 0.13 * reloadW,
         pz + 0.06 * this.swapDip - 0.12 * reloadW,
       );
       this.weaponPivot.rotation.set(
-        lerp3(spec.hipRot[0], adsPoseNow.rot[0], ads) - 0.12 * reloadW + recoilPitch * 0.9 * k + spec.sprintRot[0] * sw,
+        lerp3(spec.hipRot[0], adsPoseNow.rot[0], ads) - 0.12 * reloadW + recoilPitch * 0.9 * k * kickRot + spec.sprintRot[0] * sw,
         lerp3(spec.hipRot[1], adsPoseNow.rot[1], ads) + 0.1 * reloadW + spec.sprintRot[1] * sw,
         lerp3(spec.hipRot[2], adsPoseNow.rot[2], ads) - 0.5 * reloadW + spec.sprintRot[2] * sw,
       );

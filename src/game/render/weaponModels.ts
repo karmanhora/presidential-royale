@@ -165,7 +165,7 @@ function teamWordOf(team: Team): "Red" | "Blue" {
 /**
  * Clone one weapon template material: applies the env map, tints the team-coloured materials
  * (Team_Red / Team_Blue) and flags it for recompile. Shared by the third-person and loadout
- * rigs (env 0.95) and the first-person viewmodel's blaster clone (env 0.55).
+ * rigs (env 0.95) and the first-person viewmodel (env 0.95; 0.55 for the Talking Point Rifle).
  */
 export function cloneWeaponMaterial(
   source: THREE.Material,
