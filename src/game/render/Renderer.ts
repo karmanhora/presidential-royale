@@ -1511,8 +1511,9 @@ export class Renderer {
     }
     if (wantHidden) return;
 
-    v.vx = bot.vx;
-    v.vz = bot.vz;
+    // The shove velocity is part of the bot's visible motion, so the rig runs while it slides.
+    v.vx = bot.vx + bot.knockVX;
+    v.vz = bot.vz + bot.knockVZ;
     v.aiming = bot.aiming;
     v.speed = bot.speed;
     v.reloading = bot.reloading;

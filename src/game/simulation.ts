@@ -1,7 +1,7 @@
 import type { CampaignClass, Politician } from "../data/roster";
 import { getPolitician, opponentFor, type Team } from "../data/roster";
 import type { SfxName } from "./audio/synth";
-import { createBot, onBotDamaged, resetBot, shoveBot, stepBot, type BotContext } from "./bot";
+import { createBot, hasLineOfSight, onBotDamaged, resetBot, shoveBot, stepBot, type BotContext } from "./bot";
 import {
   FILIBUSTER_CONE_COS,
   FILIBUSTER_PUSH,
@@ -1383,27 +1383,12 @@ function updateDummies(sim: SimulationState, dt: number): void {
 }
 
 /**
- * Meme cones stop at walls: true when a solid blocks the line from the player's chest to a point,
- * so the Debate Mic and Filibuster Beam cannot reach the bot through cover.
+ * Meme cones stop at walls: true when the shared line-of-sight test fails between the player's
+ * chest and a point, so the Debate Mic and Filibuster Beam cannot reach the bot through cover.
  */
 function coneBlocked(sim: SimulationState, tx: number, ty: number, tz: number): boolean {
   const p = sim.player;
-  const x0 = p.x;
-  const y0 = p.y + 1.3;
-  const z0 = p.z;
-  const dx = tx - x0;
-  const dy = ty - y0;
-  const dz = tz - z0;
-  const dist = Math.hypot(dx, dy, dz);
-  if (dist < 0.05) return false;
-  const ux = dx / dist;
-  const uy = dy / dist;
-  const uz = dz / dist;
-  for (const s of sim.map.solids) {
-    const t = rayAABB(x0, y0, z0, ux, uy, uz, s, dist);
-    if (t < dist - 0.05) return true;
-  }
-  return false;
+  return !hasLineOfSight(sim.map, p.x, p.y + 1.3, p.z, tx, ty, tz);
 }
 
 /**
@@ -1467,13 +1452,17 @@ function updateMeme(sim: SimulationState, input: SimulationInput, dt: number): v
       const dist = Math.hypot(dx, dz);
       if (dist < 0.4 || dist > FILIBUSTER_RANGE) continue;
       if ((dx * fx + dz * fz) / dist < FILIBUSTER_CONE_COS) continue;
+      if (d === sim.bot) {
+        // The bot has a body: shove it down the cone and hold its fire while the beam is on it.
+        // It does not use the dummy wobble, so it skips the recoil write below.
+        if (!coneBlocked(sim, sim.bot.x, sim.bot.y + 1.15, sim.bot.z)) {
+          shoveBot(sim, dx / dist, dz / dist, FILIBUSTER_BOT_SHOVE * dt);
+          sim.bot.stunTimer = Math.max(sim.bot.stunTimer, 0.12);
+        }
+        continue;
+      }
       d.recoilVX += (dx / dist) * FILIBUSTER_PUSH * dt;
       d.recoilVZ += (dz / dist) * FILIBUSTER_PUSH * dt;
-      if (d === sim.bot && !coneBlocked(sim, sim.bot.x, sim.bot.y + 1.15, sim.bot.z)) {
-        // The bot has a body: shove it down the cone and hold its fire while the beam is on it.
-        shoveBot(sim, dx / dist, dz / dist, FILIBUSTER_BOT_SHOVE * dt);
-        sim.bot.stunTimer = Math.max(sim.bot.stunTimer, 0.12);
-      }
     }
   }
 
@@ -1576,6 +1565,8 @@ function updateMeme(sim: SimulationState, input: SimulationInput, dt: number): v
           const dist = Math.hypot(dx, dz);
           if (dist < 0.4 || dist > MIC_CONE_RANGE) continue;
           if ((dx * fx + dz * fz) / dist < MIC_CONE_COS) continue;
+          // The bot has a body (handled below); it does not use the dummy wobble.
+          if (d === sim.bot) continue;
           d.recoilVX = clamp(d.recoilVX + (dx / dist) * MIC_KNOCKBACK, -10, 10);
           d.recoilVZ = clamp(d.recoilVZ + (dz / dist) * MIC_KNOCKBACK, -10, 10);
           d.flashTimer = Math.max(d.flashTimer, 0.12);
@@ -1595,7 +1586,6 @@ function updateMeme(sim: SimulationState, input: SimulationInput, dt: number): v
           ) {
             shoveBot(sim, dx / dist, dz / dist, MIC_BOT_KNOCK);
             micBot.stunTimer = Math.max(micBot.stunTimer, MIC_BOT_STUN);
-            micBot.flashTimer = Math.max(micBot.flashTimer, 0.12);
           }
         }
         cue(sim, "micDrop");

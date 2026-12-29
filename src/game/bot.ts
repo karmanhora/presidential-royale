@@ -1,8 +1,9 @@
 import type { Team } from "../data/roster";
 import type { SfxName } from "./audio/synth";
 import { findPath, navDistances } from "./maps/nav";
+import type { Solid } from "./map";
 import type { GameMap, NavGraph } from "./maps/types";
-import { circleOverlapsBox, clamp, lerp, rayAABB, rayCylinder } from "./math";
+import { clamp, lerp, rayAABB, rayCylinder } from "./math";
 import type { BotState, SimulationState } from "./types";
 import { RIFLE } from "./weapons";
 
@@ -63,8 +64,6 @@ export const BOT_CONFIG = {
   retreatCooldown: 7,
   /** Red Tape slow factor applied to the bot's move speed. */
   slowSpeedMult: 0.55,
-  /** Redacted Files: within this distance the bot still sees the player (m). */
-  redactedRevealRange: 4,
   /** Radius of the player hit cylinder the bot shoots at (m). */
   playerHitRadius: 0.4,
   /** Max range at which the bot pulls the trigger (m). */
@@ -92,6 +91,8 @@ const BOT_GRAVITY = -19.5;
 const BOT_KNOCK_DAMP = 6;
 /** Cap on the shove velocity (m/s). */
 const BOT_KNOCK_MAX = 24;
+/** Contact tolerance (m) for the face test that keeps a flush body sliding instead of snapping. */
+const BOT_SKIN = 0.002;
 
 /* ------------------------------ navigation helpers ------------------------------ */
 
@@ -121,7 +122,7 @@ function nearestNode(nav: NavGraph, x: number, y: number, z: number): number {
 }
 
 /** Clear line of sight between two points against the map solids and the ground. */
-function hasLineOfSight(map: GameMap, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean {
+export function hasLineOfSight(map: GameMap, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean {
   const dx = x1 - x0;
   const dy = y1 - y0;
   const dz = z1 - z0;
@@ -319,45 +320,69 @@ function syncAnchor(bot: BotState): void {
 }
 
 /**
+ * True when the capsule at (x, z) overlaps a solid by more than floating-point noise. The 0.1 mm
+ * skin keeps a body that is flush against a face sliding along it, instead of reading the
+ * double-precision touch (22.5 - 0.38 = 22.12 leaves dx 0.379999999999999 < 0.38) as a hit.
+ */
+function overlapsSolid(x: number, z: number, s: Solid): boolean {
+  const nx = clamp(x, s.minX, s.maxX);
+  const nz = clamp(z, s.minZ, s.maxZ);
+  const dx = x - nx;
+  const dz = z - nz;
+  const r = BOT_RADIUS - 1e-4;
+  return dx * dx + dz * dz < r * r;
+}
+
+/**
  * Horizontal capsule move against solids, ramp cheeks and the play bounds (same rules as the
- * player), one axis at a time. `stopBodyVel` zeroes the walk velocity on a blocked axis; an
- * external shove passes false so the slide does not cancel the bot's own movement.
+ * player), one axis at a time. A blocked axis resolves only against the face the bot was outside
+ * of before the move; a body already beside the box (flush or at a corner) stops on that axis and
+ * is never snapped across to the far face. `stopBodyVel` zeroes the walk velocity on a blocked
+ * axis; an external shove passes false so the slide does not cancel the bot's own movement.
  */
 function slideBot(sim: SimulationState, bot: BotState, moveX: number, moveZ: number, stopBodyVel: boolean): void {
   const map = sim.map;
   const solids = map.solids;
   const bounds = map.bounds;
   if (Math.abs(moveX) > 1e-6) {
-    let nx = bot.x + moveX;
+    const fromX = bot.x;
+    let nx = fromX + moveX;
+    let blocked = false;
     for (const s of solids) {
       if (s.maxY <= bot.y + BOT_STEP_UP || s.minY >= bot.y + BOT_HEIGHT - 0.04) continue;
-      if (circleOverlapsBox(nx, bot.z, BOT_RADIUS, s.minX, s.maxX, s.minZ, s.maxZ)) {
-        nx = moveX > 0 ? s.minX - BOT_RADIUS : s.maxX + BOT_RADIUS;
-        if (stopBodyVel) bot.vx = 0;
-      }
+      if (!overlapsSolid(nx, bot.z, s)) continue;
+      if (moveX > 0 && fromX <= s.minX - BOT_RADIUS + BOT_SKIN) nx = s.minX - BOT_RADIUS;
+      else if (moveX < 0 && fromX >= s.maxX + BOT_RADIUS - BOT_SKIN) nx = s.maxX + BOT_RADIUS;
+      else nx = fromX;
+      blocked = true;
     }
     const ramp = map.rampHeightAt(nx, bot.z);
     if (ramp !== null && ramp > bot.y + BOT_STEP_UP) {
-      nx = bot.x;
-      if (stopBodyVel) bot.vx = 0;
+      nx = fromX;
+      blocked = true;
     }
     bot.x = clamp(nx, bounds.minX, bounds.maxX);
+    if (blocked && stopBodyVel) bot.vx = 0;
   }
   if (Math.abs(moveZ) > 1e-6) {
-    let nz = bot.z + moveZ;
+    const fromZ = bot.z;
+    let nz = fromZ + moveZ;
+    let blocked = false;
     for (const s of solids) {
       if (s.maxY <= bot.y + BOT_STEP_UP || s.minY >= bot.y + BOT_HEIGHT - 0.04) continue;
-      if (circleOverlapsBox(bot.x, nz, BOT_RADIUS, s.minX, s.maxX, s.minZ, s.maxZ)) {
-        nz = moveZ > 0 ? s.minZ - BOT_RADIUS : s.maxZ + BOT_RADIUS;
-        if (stopBodyVel) bot.vz = 0;
-      }
+      if (!overlapsSolid(bot.x, nz, s)) continue;
+      if (moveZ > 0 && fromZ <= s.minZ - BOT_RADIUS + BOT_SKIN) nz = s.minZ - BOT_RADIUS;
+      else if (moveZ < 0 && fromZ >= s.maxZ + BOT_RADIUS - BOT_SKIN) nz = s.maxZ + BOT_RADIUS;
+      else nz = fromZ;
+      blocked = true;
     }
     const ramp = map.rampHeightAt(bot.x, nz);
     if (ramp !== null && ramp > bot.y + BOT_STEP_UP) {
-      nz = bot.z;
-      if (stopBodyVel) bot.vz = 0;
+      nz = fromZ;
+      blocked = true;
     }
     bot.z = clamp(nz, bounds.minZ, bounds.maxZ);
+    if (blocked && stopBodyVel) bot.vz = 0;
   }
 }
 
@@ -700,9 +725,8 @@ export function stepBot(sim: SimulationState, dt: number, ctx: BotContext): void
   const dist = Math.hypot(dxp, dzp);
   const toX = dist > 1e-4 ? dxp / dist : 1;
   const toZ = dist > 1e-4 ? dzp / dist : 0;
-  // Redacted Files: past arm's reach the bot cannot pick the semi-transparent player out.
-  const redactedHidden = p.redactedTimer > 0 && dist > cfg.redactedRevealRange;
-  const targetable = !p.dead && p.spawnProtect <= 0 && !redactedHidden;
+  // Redacted Files: the bot cannot see or target the player while the redaction lasts.
+  const targetable = !p.dead && p.spawnProtect <= 0 && p.redactedTimer <= 0;
   const eyeY = bot.y + BOT_EYE;
   const torsoY = p.y + 1.15 - 0.4 * p.crouchBlend;
   const nav = sim.map.nav;
