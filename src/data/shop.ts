@@ -11,7 +11,7 @@ import { rarityFromName } from "./rarity";
 
 export const COSMETICS = cosmeticsRaw as unknown as CosmeticsData;
 
-export type ShopCategory = "emotes" | "weapon-skins" | "suits" | "ties" | "banners";
+export type ShopCategory = "emotes" | "weapon-skins" | "suits" | "ties" | "hats" | "back-bling" | "banners";
 
 export interface CategoryDef {
   id: ShopCategory;
@@ -24,6 +24,8 @@ export const SHOP_CATEGORIES: readonly CategoryDef[] = [
   { id: "weapon-skins", label: "Weapon Skins", kicker: "Finish only · no stat change" },
   { id: "suits", label: "Suits", kicker: "Wardrobe · team trim stays" },
   { id: "ties", label: "Ties", kicker: "Pattern on the centre line" },
+  { id: "hats", label: "Hats", kicker: "Headwear · team colours" },
+  { id: "back-bling", label: "Back Bling", kicker: "Back racks · team trim" },
   { id: "banners", label: "Banners", kicker: "Nameplate · KO feed flair" },
 ];
 
@@ -32,8 +34,22 @@ export const SHOP_SECTIONS: readonly { id: ShopCategory; label: string }[] = [
   { id: "emotes", label: "Emotes" },
   { id: "weapon-skins", label: "Weapon Skins" },
   { id: "suits", label: "Suits & Ties" },
+  { id: "hats", label: "Hats & Bling" },
   { id: "banners", label: "Banners" },
 ];
+
+/** Procedural hat models (src/game/cosmetics/accessories.ts). */
+export type HatKind = "campaign-cap" | "hard-hat" | "ranger-hat" | "top-hat";
+/** Procedural back-bling models (src/game/cosmetics/accessories.ts). */
+export type BackBlingKind = "ballot-box" | "pennant" | "boombox" | "briefcase";
+
+/** Rarity weights for random bot cosmetics: common goods show up far more often. */
+export const RARITY_WEIGHT: Record<Rarity, number> = {
+  starter: 1,
+  common: 6,
+  rare: 3,
+  legendary: 1,
+};
 
 export interface BannerDef {
   slug: string;
@@ -69,6 +85,10 @@ export interface ShopItem {
   suit?: SuitDef;
   /** Tie items. */
   tie?: TiePattern;
+  /** Hat items (procedural headwear, painted in team colours). */
+  hat?: HatKind;
+  /** Back-bling items (procedural back racks, painted in team colours). */
+  backBling?: BackBlingKind;
   /** Banner items. */
   banner?: BannerDef;
   /** Short KO feed flair tag for banner items (shown on knockout feed lines the wearer scores). */
@@ -191,6 +211,59 @@ for (const tie of TIE_ITEMS) {
   });
 }
 
+const HAT_ITEMS: Array<{
+  hat: HatKind;
+  id: string;
+  name: string;
+  price: number;
+  rarity: Rarity;
+  blurb: string;
+}> = [
+  { hat: "campaign-cap", id: "hat-campaign-cap", name: "Campaign Cap", price: 200, rarity: "common", blurb: "A cap in party colours. The brim keeps the press out of your eyes." },
+  { hat: "hard-hat", id: "hat-hard-hat", name: "Campaign Hard Hat", price: 250, rarity: "common", blurb: "For unplanned construction of a landslide." },
+  { hat: "ranger-hat", id: "hat-ranger-hat", name: "Ranger Hat", price: 450, rarity: "rare", blurb: "Wide brim, party band. Ready for any town hall." },
+  { hat: "top-hat", id: "hat-top-hat", name: "Top Hat", price: 700, rarity: "legendary", blurb: "Black silk with a party band. For the inaugural ball or a filibuster." },
+];
+for (const h of HAT_ITEMS) {
+  items.push({
+    id: h.id,
+    category: "hats",
+    name: h.name,
+    rarity: h.rarity,
+    price: h.price,
+    blurb: h.blurb,
+    note: "Team colours · no stat change",
+    hat: h.hat,
+  });
+}
+
+const BACK_BLING_ITEMS: Array<{
+  backBling: BackBlingKind;
+  id: string;
+  name: string;
+  price: number;
+  rarity: Rarity;
+  blurb: string;
+  note: string;
+}> = [
+  { backBling: "ballot-box", id: "back-ballot-box", name: "Ballot Box", price: 200, rarity: "common", blurb: "Carry the ballot box with you. It is, somehow, always full.", note: "Back bling · team trim" },
+  { backBling: "pennant", id: "back-pennant", name: "Rally Pennant", price: 250, rarity: "common", blurb: "A party pennant over one shoulder. Waves without using a hand.", note: "Back bling · team colours" },
+  { backBling: "boombox", id: "back-boombox", name: "Boombox", price: 450, rarity: "rare", blurb: "Two speakers and a handle. Plays nothing, looks loud.", note: "Back bling · team trim" },
+  { backBling: "briefcase", id: "back-briefcase", name: "Leather Briefcase", price: 700, rarity: "legendary", blurb: "Brown leather with gold trim. The donor list is inside.", note: "Back bling · gold trim" },
+];
+for (const b of BACK_BLING_ITEMS) {
+  items.push({
+    id: b.id,
+    category: "back-bling",
+    name: b.name,
+    rarity: b.rarity,
+    price: b.price,
+    blurb: b.blurb,
+    note: b.note,
+    backBling: b.backBling,
+  });
+}
+
 const BANNER_ITEMS: Array<{
   id: string;
   name: string;
@@ -295,6 +368,16 @@ export function resolveTie(itemId: string | null | undefined): TiePattern | null
 export function resolveBanner(itemId: string | null | undefined): BannerDef | null {
   if (!itemId) return null;
   return shopItem(itemId)?.banner ?? null;
+}
+
+export function resolveHat(itemId: string | null | undefined): HatKind | null {
+  if (!itemId) return null;
+  return shopItem(itemId)?.hat ?? null;
+}
+
+export function resolveBackBling(itemId: string | null | undefined): BackBlingKind | null {
+  if (!itemId) return null;
+  return shopItem(itemId)?.backBling ?? null;
 }
 
 export function tieBaseFor(suit: SuitDef | null, team: "red" | "blue"): string | null {

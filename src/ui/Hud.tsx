@@ -12,8 +12,6 @@ import {
   subscribeHud,
   type HudSnapshot,
 } from "../state/hudStore";
-import { bannerFlair } from "../data/shop";
-import { useProfile } from "../state/profile";
 import { EmoteWheel, LevelUpOverlay, MatchPayout } from "./MetaHud";
 
 interface HudProps {
@@ -337,9 +335,6 @@ function KnockoutBanner({ hud }: { hud: HudSnapshot }) {
 
 export function Hud({ onPlayAgain }: HudProps) {
   const hud = useSyncExternalStore(subscribeHud, getHudSnapshot);
-  // The equipped nameplate banner also flairs the knockout feed lines the player scores.
-  const profile = useProfile();
-  const feedFlair = bannerFlair(profile.equipped.banner);
   const hpRatio = Math.max(0, Math.min(1, hud.hp / hud.maxHp));
   const partyLetter = hud.team === "red" ? "R" : "D";
   const win = hud.winner === hud.team;
@@ -401,8 +396,8 @@ export function Hud({ onPlayAgain }: HudProps) {
                 {entry.team === "red" ? "R" : "D"}
               </span>
               <span className="feed-line">
-                {feedFlair && entry.id > 0 && entry.team === hud.team && (
-                  <span className="feed-flair">{feedFlair}</span>
+                {entry.flair && entry.id > 0 && (
+                  <span className="feed-flair">{entry.flair}</span>
                 )}
                 {entry.line}
               </span>
@@ -566,8 +561,8 @@ export function Hud({ onPlayAgain }: HudProps) {
             </p>
             <p className="match-over-sub">
               {win
-                ? `${hud.mapName} is yours. The other candidate is drafting a concession speech.`
-                : `The other candidate took ${hud.mapName}. Call for a recount and run it back.`}
+                ? `${hud.mapName} is yours. The rival ticket is drafting a concession speech.`
+                : `The rival ticket took ${hud.mapName}. Call for a recount and run it back.`}
             </p>
             <MatchPayout />
             <button type="button" className="match-over-btn" onClick={onPlayAgain}>

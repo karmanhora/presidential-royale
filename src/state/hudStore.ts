@@ -168,7 +168,7 @@ const INITIAL_HUD: HudSnapshot = {
   specialRule: "",
   redScore: 0,
   blueScore: 0,
-  targetScore: 10,
+  targetScore: 270,
   winner: null,
   matchOver: false,
   suddenDeath: false,
@@ -324,7 +324,9 @@ function feedEqual(a: FeedEntry[], b: FeedEntry[]): boolean {
   if (a === b) return true;
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
-    if (a[i].id !== b[i].id || a[i].line !== b[i].line || a[i].team !== b[i].team) return false;
+    if (a[i].id !== b[i].id || a[i].line !== b[i].line || a[i].team !== b[i].team || a[i].flair !== b[i].flair) {
+      return false;
+    }
   }
   return true;
 }

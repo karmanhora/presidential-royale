@@ -2,9 +2,20 @@ import type * as THREE from "three";
 import type { Team } from "../../data/roster";
 import type { SuitDef, WeaponSkinDef } from "./cosmetics";
 import { applySuit, applyTie, type TiePattern } from "./cosmetics";
-import { COSMETICS, resolveSuit, resolveTie, resolveWeaponSkin, tieBaseFor } from "../../data/shop";
+import {
+  COSMETICS,
+  resolveBackBling,
+  resolveHat,
+  resolveSuit,
+  resolveTie,
+  resolveWeaponSkin,
+  tieBaseFor,
+  type BackBlingKind,
+  type HatKind,
+} from "../../data/shop";
 import type { GunRig } from "../render/weaponModels";
 import { applyWeaponSkin } from "./cosmetics";
+import { attachAccessories } from "./accessories";
 
 /** What the player currently wears, resolved for one team (camo follows the team). */
 export interface AppliedCosmetics {
@@ -13,6 +24,10 @@ export interface AppliedCosmetics {
   tie: TiePattern | null;
   /** Centre-line tie base override for dark suits (Velvet Rally contrast fix). */
   tieBase: string | null;
+  /** Equipped hat model, painted in team colours. */
+  hat: HatKind | null;
+  /** Equipped back-bling model, painted in team colours. */
+  backBling: BackBlingKind | null;
   /** Equipped nameplate banner id, or null for the classic plate. */
   bannerId: string | null;
 }
@@ -22,6 +37,8 @@ export const DEFAULT_COSMETICS: AppliedCosmetics = {
   suit: null,
   tie: null,
   tieBase: null,
+  hat: null,
+  backBling: null,
   bannerId: null,
 };
 
@@ -38,6 +55,9 @@ export function applyOperativeCosmetics(
   if (cosmetics.suit) applySuit(root, cosmetics.suit, team, COSMETICS);
   if (cosmetics.suit || cosmetics.tie || cosmetics.tieBase) {
     applyTie(root, cosmetics.tie, COSMETICS, cosmetics.tieBase);
+  }
+  if (cosmetics.hat || cosmetics.backBling) {
+    attachAccessories(root, cosmetics.hat, cosmetics.backBling, team);
   }
 }
 
@@ -73,6 +93,8 @@ export interface EquippedIds {
   weaponSkin: string | null;
   suit: string | null;
   tie: string | null;
+  hat: string | null;
+  backBling: string | null;
   banner: string | null;
 }
 
@@ -88,6 +110,8 @@ export function resolveAppliedCosmetics(
     suit,
     tie: resolveTie(equipped.tie),
     tieBase: tieBaseFor(suit, team),
+    hat: resolveHat(equipped.hat),
+    backBling: resolveBackBling(equipped.backBling),
     bannerId: equipped.banner,
   };
 }

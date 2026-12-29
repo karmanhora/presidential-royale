@@ -28,6 +28,8 @@ export interface EquippedCosmetics {
   weaponSkin: string | null;
   suit: string | null;
   tie: string | null;
+  hat: string | null;
+  backBling: string | null;
   banner: string | null;
 }
 
@@ -84,6 +86,8 @@ const EQUIP_SLOT: Record<ShopCategory, keyof EquippedCosmetics> = {
   "weapon-skins": "weaponSkin",
   suits: "suit",
   ties: "tie",
+  hats: "hat",
+  "back-bling": "backBling",
   banners: "banner",
 };
 
@@ -99,6 +103,8 @@ function defaultProfile(): ProfileState {
       weaponSkin: null,
       suit: null,
       tie: null,
+      hat: null,
+      backBling: null,
       banner: null,
     },
     passXp: 0,
@@ -150,6 +156,8 @@ function sanitize(raw: unknown): ProfileState {
     weaponSkin: pickEquipped("weaponSkin", eqRaw.weaponSkin),
     suit: pickEquipped("suit", eqRaw.suit),
     tie: pickEquipped("tie", eqRaw.tie),
+    hat: pickEquipped("hat", eqRaw.hat),
+    backBling: pickEquipped("backBling", eqRaw.backBling),
     banner: pickEquipped("banner", eqRaw.banner),
   };
 

@@ -168,7 +168,7 @@ export function PauseMenu({
                   Quit to loadout
                 </button>
                 <p className="pause-note">
-                  1v1 match vs one rival bot. First to 10 knockouts takes {mapName}.
+                  5v5 match: you and 4 allied bots vs 5 rival bots. First to 270 electoral votes (10 knockouts) takes {mapName}.
                 </p>
               </div>
 
@@ -320,8 +320,8 @@ export function PauseMenu({
                   How to play
                 </h2>
                 <p id="pause-desc" className="pause-desc">
-                  {howtoIntro} One rival candidate patrols it with a Talking Point Rifle.
-                  First to 10 knockouts takes the match; if the clock runs out the leader wins, and a tie goes to sudden death.
+                  {howtoIntro} You lead 4 allied bots against 5 rival candidates with random weapons.
+                  Each knockout is 27 electoral votes. First to 270 (10 knockouts) takes the match; if the clock runs out the leader wins, and a tie goes to sudden death.
                 </p>
               </div>
               <button
@@ -352,8 +352,8 @@ export function PauseMenu({
               <aside className="howto-notes" aria-label="Field test notes">
                 <h3 className="pause-subtitle">Field test notes</h3>
                 <p>
-                  Dummies flash and burst confetti, then respawn after a short count. There is no
-                  blood in this game.
+                  Rival bots flash and burst confetti when knocked out, then respawn at their HQ
+                  after 3 seconds. There is no blood in this game.
                 </p>
                 <p>
                   Clicking Resume asks the browser for pointer lock again. That click never fires
@@ -361,7 +361,7 @@ export function PauseMenu({
                 </p>
                 <p>
                   Walk over a glowing pad at the {padNames} to load a meme item.
-                  Press F to use it and T to taunt. All sound is synthesized in the browser; the
+                  Press F to use it and T to open the emote wheel. All sound is synthesized in the browser; the
                   volume and mute controls are in Settings.
                 </p>
                 <p>

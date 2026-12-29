@@ -1,17 +1,27 @@
 import type { CampaignClass, Politician } from "../data/roster";
-import { getPolitician, opponentFor, type Team } from "../data/roster";
+import { getPolitician, type Team } from "../data/roster";
 import { EMOTE_COOLDOWN, emoteById } from "../data/emotes";
 import type { SfxName } from "./audio/synth";
-import { createBot, hasLineOfSight, onBotDamaged, resetBot, shoveBot, stepBot, type BotContext } from "./bot";
+import {
+  BOT_CAPTURE_EMOTE_CHANCE,
+  BOT_EMOTE_COOLDOWN,
+  BOT_KO_EMOTE_CHANCE,
+  createBot,
+  hasLineOfSight,
+  onBotDamaged,
+  resetBot,
+  shoveBot,
+  stepBots,
+  type BotContext,
+} from "./bot";
+import { rollBotRecipes } from "./botLoadout";
 import {
   FILIBUSTER_CONE_COS,
-  FILIBUSTER_PUSH,
   FILIBUSTER_RANGE,
   ITEM_TIMERS,
   KNOCKOUT_BANNER_KINDS,
   MIC_CONE_COS,
   MIC_CONE_RANGE,
-  MIC_KNOCKBACK,
   PAD_PICKUP_RADIUS,
   PAD_RESPAWN_TIME,
   PAD_ROTATE_TIME,
@@ -33,6 +43,7 @@ import {
 } from "./math";
 import { OPINION, SPECIAL_TUNING, specialForPolitician, type SpecialDef } from "./specials";
 import type {
+  BotState,
   CameraPose,
   DummyState,
   PlayerState,
@@ -81,8 +92,14 @@ const MIC_BOT_STUN = 0.55;
 const FILIBUSTER_BOT_SHOVE = 55;
 /** Seconds a knocked-out player or bot stays out before respawning at its own HQ. */
 export const RESPAWN_TIME = 3;
-/** Knockouts needed to win the 1v1 match. */
-export const SCORE_TARGET = 10;
+/** Match size: the player + 4 allied bots against 5 rival bots. */
+export const SQUAD_SIZE = 5;
+export const ALLY_BOT_COUNT = SQUAD_SIZE - 1;
+export const RIVAL_BOT_COUNT = SQUAD_SIZE;
+/** Electoral votes per knockout: 10 knockouts reach the 270 needed to win. */
+export const KNOCKOUT_VOTES = 27;
+/** Electoral votes needed to win the match (the first to 270 rule). */
+export const SCORE_TARGET = 270;
 const SLIDE_DURATION = 0.78;
 /** Neutral district hold time (s) before the campaign captures it: one capture per district per match. */
 const CAPTURE_HOLD_TIME = 2;
@@ -141,8 +158,26 @@ export function createSimulation(
   const team = loadout.politician.team;
   const spawn = map.spawns[team];
   const botTeam: Team = team === "red" ? "blue" : "red";
-  const opponent = opponentFor(loadout.politician);
-  const bot = createBot(botTeam, map);
+  // 5v5 squads: ids 0-3 are allied bots, ids 4-8 are rival bots. Every bot rolls a random
+  // president (team-correct), class, weapon and shop cosmetics weighted by rarity.
+  const recipes = rollBotRecipes(team, ALLY_BOT_COUNT, RIVAL_BOT_COUNT);
+  const bots: BotState[] = recipes.map((recipe, index) => {
+    const ally = index < ALLY_BOT_COUNT;
+    const side: Team = ally ? team : botTeam;
+    const slot = ally ? index : index - ALLY_BOT_COUNT;
+    return createBot(side, map, {
+      id: index,
+      slot,
+      politicianId: recipe.politicianId,
+      classId: recipe.classId,
+      weaponId: recipe.weaponId,
+      equipped: recipe.equipped,
+      flair: recipe.flair,
+      emoteId: recipe.emoteId,
+    });
+  });
+  const firstRival = bots[ALLY_BOT_COUNT];
+  const opponent = getPolitician(firstRival.politicianId);
   const primaryId: WeaponId = PRIMARY_WEAPON_IDS.includes(loadout.primary) ? loadout.primary : RIFLE.id;
   const primaryDef = weaponById(primaryId);
   const player: PlayerState = {
@@ -225,12 +260,15 @@ export function createSimulation(
     classId: loadout.classId,
     baseFov,
     player,
-    dummies: [bot],
-    bot,
+    dummies: bots,
+    bots,
     botTeam,
     botPoliticianId: opponent.id,
     score: { red: 0, blue: 0 },
     targetScore: SCORE_TARGET,
+    playerKos: 0,
+    playerFlair: null,
+    botEmoteCooldown: 0,
     winner: null,
     matchOver: false,
     suddenDeath: false,
@@ -352,8 +390,9 @@ export function stepSimulation(
 
   // Match over: gameplay freezes on the final frame (time keeps running for idle animation).
   if (sim.matchOver) return;
+  if (sim.botEmoteCooldown > 0) sim.botEmoteCooldown = Math.max(0, sim.botEmoteCooldown - dt);
 
-  // Match clock: first to SCORE_TARGET, or the leader when time runs out; a tie goes to sudden death.
+  // Match clock: first to SCORE_TARGET electoral votes, or the leader when time runs out; a tie goes to sudden death.
   if (sim.matchTimer > 0) {
     sim.matchTimer = Math.max(0, sim.matchTimer - dt);
     if (sim.matchTimer <= 0 && !sim.suddenDeath) {
@@ -368,7 +407,7 @@ export function stepSimulation(
     }
   }
 
-  // Knocked-out player: the camera holds at HQ while the respawn timer runs and the bot plays on.
+  // Knocked-out player: the camera holds at HQ while the respawn timer runs and the squads play on.
   if (p.dead) {
     if (p.hurtTimer > 0) p.hurtTimer = Math.max(0, p.hurtTimer - dt);
     p.respawnTimer -= dt;
@@ -382,7 +421,7 @@ export function stepSimulation(
     updateProjectiles(sim, dt);
     updateTapeZones(sim, dt);
     updateDummies(sim, dt);
-    stepBot(sim, dt, makeBotCtx(sim));
+    stepBots(sim, dt, makeBotCtx(sim));
     if (p.dead && p.respawnTimer <= 0) respawnPlayer(sim);
     return;
   }
@@ -770,7 +809,7 @@ export function stepSimulation(
   updateProjectiles(sim, dt);
   updateTapeZones(sim, dt);
   updateDummies(sim, dt);
-  stepBot(sim, dt, makeBotCtx(sim));
+  stepBots(sim, dt, makeBotCtx(sim));
 }
 
 function cameraPivotBlocked(sim: SimulationState, x: number, y: number, z: number): boolean {
@@ -1114,7 +1153,7 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
     let hitDummy: DummyState | null = null;
     let dummyT = bestT;
     for (const d of sim.dummies) {
-      if (!d.active) continue;
+      if (!d.active || d.team === sim.team) continue;
       const t = rayCylinder(
         aimX,
         aimY,
@@ -1222,9 +1261,9 @@ function endMatch(sim: SimulationState, winner: Team): void {
 }
 
 /** Knockout bookkeeping: rotating feed line, rotating banner gag and their sound cues. */
-function registerKnockout(sim: SimulationState, team: Team, line: string): void {
+function registerKnockout(sim: SimulationState, team: Team, line: string, flair: string | null = null): void {
   sim.knockoutCount++;
-  sim.feed.unshift({ id: sim.knockoutCount, line, team });
+  sim.feed.unshift({ id: sim.knockoutCount, line, team, flair });
   if (sim.feed.length > 3) sim.feed.pop();
   sim.bannerSerial++;
   const kind = KNOCKOUT_BANNER_KINDS[(sim.knockoutCount - 1) % KNOCKOUT_BANNER_KINDS.length];
@@ -1239,12 +1278,92 @@ function registerKnockout(sim: SimulationState, team: Team, line: string): void 
   cue(sim, kind === "phone" ? "gagPhone" : kind === "split" ? "gagSplit" : "gagCards");
 }
 
+/** Who scored a knockout: the player squad, or one bot. Drives score, feed line and flair. */
+interface KnockoutCredit {
+  team: Team;
+  name: string;
+  flair: string | null;
+  byPlayer: boolean;
+  bot: BotState | null;
+}
+
+function playerCredit(sim: SimulationState): KnockoutCredit {
+  return { team: sim.team, name: playerLastName(sim), flair: sim.playerFlair, byPlayer: true, bot: null };
+}
+
+function botCredit(bot: BotState): KnockoutCredit {
+  return {
+    team: bot.team,
+    name: getPolitician(bot.politicianId).lastName,
+    flair: bot.flair,
+    byPlayer: false,
+    bot,
+  };
+}
+
+function victimName(d: DummyState): string {
+  return getPolitician((d as BotState).politicianId).lastName;
+}
+
 /**
- * Run 2.0: the bot's rifle round hit the player. A raised Fact-Check Shield absorbs the hit (the
- * bubble flashes and the TRUE ding rings). Otherwise Approval drops, the HUD shows where the shot
- * came from, a hit sound plays, and at 0 the player is knocked out for RESPAWN_TIME seconds.
+ * Start a bot's celebration emote after a knockout or capture. The chance roll and the global
+ * BOT_EMOTE_COOLDOWN rate cap keep bot emotes occasional: at most one bot starts one every 6 s.
  */
-function damagePlayer(sim: SimulationState, damage: number, fromX: number, fromZ: number): void {
+function tryBotEmote(sim: SimulationState, bot: BotState | null, chance: number): boolean {
+  if (!bot || !bot.active || sim.matchOver || bot.emote !== null) return false;
+  if (sim.botEmoteCooldown > 0 || !bot.emoteId) return false;
+  if (rand(sim) > chance) return false;
+  const def = emoteById(bot.emoteId);
+  if (!def) return false;
+  bot.emote = def.id;
+  bot.emoteTimer = def.duration;
+  bot.emoteSerial++;
+  bot.vx = 0;
+  bot.vz = 0;
+  bot.speed = 0;
+  bot.burstLeft = 0;
+  bot.aiming = false;
+  bot.reloading = false;
+  bot.mode = "patrol";
+  sim.botEmoteCooldown = BOT_EMOTE_COOLDOWN;
+  sim.events.push({ type: "emote", id: def.id, name: def.name, x: bot.x, y: bot.y, z: bot.z, bot: true, botId: bot.id });
+  return true;
+}
+
+/** One allied bot celebrates a team knockout or district capture (rate capped, chance roll). */
+function allyCelebration(sim: SimulationState, chance: number): void {
+  if (sim.botEmoteCooldown > 0 || sim.matchOver) return;
+  const allies = sim.bots.filter(
+    (b) =>
+      b.team === sim.team &&
+      b.active &&
+      b.emote === null &&
+      b.emoteId !== null &&
+      b.sleepTimer <= 0 &&
+      b.stunTimer <= 0,
+  );
+  if (allies.length === 0) return;
+  const pick = allies[Math.floor(rand(sim) * allies.length) % allies.length];
+  tryBotEmote(sim, pick, chance);
+}
+
+/** Add a knockout to the team score (KNOCKOUT_VOTES each) and end the match at 270. */
+function creditKnockout(sim: SimulationState, credit: KnockoutCredit, victim: string, lineOverride?: string): void {
+  sim.score[credit.team] += KNOCKOUT_VOTES;
+  registerKnockout(sim, credit.team, lineOverride ?? `${credit.name} \u25b8 ${victim}`, credit.flair);
+  if (credit.byPlayer) sim.playerKos += 1;
+  // Bots occasionally emote after a knockout: the scorer if a bot, else one allied bot.
+  if (credit.bot) tryBotEmote(sim, credit.bot, BOT_KO_EMOTE_CHANCE);
+  else if (credit.byPlayer) allyCelebration(sim, BOT_KO_EMOTE_CHANCE * 0.6);
+  if (sim.score[credit.team] >= sim.targetScore || sim.suddenDeath) endMatch(sim, credit.team);
+}
+
+/**
+ * A bot's round hit the player. A raised Fact-Check Shield absorbs the hit (the bubble flashes
+ * and the TRUE ding rings). Otherwise Approval drops, the HUD shows where the shot came from, a
+ * hit sound plays, and at 0 the player is knocked out for RESPAWN_TIME seconds.
+ */
+function damagePlayer(sim: SimulationState, damage: number, fromX: number, fromZ: number, shooter: BotState | null = null): void {
   const p = sim.player;
   if (p.dead || sim.matchOver || p.spawnProtect > 0) return;
   // Fact-Check Shield: every hit is absorbed while the bubble is up. No HP loss, no hurt cue.
@@ -1276,9 +1395,10 @@ function damagePlayer(sim: SimulationState, damage: number, fromX: number, fromZ
   p.reloading = false;
   p.reloadTimer = 0;
   p.spawnProtect = 0;
-  sim.score[sim.botTeam] += 1;
-  registerKnockout(sim, sim.botTeam, `${botLastName(sim)} \u25b8 ${playerLastName(sim)}`);
-  if (sim.score[sim.botTeam] >= sim.targetScore || sim.suddenDeath) endMatch(sim, sim.botTeam);
+  const credit: KnockoutCredit = shooter
+    ? botCredit(shooter)
+    : { team: sim.botTeam, name: botLastName(sim), flair: null, byPlayer: false, bot: null };
+  creditKnockout(sim, credit, playerLastName(sim));
 }
 
 /** Put the player back on their HQ pad with full approval, ammo and a short spawn shield. */
@@ -1362,7 +1482,16 @@ function makeBotCtx(sim: SimulationState): BotContext {
   return {
     rand: () => rand(sim),
     cue: (name, x, z, value) => cue(sim, name, x, z, value),
-    damagePlayer: (damage, fromX, fromZ) => damagePlayer(sim, damage, fromX, fromZ),
+    damagePlayer: (damage, fromX, fromZ, shooter) => damagePlayer(sim, damage, fromX, fromZ, shooter),
+    damageBot: (shooter, victimId, damage, dirX, dirZ, weapon) => {
+      const victim = sim.bots[victimId];
+      if (!victim || !victim.active) return;
+      damageDummy(sim, victim, damage, dirX, dirZ, weapon.knockback * 3, 8, {
+        credit: botCredit(shooter),
+        opinion: false,
+        burstDy: 0.35,
+      });
+    },
   };
 }
 
@@ -1378,7 +1507,7 @@ function damageDummy(
   dirZ: number,
   push: number,
   burstCount: number,
-  opts: { feedLine?: string; burstDy?: number; mark?: boolean; opinion?: boolean } = {},
+  opts: { feedLine?: string; burstDy?: number; mark?: boolean; opinion?: boolean; credit?: KnockoutCredit } = {},
 ): boolean {
   const len = Math.hypot(dirX, dirZ) || 1;
   const ux = dirX / len;
@@ -1387,9 +1516,16 @@ function damageDummy(
   d.recoilVZ = clamp(d.recoilVZ + uz * push, -12, 12);
   d.hp -= damage;
   d.flashTimer = 0.1;
+  // A bot taking a hit drops any celebration emote at once.
+  const victim = d as BotState;
+  if (victim.emote) {
+    victim.emote = null;
+    victim.emoteTimer = 0;
+  }
   // The Orator: hits inside the 4 s window mark the target as fact-checked.
   if (opts.mark && factCheckActive(sim)) d.markTimer = SPECIAL_TUNING.markTime;
-  if (opts.opinion !== false) addOpinion(sim, OPINION.gainHit);
+  // Only the player's own hits feed the Public Opinion meter.
+  if (!opts.credit && opts.opinion !== false) addOpinion(sim, OPINION.gainHit);
 
   let knockout = false;
   if (d.hp <= 0) {
@@ -1397,15 +1533,16 @@ function damageDummy(
     d.active = false;
     d.respawnTimer = RESPAWN_TIME;
     knockout = true;
-    registerKnockout(sim, sim.team, opts.feedLine ?? `${playerLastName(sim)} \u25b8 ${botLastName(sim)}`);
-    addOpinion(sim, OPINION.gainKnockout);
-    sim.score[sim.team] += 1;
-    // Economy: a knockout landed while one of the player's meme effects runs is a meme knockout.
-    if (memeActive(sim)) sim.memeKos += 1;
-    if (sim.score[sim.team] >= sim.targetScore || sim.suddenDeath) endMatch(sim, sim.team);
-  } else if (d === sim.bot) {
-    // Shot by the player: turn toward them and hunt, even from outside the view cone.
-    onBotDamaged(sim);
+    const credit = opts.credit ?? playerCredit(sim);
+    if (credit.byPlayer) {
+      addOpinion(sim, OPINION.gainKnockout);
+      // Economy: a knockout landed while one of the player's meme effects runs is a meme knockout.
+      if (memeActive(sim)) sim.memeKos += 1;
+    }
+    creditKnockout(sim, credit, victimName(d), opts.feedLine);
+  } else if (!opts.credit) {
+    // Shot by the player: the bot turns toward the player and hunts, even from outside the view cone.
+    onBotDamaged(sim, d as BotState);
   }
 
   sim.events.push({
@@ -1435,29 +1572,14 @@ function updateDummies(sim: SimulationState, dt: number): void {
     if (!d.active) {
       d.respawnTimer -= dt;
       if (d.respawnTimer <= 0) {
-        if (d === sim.bot) {
-          // Bot respawn: back at its own HQ with full approval, ammo and a fresh patrol.
-          resetBot(sim);
-          d.flashTimer = 0.09;
-          d.spawnTimer = 0.28;
-          d.recoilX = 0;
-          d.recoilZ = 0;
-          d.recoilVX = 0;
-          d.recoilVZ = 0;
-        } else {
-          d.active = true;
-          d.hp = d.maxHp;
-          d.flashTimer = 0.09;
-          d.spawnTimer = 0.28;
-          d.recoilX = 0;
-          d.recoilZ = 0;
-          d.recoilVX = 0;
-          d.recoilVZ = 0;
-          d.sleepTimer = 0;
-          d.slowTimer = 0;
-          d.markTimer = 0;
-          d.bumpTimer = 0;
-        }
+        // Bot respawn: back at its own HQ with full approval, ammo and a fresh patrol.
+        resetBot(sim, d as BotState);
+        d.flashTimer = 0.09;
+        d.spawnTimer = 0.28;
+        d.recoilX = 0;
+        d.recoilZ = 0;
+        d.recoilVX = 0;
+        d.recoilVZ = 0;
         cue(sim, "respawnBlip", d.anchorX, d.anchorZ);
       }
     }
@@ -1508,36 +1630,46 @@ function memeActive(sim: SimulationState): boolean {
   );
 }
 
-/** The bot watches an emote it can see: deadpan bubble, no gameplay change. */
+/** The nearest rival bot that can see the player's emote reacts: deadpan bubble, no gameplay change. */
 function reactToEmote(sim: SimulationState, name: string): void {
   void name;
   const p = sim.player;
-  const bot = sim.bot;
-  if (!bot.active) return;
-  const dist = Math.hypot(bot.x - p.x, bot.z - p.z);
-  if (dist > 24) return;
-  if (coneBlocked(sim, bot.x, bot.y + 1.3, bot.z)) return;
+  let best: BotState | null = null;
+  let bestDist = Infinity;
+  for (const bot of sim.bots) {
+    if (!bot.active || bot.emote !== null || bot.team === sim.team) continue;
+    const dist = Math.hypot(bot.x - p.x, bot.z - p.z);
+    if (dist > 24 || dist >= bestDist) continue;
+    if (coneBlocked(sim, bot.x, bot.y + 1.3, bot.z)) continue;
+    bestDist = dist;
+    best = bot;
+  }
+  if (!best) return;
   sim.botReact = {
     serial: p.emoteSerial,
     text: BOT_REACT_LINES[(p.emoteSerial - 1) % BOT_REACT_LINES.length],
     timer: BOT_REACT_TIME,
     maxTimer: BOT_REACT_TIME,
+    botId: best.id,
   };
 }
 
 /**
- * District capture: hold a neutral district (no spawn HQ) for 2 s while the bot is not inside it.
- * Each neutral district flips once per match. Captures feed the end-of-match payout (+25 CC, +50 XP).
+ * District capture: hold a neutral district (no spawn HQ) for 2 s while no rival bot is inside it.
+ * Each neutral district flips once per match. Captures feed the end-of-match payout (+25 CC, +50 XP)
+ * and an allied bot may celebrate the capture with its emote.
  */
 function updateCaptures(sim: SimulationState, dt: number): void {
   const p = sim.player;
-  const bot = sim.bot;
   for (const slot of sim.captureHold) {
     if (slot.captured) continue;
     const zone = sim.map.zones.find((z) => z.id === slot.id);
     if (!zone) continue;
     const inZone = Math.hypot(p.x - zone.x, p.z - zone.z) <= zone.radius;
-    const contested = bot.active && Math.hypot(bot.x - zone.x, bot.z - zone.z) <= zone.radius;
+    // Any active rival bot inside the district contests the hold.
+    const contested = sim.bots.some(
+      (b) => b.active && b.team !== sim.team && Math.hypot(b.x - zone.x, b.z - zone.z) <= zone.radius,
+    );
     if (inZone && !contested) {
       slot.hold += dt;
       if (slot.hold >= CAPTURE_HOLD_TIME) {
@@ -1553,6 +1685,7 @@ function updateCaptures(sim: SimulationState, dt: number): void {
         };
         sim.events.push({ type: "capture", district: slot.label, x: zone.x, z: zone.z, serial: sim.captureSerial });
         cue(sim, "capture");
+        allyCelebration(sim, BOT_CAPTURE_EMOTE_CHANCE);
       }
     } else if (slot.hold > 0) {
       slot.hold = Math.max(0, slot.hold - dt * 2);
@@ -1613,29 +1746,24 @@ function updateMeme(sim: SimulationState, input: SimulationInput, dt: number): v
   if (p.laserTimer > 0) p.laserTimer = Math.max(0, p.laserTimer - dt);
   if (p.micFlash > 0) p.micFlash = Math.max(0, p.micFlash - dt);
 
-  // Filibuster Beam: a 2 s cone of speech bubbles that leans every dummy in front of it.
+  // Filibuster Beam: a 2 s cone of speech bubbles that leans every rival bot in front of it.
   if (p.filibusterTimer > 0) {
     p.filibusterTimer = Math.max(0, p.filibusterTimer - dt);
     const fx = -Math.sin(p.yaw);
     const fz = -Math.cos(p.yaw);
     for (const d of sim.dummies) {
-      if (!d.active) continue;
-      const dx = d.anchorX - p.x;
-      const dz = d.anchorZ - p.z;
+      if (!d.active || d.team === sim.team) continue;
+      const bot = d as BotState;
+      const dx = bot.x - p.x;
+      const dz = bot.z - p.z;
       const dist = Math.hypot(dx, dz);
       if (dist < 0.4 || dist > FILIBUSTER_RANGE) continue;
       if ((dx * fx + dz * fz) / dist < FILIBUSTER_CONE_COS) continue;
-      if (d === sim.bot) {
-        // The bot has a body: shove it down the cone and hold its fire while the beam is on it.
-        // It does not use the dummy wobble, so it skips the recoil write below.
-        if (!coneBlocked(sim, sim.bot.x, sim.bot.y + 1.15, sim.bot.z)) {
-          shoveBot(sim, dx / dist, dz / dist, FILIBUSTER_BOT_SHOVE * dt);
-          sim.bot.stunTimer = Math.max(sim.bot.stunTimer, 0.12);
-        }
-        continue;
+      // Bots have bodies: shove them down the cone and hold their fire while the beam is on them.
+      if (!coneBlocked(sim, bot.x, bot.y + 1.15, bot.z)) {
+        shoveBot(sim, bot, dx / dist, dz / dist, FILIBUSTER_BOT_SHOVE * dt);
+        bot.stunTimer = Math.max(bot.stunTimer, 0.12);
       }
-      d.recoilVX += (dx / dist) * FILIBUSTER_PUSH * dt;
-      d.recoilVZ += (dz / dist) * FILIBUSTER_PUSH * dt;
     }
   }
 
@@ -1656,7 +1784,7 @@ function updateMeme(sim: SimulationState, input: SimulationInput, dt: number): v
       g.cloudZ = g.z;
       cue(sim, "sleepyPoof", g.x, g.z);
       for (const d of sim.dummies) {
-        if (!d.active) continue;
+        if (!d.active || d.team === sim.team) continue;
         if (Math.hypot(d.anchorX - g.x, d.anchorZ - g.z) <= SLEEPY_RADIUS) {
           d.sleepTimer = SLEEPY_NAP_TIME;
         }
@@ -1664,10 +1792,15 @@ function updateMeme(sim: SimulationState, input: SimulationInput, dt: number): v
     }
   } else if (g.active) {
     g.cloudTimer -= dt;
-    // A moving bot that steps into the cloud while it lasts is lulled for the time left.
-    const cloudBot = sim.bot;
-    if (g.cloudTimer > 0 && cloudBot.active && Math.hypot(cloudBot.x - g.cloudX, cloudBot.z - g.cloudZ) <= SLEEPY_RADIUS) {
-      cloudBot.sleepTimer = Math.max(cloudBot.sleepTimer, Math.min(g.cloudTimer, SLEEPY_NAP_TIME));
+    // Rival bots that step into the cloud while it lasts are lulled for the time left.
+    if (g.cloudTimer > 0) {
+      for (const d of sim.dummies) {
+        const cloudBot = d as BotState;
+        if (!cloudBot.active || cloudBot.team === sim.team) continue;
+        if (Math.hypot(cloudBot.x - g.cloudX, cloudBot.z - g.cloudZ) <= SLEEPY_RADIUS) {
+          cloudBot.sleepTimer = Math.max(cloudBot.sleepTimer, Math.min(g.cloudTimer, SLEEPY_NAP_TIME));
+        }
+      }
     }
     if (g.cloudTimer <= 0) {
       g.cloudTimer = 0;
@@ -1731,35 +1864,20 @@ function updateMeme(sim: SimulationState, input: SimulationInput, dt: number): v
           timer: ITEM_TIMERS.micBanner,
           maxTimer: ITEM_TIMERS.micBanner,
         };
+        // Rival bots are movable bodies: the blast shoves each one back and staggers it.
         for (const d of sim.dummies) {
-          if (!d.active) continue;
-          const dx = d.anchorX - p.x;
-          const dz = d.anchorZ - p.z;
-          const dist = Math.hypot(dx, dz);
-          if (dist < 0.4 || dist > MIC_CONE_RANGE) continue;
-          if ((dx * fx + dz * fz) / dist < MIC_CONE_COS) continue;
-          // The bot has a body (handled below); it does not use the dummy wobble.
-          if (d === sim.bot) continue;
-          d.recoilVX = clamp(d.recoilVX + (dx / dist) * MIC_KNOCKBACK, -10, 10);
-          d.recoilVZ = clamp(d.recoilVZ + (dz / dist) * MIC_KNOCKBACK, -10, 10);
-          d.flashTimer = Math.max(d.flashTimer, 0.12);
-          d.sleepTimer = Math.max(0, d.sleepTimer - 0.6);
-        }
-        // The bot is a movable body: the blast shoves it back and staggers it for a moment.
-        const micBot = sim.bot;
-        if (micBot.active) {
+          if (!d.active || d.team === sim.team) continue;
+          const micBot = d as BotState;
           const dx = micBot.x - p.x;
           const dz = micBot.z - p.z;
           const dist = Math.hypot(dx, dz);
-          if (
-            dist >= 0.4 &&
-            dist <= MIC_CONE_RANGE &&
-            (dx * fx + dz * fz) / dist >= MIC_CONE_COS &&
-            !coneBlocked(sim, micBot.x, micBot.y + 1.15, micBot.z)
-          ) {
-            shoveBot(sim, dx / dist, dz / dist, MIC_BOT_KNOCK);
-            micBot.stunTimer = Math.max(micBot.stunTimer, MIC_BOT_STUN);
-          }
+          if (dist < 0.4 || dist > MIC_CONE_RANGE) continue;
+          if ((dx * fx + dz * fz) / dist < MIC_CONE_COS) continue;
+          if (coneBlocked(sim, micBot.x, micBot.y + 1.15, micBot.z)) continue;
+          shoveBot(sim, micBot, dx / dist, dz / dist, MIC_BOT_KNOCK);
+          micBot.stunTimer = Math.max(micBot.stunTimer, MIC_BOT_STUN);
+          micBot.flashTimer = Math.max(micBot.flashTimer, 0.12);
+          micBot.sleepTimer = Math.max(0, micBot.sleepTimer - 0.6);
         }
         cue(sim, "micDrop");
         break;
@@ -1854,9 +1972,9 @@ function updateProjectiles(sim: SimulationState, dt: number): void {
       let tBest = step;
       let hitDummy: DummyState | null = null;
 
-      // Point-blank: the glob may already overlap a dummy at the start of the step.
+      // Point-blank: the glob may already overlap a rival bot at the start of the step.
       for (const d of sim.dummies) {
-        if (!d.active) continue;
+        if (!d.active || d.team === sim.team) continue;
         if (
           Math.hypot(pr.x - d.anchorX, pr.z - d.anchorZ) < BOT_HIT_RADIUS + 0.15 &&
           pr.y > d.anchorY + 0.2 &&
@@ -1876,7 +1994,7 @@ function updateProjectiles(sim: SimulationState, dt: number): void {
           }
         }
         for (const d of sim.dummies) {
-          if (!d.active) continue;
+          if (!d.active || d.team === sim.team) continue;
           const t = rayCylinder(
             pr.x,
             pr.y,
@@ -1980,7 +2098,7 @@ function updateTapeZones(sim: SimulationState, dt: number): void {
       }
     } else {
       for (const d of sim.dummies) {
-        if (!d.active) continue;
+        if (!d.active || d.team === sim.team) continue;
         if (Math.hypot(d.anchorX - z.x, d.anchorZ - z.z) <= TAPE.radius) {
           d.slowTimer = Math.max(d.slowTimer, 0.14);
         }
@@ -2000,7 +2118,7 @@ function explodeBarrel(sim: SimulationState, x: number, y: number, z: number): v
   let hitAny = false;
   let knockoutAny = false;
   for (const d of sim.dummies) {
-    if (!d.active) continue;
+    if (!d.active || d.team === sim.team) continue;
     const dx = d.anchorX - x;
     const dz = d.anchorZ - z;
     const distH = Math.hypot(dx, dz);
@@ -2082,7 +2200,7 @@ function updateMelee(sim: SimulationState, input: SimulationInput, dt: number): 
     // range sits off the body's facing line; steering keeps it inside the cone after the lunge.
     let nearest = Infinity;
     for (const d of sim.dummies) {
-      if (!d.active) continue;
+      if (!d.active || d.team === sim.team) continue;
       if (Math.abs(d.anchorY - p.y) > 1.6) continue;
       const dx = d.anchorX - p.x;
       const dz = d.anchorZ - p.z;
@@ -2120,7 +2238,7 @@ function resolveMelee(sim: SimulationState): void {
   let tx = 0;
   let tz = 0;
   for (const d of sim.dummies) {
-    if (!d.active) continue;
+    if (!d.active || d.team === sim.team) continue;
     if (Math.abs(d.anchorY - p.y) > 1.6) continue;
     const dx = d.anchorX - p.x;
     const dz = d.anchorZ - p.z;
@@ -2260,9 +2378,9 @@ function updateSpecials(sim: SimulationState, input: SimulationInput, dt: number
       sim.specialZ = p.z;
     }
     if (def.kind === "train") {
-      // Shoulder-check: dummies within reach are knocked aside and take a light hit.
+      // Shoulder-check: rival bots within reach are knocked aside and take a light hit.
       for (const d of sim.dummies) {
-        if (!d.active || d.bumpTimer > 0) continue;
+        if (!d.active || d.team === sim.team || d.bumpTimer > 0) continue;
         const dx = d.anchorX - p.x;
         const dz = d.anchorZ - p.z;
         const dist = Math.hypot(dx, dz);
@@ -2310,11 +2428,11 @@ function updateSpecials(sim: SimulationState, input: SimulationInput, dt: number
     cue(sim, def.sfx);
 
     if (def.kind === "orator") {
-      // Mic-drop shockwave: damages, slows and pushes every dummy in the ring.
+      // Mic-drop shockwave: damages, slows and pushes every rival bot in the ring.
       let hitAny = false;
       let knockoutAny = false;
       for (const d of sim.dummies) {
-        if (!d.active) continue;
+        if (!d.active || d.team === sim.team) continue;
         const dx = d.anchorX - p.x;
         const dz = d.anchorZ - p.z;
         const dist = Math.hypot(dx, dz);
@@ -2353,8 +2471,10 @@ export function debugDamagePlayer(sim: SimulationState, amount: number): void {
   damagePlayer(sim, amount, sim.player.x + 2, sim.player.z);
 }
 
-/** QA hook: land a hit on the bot through the normal damageDummy path (meme KO bookkeeping). */
+/** QA hook: land a hit on the first active rival bot through the normal damageDummy path. */
 export function debugDamageBot(sim: SimulationState, amount: number): void {
-  damageDummy(sim, sim.bot, amount, 0, 1, 0, 6);
+  const target = sim.bots.find((b) => b.team !== sim.team && b.active);
+  if (!target) return;
+  damageDummy(sim, target, amount, 0, 1, 0, 6);
 }
 

@@ -77,6 +77,10 @@ function itemIcon(item: ShopItem): string {
       return "▣";
     case "ties":
       return "◈";
+    case "hats":
+      return "♛";
+    case "back-bling":
+      return "⚑";
     default:
       return "▰";
   }
@@ -193,10 +197,10 @@ export function ShopScreen({ politicianName, candidateKey }: ShopScreenProps) {
   useEffect(() => {
     let cancelled = false;
     const run = async () => {
-      // Emotes first (most visible), then suits, skins, ties; each awaits the single renderer.
+      // Emotes first (most visible), then suits, skins, ties, hats, back bling; one renderer at a time.
       const order = [...SHOP_ITEMS].sort((a, b) => {
         const rank = (c: ShopCategory) =>
-          c === "emotes" ? 0 : c === "suits" ? 1 : c === "weapon-skins" ? 2 : c === "ties" ? 3 : 4;
+          c === "emotes" ? 0 : c === "suits" ? 1 : c === "weapon-skins" ? 2 : c === "ties" ? 3 : c === "hats" ? 4 : c === "back-bling" ? 5 : 6;
         return rank(a.category) - rank(b.category);
       });
       for (const item of order) {
@@ -322,6 +326,8 @@ export function ShopScreen({ politicianName, candidateKey }: ShopScreenProps) {
   const skins = itemsInCategory("weapon-skins");
   const suits = itemsInCategory("suits");
   const ties = itemsInCategory("ties");
+  const hats = itemsInCategory("hats");
+  const backBlings = itemsInCategory("back-bling");
   const bannerItems = itemsInCategory("banners");
   const equippableSuitName = profile.equipped.suit ? shopItem(profile.equipped.suit)?.name ?? null : null;
 
@@ -522,9 +528,55 @@ export function ShopScreen({ politicianName, candidateKey }: ShopScreenProps) {
         </aside>
       </section>
 
-      <section id="shop-banners" className="shop-section shop-section--banners" aria-labelledby="shop-banners-heading">
+      <section id="shop-hats" className="shop-section shop-section--accessories" aria-labelledby="shop-hats-heading">
         <header className="shop-section-head">
           <span className="shop-section-no" aria-hidden="true">04</span>
+          <div>
+            <h3 id="shop-hats-heading" className="shop-section-title">Hats &amp; Back Bling</h3>
+            <p className="shop-section-kicker">Headwear and back racks · team colours on every piece · visible in previews and in a match</p>
+          </div>
+        </header>
+        <aside id="shop-hats-rail" className="tie-rail accessory-rail" aria-labelledby="shop-hats-sub">
+          <div className="tie-rail-label">
+            <h4 id="shop-hats-sub">Headwear</h4>
+            <p>Hats ride the Head bone and paint in your party colours.</p>
+          </div>
+          <div className="tie-strip accessory-strip">
+            {hats.map((item) => (
+              <article key={item.id} className={`tie-card accessory-card${flashId === item.id ? " is-flash" : ""}`} data-testid={`shop-item-${item.id}`}>
+                <PreviewFrame item={item} size="sm" {...previewProps} />
+                <div className="tie-copy">
+                  <h5 className="tie-name">{item.name}</h5>
+                  <p className="tie-blurb">{item.blurb}</p>
+                </div>
+                <ItemActions item={item} {...actionProps} />
+              </article>
+            ))}
+          </div>
+        </aside>
+        <aside id="shop-bling-rail" className="tie-rail accessory-rail" aria-labelledby="shop-bling-sub">
+          <div className="tie-rail-label">
+            <h4 id="shop-bling-sub">Back Bling</h4>
+            <p>Back racks ride the Chest bone with team trim.</p>
+          </div>
+          <div className="tie-strip accessory-strip">
+            {backBlings.map((item) => (
+              <article key={item.id} className={`tie-card accessory-card${flashId === item.id ? " is-flash" : ""}`} data-testid={`shop-item-${item.id}`}>
+                <PreviewFrame item={item} size="sm" {...previewProps} />
+                <div className="tie-copy">
+                  <h5 className="tie-name">{item.name}</h5>
+                  <p className="tie-blurb">{item.blurb}</p>
+                </div>
+                <ItemActions item={item} {...actionProps} />
+              </article>
+            ))}
+          </div>
+        </aside>
+      </section>
+
+      <section id="shop-banners" className="shop-section shop-section--banners" aria-labelledby="shop-banners-heading">
+        <header className="shop-section-head">
+          <span className="shop-section-no" aria-hidden="true">05</span>
           <div>
             <h3 id="shop-banners-heading" className="shop-section-title">Nameplate Banners</h3>
             <p className="shop-section-kicker">Your name, your title, your plate in the knockout feed</p>

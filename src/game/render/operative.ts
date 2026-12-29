@@ -196,6 +196,11 @@ export class OperativeRig {
     this.plate.setBanner(url);
   }
 
+  /** True once a banner image is loaded on this rig's nameplate (bots and the player use banners). */
+  hasBanner(): boolean {
+    return this.plate.hasBanner();
+  }
+
   /** Presentation-only knockout preview (QA and M1 hook): plays the knockout clip once and holds it. */
   playKnockout(): boolean {
     return this.glb ? this.glb.playKnockout() : false;

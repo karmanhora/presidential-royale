@@ -17,7 +17,7 @@ export interface InspectSceneHandle {
   setPolitician(politician: Politician): void;
   /** Show the chosen primary gun (and remember the melee skin) on the turntable figure. */
   setLoadout(primary: WeaponId, melee: MeleeSkinId): void;
-  /** Equipped suit, tie and weapon skin from the profile (reloads the figure when they change). */
+  /** Equipped suit, tie, hat, back bling and weapon skin from the profile (reloads the figure when they change). */
   setCosmetics(cosmetics: AppliedCosmetics): void;
   /** Target rotation in degrees. The scene eases toward it. */
   setRotation(yawDeg: number, pitchDeg: number): void;
@@ -256,7 +256,9 @@ export function createInspectScene(
         cosmetics.weaponSkin?.id === next.weaponSkin?.id &&
         cosmetics.suit?.id === next.suit?.id &&
         cosmetics.tie === next.tie &&
-        cosmetics.tieBase === next.tieBase;
+        cosmetics.tieBase === next.tieBase &&
+        cosmetics.hat === next.hat &&
+        cosmetics.backBling === next.backBling;
       if (same) return;
       cosmetics = next;
       // Materials are patched per rig, so a changed look rebuilds the figure on the turntable.

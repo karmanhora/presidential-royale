@@ -1,15 +1,17 @@
-import type { Team } from "../data/roster";
+import type { CampaignClass, Team } from "../data/roster";
+import type { EmoteId } from "../data/emotes";
 import type { SfxName } from "./audio/synth";
 import { findPath, navDistances } from "./maps/nav";
 import type { Solid } from "./map";
 import type { GameMap, NavGraph } from "./maps/types";
 import { clamp, lerp, rayAABB, rayCylinder } from "./math";
-import type { BotState, SimulationState } from "./types";
-import { RIFLE } from "./weapons";
+import type { BotEquipped, BotState, SimulationState } from "./types";
+import { weaponById, type WeaponDef, type WeaponId } from "./weapons";
 
 /**
- * Run 2.0 enemy bot. Every difficulty and movement value lives in BOT_CONFIG below so the
- * 1v1 match can be tuned from one place. The bot runs inside the fixed-step simulation.
+ * Run 2.4: the 5v5 bot brain. Every difficulty and movement value lives in BOT_CONFIG below.
+ * Bots run inside the fixed-step simulation, pick their own target (the nearest enemy combatant
+ * in view: the player or an opposing bot), carry their own random weapon and move as a squad.
  */
 export const BOT_CONFIG = {
   /** Max approval (HP). */
@@ -24,27 +26,27 @@ export const BOT_CONFIG = {
   strafeSpeed: 3.6,
   /** Acceleration toward the wish velocity (m/s^2). */
   accel: 40,
-  /** Turn rate toward the player in a fight or a retreat (rad/s). */
+  /** Turn rate toward a target in a fight or a retreat (rad/s). */
   turnRate: 7.5,
   /** Turn rate while patrolling (rad/s). */
   patrolTurnRate: 6,
-  /** Distance at which the bot can notice the player (m). */
+  /** Distance at which a bot can notice an enemy (m). */
   viewRange: 34,
   /** cos(half-angle) of the view cone: 0.34 is a ~140 degree cone in front of the bot. */
   viewConeCos: 0.34,
   /** Seconds without line of sight before the bot gives up the chase. */
   loseSightTime: 1.6,
-  /** Seconds after being shot for which the bot turns toward and hunts the player. */
+  /** Seconds after being shot for which a bot turns toward and hunts the shooter. */
   alertTime: 3,
-  /** Delay between first seeing the player and the first shot (s). */
+  /** Delay between first seeing an enemy and the first shot (s). */
   reactionTime: 0.4,
-  /** Shots per burst (inclusive range). */
+  /** Shots per burst for automatic weapons (inclusive range). */
   burstMin: 3,
   burstMax: 4,
   /** Pause between bursts (s). */
   burstPauseMin: 0.55,
   burstPauseMax: 0.95,
-  /** Aim error in radians: base + per metre of distance + per m/s of player speed. */
+  /** Aim error in radians: base + per metre of distance + per m/s of target speed. */
   aimErrorBase: 0.045,
   aimErrorPerMeter: 0.0022,
   aimErrorPerMoveSpeed: 0.011,
@@ -64,21 +66,43 @@ export const BOT_CONFIG = {
   retreatCooldown: 7,
   /** Red Tape slow factor applied to the bot's move speed. */
   slowSpeedMult: 0.55,
-  /** Radius of the player hit cylinder the bot shoots at (m). */
+  /** Radius of the target hit cylinder the bot shoots at (m). */
   playerHitRadius: 0.4,
+  /** Bot target hit radius (m). */
+  botHitRadius: 0.45,
   /** Max range at which the bot pulls the trigger (m). */
   fireRange: 30,
   /** Fire only when facing within this angle of the target (rad). */
   fireFacingAngle: 0.3,
-  /** Reserve ammo on spawn. Magazine, fire rate, reload and damage are RIFLE's own values. */
-  reserveAmmo: RIFLE.reserveStart,
+  /** Reserve ammo multiplier applied to the carried weapon's own reserve. */
+  reserveMult: 4,
 } as const;
+
+/** Per-weapon bot tuning: aim error scale, burst size and the pause between bursts. */
+const WEAPON_AI: Record<string, { aimScale: number; burstMin: number; burstMax: number; pauseMin: number; pauseMax: number }> = {
+  rifle: { aimScale: 1, burstMin: 3, burstMax: 4, pauseMin: 0.55, pauseMax: 0.95 },
+  smg: { aimScale: 1.25, burstMin: 6, burstMax: 9, pauseMin: 0.5, pauseMax: 0.85 },
+  marksman: { aimScale: 0.55, burstMin: 1, burstMax: 1, pauseMin: 0.8, pauseMax: 1.2 },
+  scattergun: { aimScale: 0.9, burstMin: 1, burstMax: 1, pauseMin: 0.65, pauseMax: 1.05 },
+};
+
+/** Celebration emotes: chance per qualifying event and the global gap between any two bot emotes. */
+export const BOT_EMOTE_COOLDOWN = 6;
+export const BOT_KO_EMOTE_CHANCE = 0.45;
+export const BOT_CAPTURE_EMOTE_CHANCE = 0.65;
+
+/** Hit radius used for every bot target cylinder (matches BOT_HIT_* in simulation.ts). */
+const BOT_TARGET_RADIUS = 0.45;
+const BOT_TARGET_BOTTOM = 0.15;
+const BOT_TARGET_TOP = 1.85;
 
 export interface BotContext {
   rand(): number;
   cue(name: SfxName, x?: number, z?: number, value?: number): void;
-  /** The bot hit the player with a rifle round. */
-  damagePlayer(damage: number, fromX: number, fromZ: number): void;
+  /** The bot's shot hit the player. */
+  damagePlayer(damage: number, fromX: number, fromZ: number, shooter: BotState): void;
+  /** The bot's shot hit another bot. */
+  damageBot(shooter: BotState, victimId: number, damage: number, dirX: number, dirZ: number, weapon: WeaponDef): void;
 }
 
 // Same body and collision values as the player (simulation.ts PLAYER_RADIUS / STEP_UP / heights).
@@ -93,6 +117,16 @@ const BOT_KNOCK_DAMP = 6;
 const BOT_KNOCK_MAX = 24;
 /** Contact tolerance (m) for the face test that keeps a flush body sliding instead of snapping. */
 const BOT_SKIN = 0.002;
+/** HQ spawn ring offsets per squad slot (x, z) so five bodies never stack on the pad. */
+// Slot 0 is not [0, 0]: the player stands at the HQ spawn point, and allied bot 0 (slot 0)
+// must not start inside the player's body.
+const SPAWN_OFFSETS: readonly (readonly [number, number])[] = [
+  [0.15, 1.55],
+  [1.25, 0.55],
+  [-1.25, 0.55],
+  [1.1, -0.85],
+  [-1.1, -0.85],
+];
 
 /* ------------------------------ navigation helpers ------------------------------ */
 
@@ -146,13 +180,55 @@ export function hasLineOfSight(map: GameMap, x0: number, y0: number, z0: number,
 
 /* ------------------------------ bot lifecycle ------------------------------ */
 
-export function createBot(team: Team, map: GameMap): BotState {
+export interface BotSpawnSpec {
+  id: number;
+  /** Slot within its own team (0..4): spawn offset and patrol seed. */
+  slot: number;
+  politicianId: string;
+  classId: CampaignClass["id"];
+  weaponId: WeaponId;
+  equipped: BotEquipped;
+  flair: string | null;
+  emoteId: EmoteId | null;
+}
+
+/** HQ spawn point for one squad slot, snapped to the floor. */
+export function botSpawnPoint(map: GameMap, team: Team, slot: number): { x: number; y: number; z: number } {
   const spawn = map.spawns[team];
+  const off = SPAWN_OFFSETS[slot % SPAWN_OFFSETS.length];
+  const x = clamp(spawn.x + off[0], map.bounds.minX + 0.6, map.bounds.maxX - 0.6);
+  const z = clamp(spawn.z + off[1], map.bounds.minZ + 0.6, map.bounds.maxZ - 0.6);
+  const y = map.supportHeightAt(x, z, spawn.y + 1.2);
+  return { x, y, z };
+}
+
+export function createBot(team: Team, map: GameMap, spec: BotSpawnSpec): BotState {
+  const spawn = map.spawns[team];
+  const at = botSpawnPoint(map, team, spec.slot);
+  const weapon = weaponById(spec.weaponId);
+  const route = map.nav.patrolRoute;
+  const patrolLen = Math.max(1, route.length);
+  const patrolIndex = (spec.id * 2 + (spec.slot % 2)) % patrolLen;
   return {
-    id: 0,
-    anchorX: spawn.x,
-    anchorY: spawn.y,
-    anchorZ: spawn.z,
+    id: spec.id,
+    slot: spec.slot,
+    politicianId: spec.politicianId,
+    classId: spec.classId,
+    weaponId: spec.weaponId,
+    equipped: spec.equipped,
+    flair: spec.flair,
+    emoteId: spec.emoteId,
+    emote: null,
+    emoteTimer: 0,
+    emoteSerial: 0,
+
+    targetBotId: -1,
+    targetPlayer: false,
+    lastSeenY: at.y,
+    patrolStride: 1 + (spec.slot % 2),
+    anchorX: at.x,
+    anchorY: at.y,
+    anchorZ: at.z,
     team,
     facing: spawn.yaw + Math.PI,
     active: true,
@@ -160,7 +236,7 @@ export function createBot(team: Team, map: GameMap): BotState {
     maxHp: BOT_CONFIG.maxHp,
     flashTimer: 0,
     respawnTimer: 0,
-    spawnTimer: 0.3,
+    spawnTimer: 0.3 + spec.slot * 0.05,
     recoilX: 0,
     recoilZ: 0,
     recoilVX: 0,
@@ -169,16 +245,16 @@ export function createBot(team: Team, map: GameMap): BotState {
     slowTimer: 0,
     markTimer: 0,
     bumpTimer: 0,
-    x: spawn.x,
-    y: spawn.y,
-    z: spawn.z,
-    prevX: spawn.x,
-    prevY: spawn.y,
-    prevZ: spawn.z,
+    x: at.x,
+    y: at.y,
+    z: at.z,
+    prevX: at.x,
+    prevY: at.y,
+    prevZ: at.z,
     vx: 0,
     vy: 0,
     vz: 0,
-    yaw: spawn.yaw,
+    yaw: spawn.yaw + (spec.slot - 2) * 0.22,
     pitch: 0,
     grounded: true,
     mode: "patrol",
@@ -192,17 +268,17 @@ export function createBot(team: Team, map: GameMap): BotState {
     burstPauseTimer: 0,
     reloading: false,
     reloadTimer: 0,
-    ammo: RIFLE.magSize,
-    reserve: BOT_CONFIG.reserveAmmo,
+    ammo: weapon.magSize,
+    reserve: weapon.reserveStart * BOT_CONFIG.reserveMult,
     muzzleKick: 0,
     aiming: false,
-    strafeDir: 1,
+    strafeDir: spec.slot % 2 === 0 ? 1 : -1,
     strafeTimer: 0,
     stuckTimer: 0,
     path: [],
     pathIndex: 0,
     pathGoal: -1,
-    patrolIndex: 0,
+    patrolIndex,
     retreatNode: -1,
     retreatCooldown: 0,
     coverHoldTimer: 0,
@@ -215,25 +291,26 @@ export function createBot(team: Team, map: GameMap): BotState {
   };
 }
 
-/** Put the bot back on its HQ pad with full approval and ammo after a knockout or a restart. */
-export function resetBot(sim: SimulationState): void {
-  const bot = sim.bot;
+/** Put a bot back on its HQ pad with full approval, ammo and a fresh patrol after a knockout. */
+export function resetBot(sim: SimulationState, bot: BotState): void {
   const spawn = sim.map.spawns[bot.team];
-  bot.x = spawn.x;
-  bot.y = spawn.y;
-  bot.z = spawn.z;
-  bot.prevX = spawn.x;
-  bot.prevY = spawn.y;
-  bot.prevZ = spawn.z;
+  const at = botSpawnPoint(sim.map, bot.team, bot.slot);
+  const weapon = weaponById(bot.weaponId);
+  bot.x = at.x;
+  bot.y = at.y;
+  bot.z = at.z;
+  bot.prevX = at.x;
+  bot.prevY = at.y;
+  bot.prevZ = at.z;
   bot.vx = 0;
   bot.vy = 0;
   bot.vz = 0;
-  bot.yaw = spawn.yaw;
+  bot.yaw = spawn.yaw + (bot.slot - 2) * 0.22;
   bot.pitch = 0;
   bot.grounded = true;
-  bot.anchorX = spawn.x;
-  bot.anchorY = spawn.y;
-  bot.anchorZ = spawn.z;
+  bot.anchorX = at.x;
+  bot.anchorY = at.y;
+  bot.anchorZ = at.z;
   bot.facing = spawn.yaw + Math.PI;
   bot.active = true;
   bot.hp = bot.maxHp;
@@ -247,9 +324,13 @@ export function resetBot(sim: SimulationState): void {
   bot.slowTimer = 0;
   bot.markTimer = 0;
   bot.bumpTimer = 0;
+  bot.emote = null;
+  bot.emoteTimer = 0;
   bot.mode = "patrol";
   bot.seesPlayer = false;
   bot.hasTarget = false;
+  bot.targetBotId = -1;
+  bot.targetPlayer = false;
   bot.lostSightTimer = 0;
   bot.alertTimer = 0;
   bot.reactionTimer = 0;
@@ -258,22 +339,22 @@ export function resetBot(sim: SimulationState): void {
   bot.burstPauseTimer = 0;
   bot.reloading = false;
   bot.reloadTimer = 0;
-  bot.ammo = RIFLE.magSize;
-  bot.reserve = BOT_CONFIG.reserveAmmo;
+  bot.ammo = weapon.magSize;
+  bot.reserve = weapon.reserveStart * BOT_CONFIG.reserveMult;
   bot.muzzleKick = 0;
   bot.aiming = false;
-  bot.strafeDir = 1;
+  bot.strafeDir = bot.slot % 2 === 0 ? 1 : -1;
   bot.strafeTimer = 0;
   bot.stuckTimer = 0;
   bot.path = [];
   bot.pathIndex = 0;
   bot.pathGoal = -1;
-  bot.patrolIndex = 0;
   bot.retreatNode = -1;
   bot.retreatCooldown = 0;
   bot.coverHoldTimer = 0;
   bot.lastSeenX = spawn.x;
   bot.lastSeenZ = spawn.z;
+  bot.lastSeenY = spawn.y;
   bot.speed = 0;
   bot.knockVX = 0;
   bot.knockVZ = 0;
@@ -281,11 +362,10 @@ export function resetBot(sim: SimulationState): void {
 }
 
 /**
- * Shove the bot: adds ux/uz * speed (m/s) to its knockback velocity (capped). The shove slides the
+ * Shove a bot: adds ux/uz * speed (m/s) to its knockback velocity (capped). The shove slides the
  * bot with normal capsule collision and fades at BOT_KNOCK_DAMP per second.
  */
-export function shoveBot(sim: SimulationState, ux: number, uz: number, speed: number): void {
-  const bot = sim.bot;
+export function shoveBot(_sim: SimulationState, bot: BotState, ux: number, uz: number, speed: number): void {
   if (!bot.active) return;
   const len = Math.hypot(ux, uz) || 1;
   let nx = bot.knockVX + (ux / len) * speed;
@@ -299,13 +379,15 @@ export function shoveBot(sim: SimulationState, ux: number, uz: number, speed: nu
   bot.knockVZ = nz;
 }
 
-/** The player just damaged the bot: it turns toward the player and hunts for a while. */
-export function onBotDamaged(sim: SimulationState): void {
-  const bot = sim.bot;
+/** The player just damaged this bot: it turns toward the player and hunts for a while. */
+export function onBotDamaged(sim: SimulationState, bot: BotState): void {
   if (!bot.active) return;
   bot.alertTimer = BOT_CONFIG.alertTime;
   bot.hasTarget = true;
+  bot.targetPlayer = true;
+  bot.targetBotId = -1;
   bot.lastSeenX = sim.player.x;
+  bot.lastSeenY = sim.player.y;
   bot.lastSeenZ = sim.player.z;
   if (bot.mode === "patrol") bot.mode = "chase";
 }
@@ -403,7 +485,7 @@ function moveBot(sim: SimulationState, bot: BotState, wishVX: number, wishVZ: nu
   const map = sim.map;
   slideBot(sim, bot, bot.vx * dt, bot.vz * dt, true);
 
-  // Keep a body's gap from the player capsule (the player's own push in the sim does the rest).
+  // Keep a gap from the player capsule (the player's own push in the sim does the rest).
   const p = sim.player;
   if (!p.dead) {
     const dx = bot.x - p.x;
@@ -412,6 +494,21 @@ function moveBot(sim: SimulationState, bot: BotState, wishVX: number, wishVZ: nu
     const minDist = BOT_RADIUS + BOT_RADIUS + 0.04;
     if (d < minDist && Math.abs(bot.y - p.y) < 1.6) {
       const push = d > 1e-4 ? (minDist - d) * 0.6 : minDist * 0.6;
+      const ux = d > 1e-4 ? dx / d : 1;
+      const uz = d > 1e-4 ? dz / d : 0;
+      bot.x += ux * push;
+      bot.z += uz * push;
+    }
+  }
+  // Soft separation between bots on the same level so squad mates do not stack on one spot.
+  for (const other of sim.bots) {
+    if (other === bot || !other.active) continue;
+    const dx = bot.x - other.x;
+    const dz = bot.z - other.z;
+    const d = Math.hypot(dx, dz);
+    const minDist = BOT_RADIUS * 2 + 0.06;
+    if (d < minDist && Math.abs(bot.y - other.y) < 1.4) {
+      const push = d > 1e-4 ? (minDist - d) * 0.3 : minDist * 0.3;
       const ux = d > 1e-4 ? dx / d : 1;
       const uz = d > 1e-4 ? dz / d : 0;
       bot.x += ux * push;
@@ -526,8 +623,7 @@ function bestStartNode(map: GameMap, bx: number, by: number, bz: number, to: num
   return best;
 }
 
-function pickCoverNode(sim: SimulationState, bot: BotState): number {
-  const p = sim.player;
+function pickCoverNode(sim: SimulationState, bot: BotState, tx: number, ty: number, tz: number, targetLive: boolean): number {
   const map = sim.map;
   const nav = map.nav;
   const nodes = nav.waypoints;
@@ -537,9 +633,9 @@ function pickCoverNode(sim: SimulationState, bot: BotState): number {
     const w = nodes[i];
     const fromBot = Math.hypot(w.x - bot.x, w.z - bot.z);
     if (fromBot > nav.coverRadius) continue;
-    const dp = Math.hypot(w.x - p.x, w.z - p.z);
-    if (dp < 7 && Math.abs(w.y - p.y) < 2) continue;
-    if (!p.dead && hasLineOfSight(map, w.x, w.y + 1.45, w.z, p.x, p.y + 1.2, p.z)) continue;
+    const dp = Math.hypot(w.x - tx, w.z - tz);
+    if (dp < 7 && Math.abs(w.y - ty) < 2) continue;
+    if (targetLive && hasLineOfSight(map, w.x, w.y + 1.45, w.z, tx, ty + 1.2, tz)) continue;
     const cost = fromBot + Math.abs(w.y - bot.y) * 2;
     if (cost < bestCost) {
       bestCost = cost;
@@ -552,19 +648,65 @@ function pickCoverNode(sim: SimulationState, bot: BotState): number {
 /* ------------------------------ combat ------------------------------ */
 
 function startReload(bot: BotState, ctx: BotContext): void {
-  if (bot.reloading || bot.ammo >= RIFLE.magSize || bot.reserve <= 0) return;
+  const weapon = weaponById(bot.weaponId);
+  if (bot.reloading || bot.ammo >= weapon.magSize || bot.reserve <= 0) return;
   bot.reloading = true;
-  bot.reloadTimer = RIFLE.reloadTime;
+  bot.reloadTimer = weapon.reloadTime;
   bot.burstLeft = 0;
   ctx.cue("reloadOut", bot.x, bot.z);
 }
 
-function fireBotShot(sim: SimulationState, bot: BotState, ctx: BotContext): void {
+interface TargetPoint {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vz: number;
+  radius: number;
+  bottom: number;
+  top: number;
+  alive: boolean;
+}
+
+/** Current aim point and hit cylinder for a bot's target ("player" or another bot). */
+function targetPoint(sim: SimulationState, target: BotState | "player" | null): TargetPoint | null {
+  if (target === null) return null;
+  if (target === "player") {
+    const p = sim.player;
+    return {
+      x: p.x,
+      y: p.y + 1.15 - 0.4 * p.crouchBlend,
+      z: p.z,
+      vx: p.vx,
+      vz: p.vz,
+      radius: BOT_CONFIG.playerHitRadius,
+      bottom: p.y + 0.15,
+      top: p.y + lerp(1.8, 1.12, p.crouchBlend),
+      alive: !p.dead,
+    };
+  }
+  return {
+    x: target.x,
+    y: target.y + 1.15,
+    z: target.z,
+    vx: target.vx,
+    vz: target.vz,
+    radius: BOT_TARGET_RADIUS,
+    bottom: target.y + BOT_TARGET_BOTTOM,
+    top: target.y + BOT_TARGET_TOP,
+    alive: target.active,
+  };
+}
+
+function fireBotShot(sim: SimulationState, bot: BotState, target: BotState | "player", ctx: BotContext): void {
   const cfg = BOT_CONFIG;
-  const p = sim.player;
+  const weapon = weaponById(bot.weaponId);
+  const ai = WEAPON_AI[weapon.id] ?? WEAPON_AI.rifle;
+  const tp = targetPoint(sim, target);
+  if (!tp) return;
   bot.ammo -= 1;
   bot.burstLeft -= 1;
-  bot.fireCooldown = RIFLE.fireInterval;
+  bot.fireCooldown = weapon.fireInterval;
   bot.muzzleKick = 1;
 
   const fx = -Math.sin(bot.yaw);
@@ -578,89 +720,99 @@ function fireBotShot(sim: SimulationState, bot: BotState, ctx: BotContext): void
   const eyeY = bot.y + BOT_EYE;
   const eyeZ = bot.z;
 
-  // Aim at the player's torso. Error grows with distance and with how fast the player moves.
-  const tx = p.x - eyeX;
-  const ty = p.y + 1.15 - 0.4 * p.crouchBlend - eyeY;
-  const tz = p.z - eyeZ;
+  // Aim at the target's torso. Error grows with distance and with how fast the target moves.
+  const tx = tp.x - eyeX;
+  const ty = tp.y - eyeY;
+  const tz = tp.z - eyeZ;
   const range = Math.hypot(tx, ty, tz) || 1;
-  const moveSpeed = Math.hypot(p.vx, p.vz);
-  const err = cfg.aimErrorBase + cfg.aimErrorPerMeter * range + cfg.aimErrorPerMoveSpeed * moveSpeed;
-  const yawErr = (ctx.rand() * 2 - 1) * err;
-  const pitchErr = (ctx.rand() * 2 - 1) * err;
+  const moveSpeed = Math.hypot(tp.vx, tp.vz);
+  const err = (cfg.aimErrorBase * ai.aimScale + cfg.aimErrorPerMeter * range + cfg.aimErrorPerMoveSpeed * moveSpeed);
   const baseYaw = Math.atan2(-tx, -tz);
   const basePitch = Math.atan2(ty, Math.hypot(tx, tz));
-  const yaw = baseYaw + yawErr;
-  const pitch = clamp(basePitch + pitchErr, -0.9, 0.9);
-  const dx = -Math.sin(yaw) * Math.cos(pitch);
-  const dy = Math.sin(pitch);
-  const dz = -Math.cos(yaw) * Math.cos(pitch);
+  const yaw = baseYaw + (ctx.rand() * 2 - 1) * err;
+  const pitch = clamp(basePitch + (ctx.rand() * 2 - 1) * err, -0.9, 0.9);
 
-  // Same hitscan rules as the player's rifle: solids and ground stop the round first.
-  let bestT = RIFLE.range;
-  for (const s of sim.map.solids) {
-    const t = rayAABB(eyeX, eyeY, eyeZ, dx, dy, dz, s, bestT);
-    if (t < bestT) bestT = t;
-  }
-  if (dy < -1e-6) {
-    const groundT = -eyeY / dy;
-    if (groundT > 0 && groundT < bestT) bestT = groundT;
-  }
-  let hitPlayer = false;
-  if (!p.dead) {
-    const pHeight = lerp(1.8, 1.12, p.crouchBlend);
-    const t = rayCylinder(
-      eyeX,
-      eyeY,
-      eyeZ,
-      dx,
-      dy,
-      dz,
-      p.x,
-      p.z,
-      cfg.playerHitRadius,
-      p.y + 0.15,
-      p.y + pHeight,
-      bestT,
-    );
-    if (t < bestT) {
-      bestT = t;
-      hitPlayer = true;
+  // Scattergun: every pellet gets its own small cone; other guns fire one round.
+  const pellets = Math.max(1, weapon.pellets);
+  const pelletSpread = pellets > 1 ? weapon.spreadHip * 0.55 : 0;
+  let totalDamage = 0;
+  let dirXAcc = 0;
+  let dirZAcc = 0;
+  let hitPoint: { x: number; y: number; z: number } | null = null;
+
+  for (let i = 0; i < pellets; i++) {
+    const yawP = yaw + (pellets > 1 ? (ctx.rand() * 2 - 1) * pelletSpread : 0);
+    const pitchP = clamp(pitch + (pellets > 1 ? (ctx.rand() * 2 - 1) * pelletSpread : 0), -0.9, 0.9);
+    const dx = -Math.sin(yawP) * Math.cos(pitchP);
+    const dy = Math.sin(pitchP);
+    const dz = -Math.cos(yawP) * Math.cos(pitchP);
+
+    // Same hitscan rules as the player's weapons: solids and ground stop the round first.
+    let bestT = weapon.range;
+    for (const s of sim.map.solids) {
+      const t = rayAABB(eyeX, eyeY, eyeZ, dx, dy, dz, s, bestT);
+      if (t < bestT) bestT = t;
+    }
+    if (dy < -1e-6) {
+      const groundT = -eyeY / dy;
+      if (groundT > 0 && groundT < bestT) bestT = groundT;
+    }
+    let hitTarget = false;
+    if (tp.alive) {
+      const t = rayCylinder(eyeX, eyeY, eyeZ, dx, dy, dz, tp.x, tp.z, tp.radius, tp.bottom, tp.top, bestT);
+      if (t < bestT) {
+        bestT = t;
+        hitTarget = true;
+      }
+    }
+    if (i === 0 || hitTarget) hitPoint = { x: eyeX + dx * bestT, y: eyeY + dy * bestT, z: eyeZ + dz * bestT };
+    if (hitTarget) {
+      const falloffT = clamp((bestT - weapon.falloffStart) / Math.max(0.01, weapon.falloffEnd - weapon.falloffStart), 0, 1);
+      totalDamage += weapon.damage * lerp(1, weapon.minDamageMult, falloffT);
+      const hl = Math.hypot(dx, dz) || 1;
+      dirXAcc += dx / hl;
+      dirZAcc += dz / hl;
     }
   }
 
-  sim.events.push({ type: "muzzle", x: muzzleX, y: muzzleY, z: muzzleZ, weapon: RIFLE.id, bot: true });
+  const end = hitPoint ?? { x: eyeX - Math.sin(yaw) * weapon.range, y: eyeY, z: eyeZ - Math.cos(yaw) * weapon.range };
+  sim.events.push({ type: "muzzle", x: muzzleX, y: muzzleY, z: muzzleZ, weapon: weapon.id, bot: true, botId: bot.id });
   sim.events.push({
     type: "tracer",
     fromX: muzzleX,
     fromY: muzzleY,
     fromZ: muzzleZ,
-    toX: eyeX + dx * bestT,
-    toY: eyeY + dy * bestT,
-    toZ: eyeZ + dz * bestT,
-    color: RIFLE.tracer,
-    width: RIFLE.tracerWidth,
+    toX: end.x,
+    toY: end.y,
+    toZ: end.z,
+    color: weapon.tracer,
+    width: weapon.tracerWidth,
     bot: true,
+    botId: bot.id,
   });
-  ctx.cue(RIFLE.fireSfx, bot.x, bot.z);
+  ctx.cue(weapon.fireSfx, bot.x, bot.z);
 
-  if (hitPlayer) {
-    const falloffT = clamp((bestT - RIFLE.falloffStart) / (RIFLE.falloffEnd - RIFLE.falloffStart), 0, 1);
-    const damage = RIFLE.damage * lerp(1, RIFLE.minDamageMult, falloffT);
-    ctx.damagePlayer(damage, bot.x, bot.z);
+  if (totalDamage > 0) {
+    if (target === "player") ctx.damagePlayer(totalDamage, bot.x, bot.z, bot);
+    else ctx.damageBot(bot, target.id, totalDamage, dirXAcc || -Math.sin(yaw), dirZAcc || -Math.cos(yaw), weapon);
   }
 }
 
 /* ------------------------------ fixed-step update ------------------------------ */
 
-export function stepBot(sim: SimulationState, dt: number, ctx: BotContext): void {
+/** Step every bot in the match, in id order. */
+export function stepBots(sim: SimulationState, dt: number, ctx: BotContext): void {
+  for (const bot of sim.bots) stepBot(sim, bot, dt, ctx);
+}
+
+export function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContext): void {
   const cfg = BOT_CONFIG;
-  const bot = sim.bot;
+  const p = sim.player;
   bot.prevX = bot.x;
   bot.prevY = bot.y;
   bot.prevZ = bot.z;
   if (!bot.active) return;
 
-  const p = sim.player;
   const startX = bot.x;
   const startZ = bot.z;
 
@@ -682,6 +834,23 @@ export function stepBot(sim: SimulationState, dt: number, ctx: BotContext): void
       bot.knockVX = 0;
       bot.knockVZ = 0;
     }
+  }
+
+  // Celebration emote after a knockout or a district capture: stand still for the whole clip.
+  if (bot.emote !== null) {
+    bot.seesPlayer = false;
+    bot.burstLeft = 0;
+    bot.aiming = false;
+    bot.reloading = false;
+    bot.emoteTimer -= dt;
+    if (bot.emoteTimer <= 0) {
+      bot.emote = null;
+      bot.emoteTimer = 0;
+    }
+    moveBot(sim, bot, 0, 0, dt);
+    bot.speed = Math.hypot(bot.vx, bot.vz);
+    syncAnchor(bot);
+    return;
   }
 
   // Sleepy Grenade: nap in place.
@@ -709,7 +878,8 @@ export function stepBot(sim: SimulationState, dt: number, ctx: BotContext): void
   if (bot.reloading) {
     bot.reloadTimer -= dt;
     if (bot.reloadTimer <= 0) {
-      const need = RIFLE.magSize - bot.ammo;
+      const weapon = weaponById(bot.weaponId);
+      const need = weapon.magSize - bot.ammo;
       const take = Math.min(need, bot.reserve);
       bot.ammo += take;
       bot.reserve -= take;
@@ -719,35 +889,71 @@ export function stepBot(sim: SimulationState, dt: number, ctx: BotContext): void
     }
   }
 
-  // --- Perception: clear line of sight, inside the view cone, unless alerted by a hit.
-  const dxp = p.x - bot.x;
-  const dzp = p.z - bot.z;
-  const dist = Math.hypot(dxp, dzp);
-  const toX = dist > 1e-4 ? dxp / dist : 1;
-  const toZ = dist > 1e-4 ? dzp / dist : 0;
-  // Redacted Files: the bot cannot see or target the player while the redaction lasts.
-  const targetable = !p.dead && p.spawnProtect <= 0 && p.redactedTimer <= 0;
+  // --- Perception: nearest targetable enemy (the player or an opposing bot) in view with LOS.
   const eyeY = bot.y + BOT_EYE;
-  const torsoY = p.y + 1.15 - 0.4 * p.crouchBlend;
-  const nav = sim.map.nav;
-  const los = targetable && dist <= cfg.viewRange && hasLineOfSight(sim.map, bot.x, eyeY, bot.z, p.x, torsoY, p.z);
   const fwdX = -Math.sin(bot.yaw);
   const fwdZ = -Math.cos(bot.yaw);
-  const inCone = fwdX * toX + fwdZ * toZ >= cfg.viewConeCos || bot.alertTimer > 0;
-  const sees = los && inCone;
-  const wasSeeing = bot.seesPlayer;
-  bot.seesPlayer = sees;
-  if (sees) {
-    if (!wasSeeing) bot.reactionTimer = cfg.reactionTime;
+  const viewRange = cfg.viewRange;
+  const alerted = bot.alertTimer > 0;
+  const candidates: Array<{ kind: BotState | "player"; score: number }> = [];
+  const consider = (kind: BotState | "player", x: number, z: number, torsoY: number): void => {
+    const dx = x - bot.x;
+    const dz = z - bot.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > viewRange) return;
+    const toX = dist > 1e-4 ? dx / dist : 1;
+    const toZ = dist > 1e-4 ? dz / dist : 0;
+    if (!alerted && fwdX * toX + fwdZ * toZ < cfg.viewConeCos) return;
+    // A bot that was just shot keeps hunting the shooter even without LOS for a moment.
+    if (!hasLineOfSight(sim.map, bot.x, eyeY, bot.z, x, torsoY, z)) return;
+    let score = dist;
+    if (kind === "player" ? bot.targetPlayer : bot.targetBotId === kind.id) score -= 4;
+    candidates.push({ kind, score });
+  };
+
+  // The player is only an enemy of rival bots, and only while targetable.
+  if (bot.team !== sim.team) {
+    if (!p.dead && p.spawnProtect <= 0 && p.redactedTimer <= 0) {
+      consider("player", p.x, p.z, p.y + 1.15 - 0.4 * p.crouchBlend);
+    }
+  }
+  for (const other of sim.bots) {
+    if (other === bot || other.team === bot.team || !other.active) continue;
+    consider(other, other.x, other.z, other.y + 1.15);
+  }
+  let found: BotState | "player" | null = null;
+  let foundScore = Infinity;
+  for (const c of candidates) {
+    if (c.score < foundScore) {
+      foundScore = c.score;
+      found = c.kind;
+    }
+  }
+
+  const sees = found !== null;
+  const sameTargetAsBefore =
+    found === null
+      ? false
+      : found === "player"
+        ? bot.targetPlayer
+        : !bot.targetPlayer && bot.targetBotId === found.id;
+  bot.seesPlayer = found === "player";
+
+  if (found !== null) {
+    if (!sameTargetAsBefore) bot.reactionTimer = cfg.reactionTime;
+    bot.targetPlayer = found === "player";
+    bot.targetBotId = found === "player" ? -1 : found.id;
     bot.hasTarget = true;
     bot.lostSightTimer = 0;
-    bot.lastSeenX = p.x;
-    bot.lastSeenZ = p.z;
-  } else if (!targetable) {
-    // Spawn protection (or a knocked-out player) hides the target from the bot, but a hit
-    // still leaves it alert: it keeps hunting and turning toward the shooter, without firing.
-    bot.burstLeft = 0;
-    if (bot.alertTimer <= 0) bot.hasTarget = false;
+    if (found === "player") {
+      bot.lastSeenX = p.x;
+      bot.lastSeenY = p.y;
+      bot.lastSeenZ = p.z;
+    } else {
+      bot.lastSeenX = found.x;
+      bot.lastSeenY = found.y;
+      bot.lastSeenZ = found.z;
+    }
   } else if (bot.hasTarget) {
     bot.lostSightTimer += dt;
     if (bot.lostSightTimer >= cfg.loseSightTime) {
@@ -756,10 +962,34 @@ export function stepBot(sim: SimulationState, dt: number, ctx: BotContext): void
     }
   }
 
+  // Current target object (may be out of sight while chasing the last seen spot).
+  let target: BotState | "player" | null = bot.targetPlayer
+    ? "player"
+    : bot.targetBotId >= 0
+      ? sim.bots[bot.targetBotId] ?? null
+      : null;
+  let targetLive = target === "player" ? !p.dead : target !== null && target.active;
+  // A knocked-out target ends the hunt at once; the bot picks a new target or goes back to patrol.
+  if (target !== null && !targetLive) {
+    bot.hasTarget = false;
+    bot.burstLeft = 0;
+    bot.targetPlayer = false;
+    bot.targetBotId = -1;
+    target = null;
+    targetLive = false;
+  }
+  const targetable = targetLive && !(target === "player" && (p.spawnProtect > 0 || p.redactedTimer > 0));
+  const tp = targetPoint(sim, target);
+  const dist = tp ? Math.hypot(tp.x - bot.x, tp.z - bot.z) : Infinity;
+  const toX = tp && dist > 1e-4 ? (tp.x - bot.x) / dist : 1;
+  const toZ = tp && dist > 1e-4 ? (tp.z - bot.z) / dist : 0;
+  const weapon = weaponById(bot.weaponId);
+  const ai = WEAPON_AI[weapon.id] ?? WEAPON_AI.rifle;
+
   // --- State choice.
-  if (bot.mode !== "retreat" && !p.dead && bot.hp < cfg.retreatHp && bot.retreatCooldown <= 0) {
+  if (bot.mode !== "retreat" && bot.hp < cfg.retreatHp && bot.retreatCooldown <= 0 && bot.hasTarget && tp && targetLive) {
     bot.mode = "retreat";
-    bot.retreatNode = pickCoverNode(sim, bot);
+    bot.retreatNode = pickCoverNode(sim, bot, tp.x, tp.y, tp.z, targetLive);
     bot.coverHoldTimer = cfg.coverHoldTime;
     bot.path = [];
     bot.pathGoal = -1;
@@ -806,43 +1036,45 @@ export function stepBot(sim: SimulationState, dt: number, ctx: BotContext): void
     wishZ = dirZ / dl;
     speed = cfg.strafeSpeed;
 
-    if (sees && targetable && bot.reactionTimer <= 0 && !bot.reloading && dist <= cfg.fireRange) {
+    if (sees && targetable && tp && bot.reactionTimer <= 0 && !bot.reloading && dist <= Math.min(cfg.fireRange, weapon.range)) {
       const facingErr = Math.abs(wrapAngle(aimYaw - bot.yaw));
       if (bot.burstLeft <= 0 && bot.burstPauseTimer <= 0 && facingErr <= cfg.fireFacingAngle) {
         if (bot.ammo <= 0) startReload(bot, ctx);
-        else bot.burstLeft = cfg.burstMin + Math.floor(ctx.rand() * (cfg.burstMax - cfg.burstMin + 1));
+        else bot.burstLeft = ai.burstMin + Math.floor(ctx.rand() * (ai.burstMax - ai.burstMin + 1));
       }
       if (bot.burstLeft > 0 && bot.fireCooldown <= 0 && facingErr <= cfg.fireFacingAngle) {
         if (bot.ammo <= 0) {
           startReload(bot, ctx);
         } else {
-          fireBotShot(sim, bot, ctx);
+          fireBotShot(sim, bot, target as BotState | "player", ctx);
           if (bot.burstLeft <= 0) {
-            bot.burstPauseTimer = cfg.burstPauseMin + ctx.rand() * (cfg.burstPauseMax - cfg.burstPauseMin);
+            bot.burstPauseTimer = ai.pauseMin + ctx.rand() * (ai.pauseMax - ai.pauseMin);
           }
         }
       }
     }
   } else if (bot.mode === "chase") {
-    const gx = sees ? p.x : bot.lastSeenX;
-    const gz = sees ? p.z : bot.lastSeenZ;
-    const gy = sees ? p.y : 0;
-    const [tx, tz] = steerGoal(sim.map, bot, gx, gz, gy, sees && bot.stuckTimer < 0.3);
+    const seenPoint = sees ? tp : null;
+    const gx = seenPoint ? seenPoint.x : bot.lastSeenX;
+    const gz = seenPoint ? seenPoint.z : bot.lastSeenZ;
+    const gy = seenPoint ? seenPoint.y - 1.15 : bot.lastSeenY;
+    const [tx, tz] = steerGoal(sim.map, bot, gx, gz, gy, seenPoint !== null && bot.stuckTimer < 0.3);
     const dx = tx - bot.x;
     const dz = tz - bot.z;
     const dl = Math.hypot(dx, dz) || 1;
     wishX = dx / dl;
     wishZ = dz / dl;
     speed = cfg.chaseSpeed;
-    if (sees) {
+    if (sees && tp) {
       aiming = true;
       desiredYaw = Math.atan2(-toX, -toZ);
-    } else if (bot.alertTimer > 0) {
+    } else if (bot.alertTimer > 0 && tp) {
       // Shot from outside sight: keep facing the shooter while hunting.
       desiredYaw = Math.atan2(-toX, -toZ);
     }
-    if (!bot.reloading && bot.ammo < RIFLE.magSize * 0.5 && bot.reserve > 0 && !sees) startReload(bot, ctx);
+    if (!bot.reloading && bot.ammo < weapon.magSize * 0.5 && bot.reserve > 0 && !sees) startReload(bot, ctx);
   } else if (bot.mode === "retreat") {
+    const nav = sim.map.nav;
     const node = nav.waypoints[bot.retreatNode] ?? nav.waypoints[nearestNode(nav, bot.x, bot.y, bot.z)];
     const dNode = Math.hypot(node.x - bot.x, node.z - bot.z);
     const atCover = dNode <= 0.8 && Math.abs(node.y - bot.y) <= 1.2;
@@ -857,14 +1089,14 @@ export function stepBot(sim: SimulationState, dt: number, ctx: BotContext): void
       // Hold the timer until the bot reaches the cover node.
       bot.coverHoldTimer = cfg.coverHoldTime;
     } else {
-      // In cover: keep facing the player and wait out the cooldown.
+      // In cover: keep facing the threat and wait out the cooldown.
       aiming = dist > 0.1;
-      if (aiming) {
+      if (aiming && tp) {
         const fx = sees ? toX : bot.lastSeenX - bot.x;
         const fz = sees ? toZ : bot.lastSeenZ - bot.z;
         if (Math.hypot(fx, fz) > 0.1) desiredYaw = Math.atan2(-fx, -fz);
       }
-      if (!bot.reloading && bot.ammo < RIFLE.magSize && bot.reserve > 0) startReload(bot, ctx);
+      if (!bot.reloading && bot.ammo < weapon.magSize && bot.reserve > 0) startReload(bot, ctx);
       bot.coverHoldTimer -= dt;
       if (bot.coverHoldTimer <= 0) {
         bot.retreatCooldown = cfg.retreatCooldown;
@@ -875,26 +1107,31 @@ export function stepBot(sim: SimulationState, dt: number, ctx: BotContext): void
       }
     }
   } else {
-    // Patrol between districts along the waypoint graph.
-    const route = nav.patrolRoute;
-    let stop = nav.waypoints[route[bot.patrolIndex % route.length]];
-    if (Math.hypot(stop.x - bot.x, stop.z - bot.z) < 1.4 && Math.abs(stop.y - bot.y) < 1.3) {
-      bot.patrolIndex = (bot.patrolIndex + 1) % route.length;
+    // Patrol between districts along the waypoint graph, spread across the squad.
+    const route = sim.map.nav.patrolRoute;
+    const len = Math.max(1, route.length);
+    let stop = sim.map.nav.waypoints[route[bot.patrolIndex % len]];
+    if (Math.hypot(stop.x - bot.x, stop.z - bot.z) < 1.6 && Math.abs(stop.y - bot.y) < 1.3) {
+      bot.patrolIndex = (bot.patrolIndex + bot.patrolStride) % len;
       bot.path = [];
       bot.pathGoal = -1;
-      stop = nav.waypoints[route[bot.patrolIndex % route.length]];
+      stop = sim.map.nav.waypoints[route[bot.patrolIndex % len]];
     }
-    const [tx, tz] = steerGoal(sim.map, bot, stop.x, stop.z, stop.y, false);
+    // Each bot walks to its own side of the stop so squad mates fan out.
+    const lateral = 1.1;
+    const ox = Math.cos(bot.id * 2.399 + 0.7) * lateral;
+    const oz = Math.sin(bot.id * 2.399 + 0.7) * lateral;
+    const [tx, tz] = steerGoal(sim.map, bot, stop.x + ox, stop.z + oz, stop.y, false);
     const dx = tx - bot.x;
     const dz = tz - bot.z;
     const dl = Math.hypot(dx, dz) || 1;
     wishX = dx / dl;
     wishZ = dz / dl;
     speed = cfg.patrolSpeed;
-    if (!bot.reloading && bot.ammo < RIFLE.magSize * 0.5 && bot.reserve > 0) startReload(bot, ctx);
+    if (!bot.reloading && bot.ammo < weapon.magSize * 0.5 && bot.reserve > 0) startReload(bot, ctx);
   }
 
-  // Facing: the player while fighting or alert, otherwise the direction of travel.
+  // Facing: the target while fighting or alert, otherwise the direction of travel.
   if (desiredYaw === null && speed > 0.05) desiredYaw = Math.atan2(-wishX, -wishZ);
   if (desiredYaw !== null) {
     turnToward(bot, desiredYaw, bot.mode === "patrol" ? cfg.patrolTurnRate : cfg.turnRate, dt);
@@ -924,3 +1161,5 @@ export function stepBot(sim: SimulationState, dt: number, ctx: BotContext): void
 
   syncAnchor(bot);
 }
+
+/** Fallback rifle used when a bot has no weapon id (not used in the 5v5 roster). */

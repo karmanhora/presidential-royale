@@ -28,8 +28,10 @@ export interface TracerEvent {
   toZ: number;
   color: [number, number, number];
   width: number;
-  /** True for the enemy bot's rifle; the renderer then starts the trace at the bot's muzzle. */
+  /** True for a bot's shot; the renderer then starts the trace at that bot's muzzle. */
   bot?: boolean;
+  /** Index of the bot that fired (sim.bots[botId]); selects the muzzle in the renderer. */
+  botId?: number;
 }
 
 export interface BurstEvent {
@@ -51,8 +53,10 @@ export interface MuzzleEvent {
   y: number;
   z: number;
   weapon: WeaponId;
-  /** True for the enemy bot's rifle. */
+  /** True for a bot's shot. */
   bot?: boolean;
+  /** Index of the bot that fired (sim.bots[botId]). */
+  botId?: number;
 }
 
 export interface HitmarkerEvent {
@@ -103,7 +107,7 @@ export interface SpecialEvent {
   z: number;
 }
 
-/** An emote started on the taunt wheel. Audio plays the paired beat at (x, z). */
+/** An emote started on the taunt wheel (player) or by a bot after a knockout or capture. */
 export interface EmoteEvent {
   type: "emote";
   id: EmoteId;
@@ -111,6 +115,10 @@ export interface EmoteEvent {
   x: number;
   y: number;
   z: number;
+  /** True when a bot started the emote (no player emote music). */
+  bot?: boolean;
+  /** Index of the emoting bot (sim.bots[botId]). */
+  botId?: number;
 }
 
 /** A neutral district finished its hold timer and flipped to the player's campaign. */
@@ -244,11 +252,42 @@ export interface DummyState {
 
 export type BotMode = "patrol" | "chase" | "attack" | "retreat";
 
+/** Cosmetic item ids a bot wears from the shop catalog (same slots as the player profile). */
+export interface BotEquipped {
+  emote: string;
+  weaponSkin: string | null;
+  suit: string | null;
+  tie: string | null;
+  banner: string | null;
+  hat: string | null;
+  backBling: string | null;
+}
+
 /**
- * Run 2.0: the single enemy bot. It extends DummyState so every weapon, melee swing, special,
- * projectile and meme item that already targets sim.dummies hits the bot with no extra code.
+ * Run 2.4: one bot of the 5v5 match. It extends DummyState so every weapon, melee swing,
+ * special, projectile and meme item that targets sim.dummies can hit bots.
  */
 export interface BotState extends DummyState {
+  /** Spawn slot within its team (0..4): offsets the HQ spawn point and the patrol seed. */
+  slot: number;
+  politicianId: string;
+  classId: CampaignClass["id"];
+  weaponId: WeaponId;
+  equipped: BotEquipped;
+  /** KO feed flair tag from the bot's banner (null when it wears none). */
+  flair: string | null;
+  /** Celebration emote this bot plays after a knockout or capture (null = none). */
+  emoteId: EmoteId | null;
+  /** While non-null the bot stands still and plays this emote clip. */
+  emote: EmoteId | null;
+  emoteTimer: number;
+  emoteSerial: number;
+  /** Bot target: index into sim.bots (-1 when the target is the player or none). */
+  targetBotId: number;
+  targetPlayer: boolean;
+  lastSeenY: number;
+  /** Patrol route step per stop, so squad mates spread along the route. */
+  patrolStride: number;
   x: number;
   y: number;
   z: number;
@@ -347,6 +386,8 @@ export interface FeedEntry {
   id: number;
   line: string;
   team: Team;
+  /** Banner flair tag of the scorer (shown on live knockout lines). */
+  flair?: string | null;
 }
 
 export interface KnockoutBanner {
@@ -387,12 +428,14 @@ export interface CaptureFlash {
   maxTimer: number;
 }
 
-/** The rival bot noticed the player's emote: short deadpan bubble above its head. */
+/** A rival bot noticed the player's emote: short deadpan bubble above its head. */
 export interface BotReact {
   serial: number;
   text: string;
   timer: number;
   maxTimer: number;
+  /** Index of the bot that reacted (sim.bots[botId]). */
+  botId: number;
 }
 
 export interface SimulationState {
@@ -405,15 +448,22 @@ export interface SimulationState {
   classId: CampaignClass["id"];
   baseFov: number;
   player: PlayerState;
-  /** Every player-damageable target: just the bot since Run 2.0 (sim.dummies = [sim.bot]). */
+  /** Every damageable target: the 9 bots (sim.dummies = sim.bots). */
   dummies: DummyState[];
-  /** Run 2.0 1v1 match: the enemy bot and its side. */
-  bot: BotState;
+  /** 5v5 squads: 4 allied bots and 5 rival bots, in id order (ally ids 0-3, rival ids 4-8). */
+  bots: BotState[];
   botTeam: Team;
+  /** Rival politician id of the first rival bot (feed intro and debug stats). */
   botPoliticianId: string;
-  /** Knockouts per side; first to targetScore wins (or the leader at time out). */
+  /** Team score in electoral votes; knockouts add KNOCKOUT_VOTES, first to targetScore wins. */
   score: Record<Team, number>;
   targetScore: number;
+  /** Knockouts credited to the player this match (payout input). */
+  playerKos: number;
+  /** KO feed flair tag for the player's own knockouts (equipped banner tag, or null). */
+  playerFlair: string | null;
+  /** Seconds until any bot may start another celebration emote (rate cap). */
+  botEmoteCooldown: number;
   winner: Team | null;
   matchOver: boolean;
   suddenDeath: boolean;

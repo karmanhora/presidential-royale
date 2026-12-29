@@ -323,7 +323,7 @@ export function LoadoutScreen({
             <span className="logo-blue">Royale</span>
           </h1>
           <div className="masthead-row">
-            <p className="logo-tagline">First to 10.</p>
+            <p className="logo-tagline">First to 270.</p>
             <div className="mode-tabs" role="tablist" aria-label="Game mode">
               <button
                 type="button"
@@ -687,6 +687,7 @@ export function LoadoutScreen({
       {tab === "loadout" && (
       <footer className="loadout-footer">
         <div className="footer-left">
+          {/* Controls live on their own full-width row, above the disclaimer and Deploy. */}
           <ul className="control-legend" aria-label="Controls">
             {CONTROL_LEGEND.map((control) => (
               <li key={control.keys} className="legend-item">
@@ -695,20 +696,22 @@ export function LoadoutScreen({
               </li>
             ))}
           </ul>
-          <p className="parody-disclaimer">
-            A work of parody. Any resemblance to actual presidents is purely coincidental and
-            extremely funny.
-          </p>
-        </div>
-        <div className="footer-deploy">
-          {deployError && (
-            <p className="deploy-error" role="alert">
-              {deployError}
+          <div className="footer-row">
+            <p className="parody-disclaimer">
+              A work of parody. Any resemblance to actual presidents is purely coincidental and
+              extremely funny.
             </p>
-          )}
-          <DeployButton onClick={onDeploy} disabled={deploying} busy={deploying}>
-            {deploying ? "Deploying" : "Deploy"}
-          </DeployButton>
+            <div className="footer-deploy">
+              {deployError && (
+                <p className="deploy-error" role="alert">
+                  {deployError}
+                </p>
+              )}
+              <DeployButton onClick={onDeploy} disabled={deploying} busy={deploying}>
+                {deploying ? "Deploying" : "Deploy"}
+              </DeployButton>
+            </div>
+          </div>
         </div>
       </footer>
       )}

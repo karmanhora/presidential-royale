@@ -339,6 +339,11 @@
   gap: clamp(16px, 2.3vh, 28px);
   min-width: 0;
   min-height: 0;
+  /* Safety net: the column scrolls inside its grid row and can never paint over the footer. */
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding-right: 2px;
 }
 
 .loadout-section {
@@ -949,11 +954,14 @@
 
 /* ---------- Footer ---------- */
 
+/* Footer: row 1 = controls legend (full width, never shares space with the loadout column);
+   row 2 = disclaimer + Deploy button. */
 .loadout-footer {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
   padding-top: clamp(8px, 1.3vh, 12px);
   border-top: 1px solid var(--hairline);
   animation: loadout-rise 450ms 200ms var(--ease-out) both;
@@ -962,7 +970,15 @@
 .footer-left {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
+  min-width: 0;
+}
+
+.footer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
   min-width: 0;
 }
 
@@ -1164,17 +1180,17 @@
   }
 
   .loadout-column {
-    gap: 12px;
+    gap: 8px;
   }
 
   .loadout-section {
-    gap: 4px;
+    gap: 3px;
   }
 
   .president-card {
-    min-height: 60px;
-    padding-top: 4px;
-    padding-bottom: 4px;
+    min-height: 52px;
+    padding-top: 3px;
+    padding-bottom: 3px;
   }
 
   .president-card-top {
@@ -1187,13 +1203,13 @@
   }
 
   .class-tab {
-    padding: 4px;
+    padding: 2px;
   }
 
   .weapon-card {
-    gap: 4px;
-    padding-top: 8px;
-    padding-bottom: 8px;
+    gap: 3px;
+    padding-top: 4px;
+    padding-bottom: 4px;
   }
 
   .weapon-glyph {
@@ -1274,6 +1290,22 @@
     height: 100dvh;
     padding: 6px 12px;
     overflow: hidden;
+  }
+
+  /* Short landscape viewports: the legend stays on one scrollable row so it never wraps over
+     the loadout column; the disclaimer truncates with an ellipsis beside Deploy. */
+  .control-legend {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .control-legend::-webkit-scrollbar {
+    display: none;
+  }
+
+  .legend-item {
+    flex: 0 0 auto;
   }
 
   .loadout-header {
@@ -1606,14 +1638,14 @@
   }
 
   .loadout-footer {
-    align-items: flex-end;
+    align-items: stretch;
     flex-wrap: nowrap;
-    gap: 12px;
+    gap: 2px;
     padding-top: 4px;
   }
 
   .footer-left {
-    gap: 3px;
+    gap: 2px;
   }
 
   .control-legend {
@@ -1633,9 +1665,17 @@
     font-size: 10px;
   }
 
+  .footer-row {
+    gap: 10px;
+  }
+
   .parody-disclaimer {
+    min-width: 0;
     font-size: 10px;
     line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .deploy-button {
@@ -1831,13 +1871,13 @@
 
 @media (max-height: 790px) {
   .weapon-tab {
-    padding: 3px 2px;
+    padding: 2px;
     font-size: 10px;
   }
 
   .melee-picker {
     gap: 4px;
-    padding-top: 4px;
+    padding-top: 2px;
   }
 
   .melee-tab {

@@ -4,7 +4,7 @@ import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
-import { opponentFor, type Politician, type Team } from "../../data/roster";
+import { CAMPAIGN_CLASSES, getPolitician, type Politician, type Team } from "../../data/roster";
 import { bannerDataUrl, resolveBanner } from "../../data/shop";
 import { resolveAppliedCosmetics, type AppliedCosmetics, type EquippedIds } from "../cosmetics/apply";
 import { QUALITY_SPEC, type Quality } from "../../state/settings";
@@ -15,6 +15,7 @@ import type { DistrictZone } from "../map";
 import { clamp, lerp } from "../math";
 import { specialForPolitician } from "../specials";
 import type {
+  BotState,
   BurstEvent,
   CameraPose,
   MeleeEvent,
@@ -329,6 +330,16 @@ function createOperativeView(): PlayerState {
   };
 }
 
+/** One bot operative rig + the per-bot view its GLB / fallback reads each frame. */
+interface BotRigEntry {
+  id: number;
+  rig: OperativeRig;
+  view: PlayerState;
+  sim: SimulationState | null;
+  wasActive: boolean;
+  hidden: boolean;
+}
+
 export class Renderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly renderer: THREE.WebGLRenderer;
@@ -390,12 +401,9 @@ export class Renderer {
   private emoteCamOn = false;
   private disposed = false;
 
-  // Run 2.0 enemy bot: the opposing president's rig, driven by sim.bot.
-  private readonly botRig: OperativeRig;
-  private readonly botView: PlayerState;
-  private botSim: SimulationState | null = null;
-  private botWasActive = true;
-  private botHidden = false;
+  // Run 2.4 5v5 squads: one rig per bot (4 allies + 5 rivals), each with its own president,
+  // class, weapon and rarity-weighted cosmetics, synced from sim.bots.
+  private readonly botRigs: BotRigEntry[] = [];
 
   // Ability ring.
   private readonly abilityRing: THREE.Mesh;
@@ -436,6 +444,7 @@ export class Renderer {
     quality: Quality,
     map: GameMap,
     cosmetics: RendererCosmetics | null = null,
+    sim: SimulationState,
   ) {
     this.canvas = canvas;
     this.team = politician.team;
@@ -528,11 +537,8 @@ export class Renderer {
       }
     }
 
-    // Run 2.0 enemy bot: the opposing party's president, driven by sim.bot each frame.
-    this.botRig = new OperativeRig(opponentFor(politician));
-    this.scene.add(this.botRig.root);
-    this.scene.add(this.botRig.nameplate);
-    this.botView = createOperativeView();
+    // Run 2.4 5v5 squads: build the nine bot rigs from the simulation's rolled loadouts.
+    this.syncBots(sim);
 
     // Q ability rally ring.
     this.abilityMaterial = new THREE.MeshBasicMaterial({
@@ -1077,7 +1083,7 @@ export class Renderer {
       this.addBurst(event);
     } else if (event.type === "muzzle") {
       if (event.bot) {
-        this.botRig.flashMuzzle(event.weapon);
+        this.botRigFor(event.botId)?.rig.flashMuzzle(event.weapon);
       } else {
         this.operative.flashMuzzle(event.weapon);
         this.viewmodel.flashMuzzle(event.weapon);
@@ -1232,7 +1238,7 @@ export class Renderer {
     // the player's weapon in first-person from the visible viewmodel muzzle, otherwise from the
     // player operative's GLB barrel tip. The sim's own estimate covers the load.
     if (event.bot) {
-      if (this.botRig.getMuzzleWorld(this.muzzleScratch)) {
+      if (this.botRigFor(event.botId)?.rig.getMuzzleWorld(this.muzzleScratch)) {
         slot.fx = this.muzzleScratch.x;
         slot.fy = this.muzzleScratch.y;
         slot.fz = this.muzzleScratch.z;
@@ -1476,7 +1482,7 @@ export class Renderer {
       this.viewmodel.setVisible(false);
     }
 
-    this.updateBot(sim, alpha, frameDt);
+    this.updateBots(sim, alpha, frameDt);
 
     // Ability ring visual.
     if (p.abilityTimer > 0) {
@@ -1556,46 +1562,106 @@ export class Renderer {
     };
   }
 
-  /** Run 2.0: drive the bot's operative rig from sim.bot, interpolated like the player. */
-  private updateBot(sim: SimulationState, alpha: number, frameDt: number): void {
-    const bot = sim.bot;
-    const v = this.botView;
-    if (!this.botSim) this.botSim = { ...sim, player: v, team: sim.botTeam };
-    this.botSim.time = sim.time;
+  /** The rig entry for a bot id, or null when the id is unknown (player shots have no id). */
+  private botRigFor(botId: number | undefined): BotRigEntry | null {
+    if (botId === undefined) return null;
+    return this.botRigs.find((entry) => entry.id === botId) ?? null;
+  }
 
-    // Knockout edge: play the knockout clip once and hold it; hide the rig for the rest of the
-    // 3 s respawn timer, then bring it back at the bot's HQ with resetKnockout().
-    if (bot.active !== this.botWasActive) {
-      this.botWasActive = bot.active;
-      if (bot.active) {
-        this.botRig.resetKnockout();
-      } else {
-        this.botRig.setHidden(false);
-        this.botRig.playKnockout();
+  /**
+   * Run 2.4: (re)build the bot rigs from sim.bots. Called once at construction and again on
+   * Play Again (each restart rolls fresh random bot presidents, classes, weapons and cosmetics).
+   */
+  syncBots(sim: SimulationState): void {
+    for (const entry of this.botRigs) {
+      this.scene.remove(entry.rig.root);
+      this.scene.remove(entry.rig.nameplate);
+      entry.rig.dispose();
+    }
+    this.botRigs.length = 0;
+    for (const bot of sim.bots) {
+      const politician = getPolitician(bot.politicianId);
+      // Team-correct cosmetics: camo, tie base, hat and back bling all follow the bot's team.
+      const rig = new OperativeRig(politician, { cosmetics: resolveAppliedCosmetics(bot.equipped, bot.team) });
+      this.scene.add(rig.root);
+      this.scene.add(rig.nameplate);
+      this.botRigs.push({ id: bot.id, rig, view: createOperativeView(), sim: null, wasActive: true, hidden: false });
+      // Nameplate banner: the bot's equipped banner SVG with its surname and class name.
+      const banner = resolveBanner(bot.equipped.banner);
+      if (banner) {
+        const klass = CAMPAIGN_CLASSES.find((c) => c.id === bot.classId);
+        void bannerDataUrl(banner, politician.lastName.toUpperCase(), (klass?.name ?? "Candidate").toUpperCase())
+          .then((url) => {
+            if (!this.disposed) rig.setBanner(url);
+          })
+          .catch(() => undefined);
       }
     }
-    const wantHidden = !bot.active && bot.respawnTimer < RESPAWN_TIME - BOT_KNOCKOUT_HOLD;
-    if (wantHidden !== this.botHidden) {
-      this.botHidden = wantHidden;
-      this.botRig.setHidden(wantHidden);
-    }
-    if (wantHidden) return;
+  }
 
-    // The shove velocity is part of the bot's visible motion, so the rig runs while it slides.
-    v.vx = bot.vx + bot.knockVX;
-    v.vz = bot.vz + bot.knockVZ;
-    v.aiming = bot.aiming;
-    v.speed = bot.speed;
-    v.reloading = bot.reloading;
-    v.reloadTimer = bot.reloadTimer;
-    v.ammo[0] = bot.ammo;
-    v.muzzleKick = bot.muzzleKick;
-    const bx = lerp(bot.prevX, bot.x, alpha);
-    const by = lerp(bot.prevY, bot.y, alpha);
-    const bz = lerp(bot.prevZ, bot.z, alpha);
-    this.botRig.update(this.botSim, bx, by, bz, bot.yaw, frameDt);
-    // Deadpan reaction bubble when the bot sees the player's emote (sim.botReact).
-    this.botRig.setCallout(sim.botReact && bot.active ? sim.botReact.text : null);
+  /** Run 2.4: drive every bot rig from sim.bots, interpolated like the player. */
+  private updateBots(sim: SimulationState, alpha: number, frameDt: number): void {
+    for (const entry of this.botRigs) {
+      const bot: BotState | undefined = sim.bots[entry.id];
+      if (!bot) continue;
+      const rig = entry.rig;
+      const v = entry.view;
+      if (!entry.sim) entry.sim = { ...sim, player: v, team: bot.team };
+      entry.sim.time = sim.time;
+
+      // Knockout edge: play the knockout clip once and hold it; hide the rig for the rest of the
+      // 3 s respawn timer, then bring it back at the bot's HQ with resetKnockout().
+      if (bot.active !== entry.wasActive) {
+        entry.wasActive = bot.active;
+        if (bot.active) {
+          rig.resetKnockout();
+        } else {
+          rig.setHidden(false);
+          rig.playKnockout();
+        }
+      }
+      const wantHidden = !bot.active && bot.respawnTimer < RESPAWN_TIME - BOT_KNOCKOUT_HOLD;
+      if (wantHidden !== entry.hidden) {
+        entry.hidden = wantHidden;
+        rig.setHidden(wantHidden);
+      }
+      if (wantHidden) continue;
+
+      // The shove velocity is part of the bot's visible motion, so the rig runs while it slides.
+      v.vx = bot.vx + bot.knockVX;
+      v.vz = bot.vz + bot.knockVZ;
+      v.aiming = bot.aiming;
+      v.speed = bot.speed;
+      v.reloading = bot.reloading;
+      v.reloadTimer = bot.reloadTimer;
+      v.ammo[0] = bot.ammo;
+      v.muzzleKick = bot.muzzleKick;
+      v.slot1Weapon = bot.weaponId;
+      v.hp = bot.hp;
+      // Celebration emote state: the GLB rig plays the same clip the sim times.
+      v.emote = bot.emote;
+      v.emoteTimer = bot.emoteTimer;
+      v.emoteSerial = bot.emoteSerial;
+      const bx = lerp(bot.prevX, bot.x, alpha);
+      const by = lerp(bot.prevY, bot.y, alpha);
+      const bz = lerp(bot.prevZ, bot.z, alpha);
+      rig.update(entry.sim, bx, by, bz, bot.yaw, frameDt);
+      // Reaction bubble: only the rival that watches the player's emote (sim.botReact.botId).
+      // While the bot emotes, the rig owns the callout (♪ NAME), so leave it alone.
+      if (bot.emote === null) {
+        const react = sim.botReact && sim.botReact.botId === bot.id ? sim.botReact.text : null;
+        rig.setCallout(react);
+      }
+    }
+  }
+
+  /** QA: per-bot rig readiness and nameplate banner state for the 5v5 squads. */
+  getSquadDebug(): Array<{ id: number; loaded: boolean; banner: boolean }> {
+    return this.botRigs.map((entry) => ({
+      id: entry.id,
+      loaded: entry.rig.isGlb,
+      banner: entry.rig.hasBanner(),
+    }));
   }
 
   private updateTracers(dt: number): void {
@@ -1786,7 +1852,8 @@ export class Renderer {
       }
     });
     this.operative.dispose();
-    this.botRig.dispose();
+    for (const entry of this.botRigs) entry.rig.dispose();
+    this.botRigs.length = 0;
     this.viewmodel.dispose();
     this.arsenalFx.dispose();
     setWeaponEnvironment(null);

@@ -148,6 +148,8 @@ async function operativeObject(politician: Politician, item: ShopItem, crop: [nu
       suit: item.suit ?? null,
       tie: item.tie ?? null,
       tieBase: item.suit?.tieBase?.[politician.team] ?? null,
+      hat: item.hat ?? null,
+      backBling: item.backBling ?? null,
       bannerId: null,
     },
     politician.team,
@@ -213,6 +215,8 @@ async function buildSheet(item: ShopItem, politician: Politician): Promise<strin
   let stage: Stage;
   if (item.category === "weapon-skins") stage = await weaponObject(item, politician);
   else if (item.category === "ties") stage = await operativeObject(politician, item, [0.58, 0.9]);
+  else if (item.category === "hats") stage = await operativeObject(politician, item, [0.7, 1.0]);
+  else if (item.category === "back-bling") stage = await operativeObject(politician, item, [0.38, 0.86]);
   else if (item.category === "emotes") stage = await operativeObject(politician, item, [0.02, 0.99]);
   else stage = await operativeObject(politician, item, [0.02, 0.99]);
   // Measure after the pose is applied (bounding box of a posed skinned mesh uses the bones).

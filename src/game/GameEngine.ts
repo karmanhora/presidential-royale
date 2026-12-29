@@ -19,6 +19,8 @@ import {
   type AudioDebug,
 } from "./audio/audio";
 import { emoteById, emoteBySlot, type EmoteId } from "../data/emotes";
+import { bannerFlair } from "../data/shop";
+import { getPolitician } from "../data/roster";
 import { levelFromXp } from "../data/economy";
 import { equipItem, getLastMatch, getProfile, ownsItem, recordMatch, type MatchSummary } from "../state/profile";
 import {
@@ -31,15 +33,17 @@ import {
 import { pushLevelUp } from "../state/levelUp";
 import type { GameMap } from "./maps/types";
 import type { BannerKind, MemeItemId, TauntId } from "./meme";
-import type { BotMode, FeedEntry, SimulationInput } from "./types";
+import type { BotEquipped, BotMode, BotState, FeedEntry, SimulationInput } from "./types";
 import { specialForPolitician } from "./specials";
 import { InputController } from "./input";
 import { Renderer, type RenderStats } from "./render/Renderer";
 import { operativeLoadLog, type OperativeLoadRecord } from "./render/glbLoader";
 import type { CharacterDebugStats } from "./render/operative";
 import {
+  ALLY_BOT_COUNT,
   EMPTY_INPUT,
   FIXED_DT,
+  KNOCKOUT_VOTES,
   createSimulation,
   currentWeapon,
   debugDamageBot,
@@ -51,6 +55,99 @@ import type { PoliticianLoadout, SimulationState } from "./types";
 import { clamp } from "./math";
 
 const HUD_INTERVAL = 1 / 20;
+
+/** QA snapshot of one bot (allied or rival) in the 5v5 squads. */
+export interface BotDebugStats {
+  id: number;
+  team: string;
+  slot: number;
+  politicianId: string;
+  politician: string;
+  classId: string;
+  weaponId: string;
+  equipped: BotEquipped;
+  flair: string | null;
+  emote: string | null;
+  emoteId: string | null;
+  emoteTimer: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  mode: BotMode;
+  hp: number;
+  active: boolean;
+  respawn: number;
+  seesPlayer: boolean;
+  hasTarget: boolean;
+  targetBotId: number;
+  targetPlayer: boolean;
+  alert: number;
+  reaction: number;
+  burstLeft: number;
+  burstPause: number;
+  ammo: number;
+  reserve: number;
+  reloading: boolean;
+  reloadTimer: number;
+  grounded: boolean;
+  speed: number;
+  distance: number;
+  patrolIndex: number;
+  retreatCooldown: number;
+  coverHold: number;
+  knock: number;
+  stun: number;
+  kills: number;
+}
+
+/** One profile of a live bot for debug stats. */
+function botDebugStats(sim: SimulationState, bot: BotState): BotDebugStats {
+  const p = sim.player;
+  return {
+    id: bot.id,
+    team: bot.team,
+    slot: bot.slot,
+    politicianId: bot.politicianId,
+    politician: getPolitician(bot.politicianId).lastName,
+    classId: bot.classId,
+    weaponId: bot.weaponId,
+    equipped: { ...bot.equipped },
+    flair: bot.flair,
+    emote: bot.emote,
+    emoteId: bot.emoteId,
+    emoteTimer: Number(bot.emoteTimer.toFixed(2)),
+    x: Number(bot.x.toFixed(2)),
+    y: Number(bot.y.toFixed(2)),
+    z: Number(bot.z.toFixed(2)),
+    yaw: Number(bot.yaw.toFixed(3)),
+    mode: bot.mode,
+    hp: Number(bot.hp.toFixed(1)),
+    active: bot.active,
+    respawn: Number(bot.respawnTimer.toFixed(2)),
+    seesPlayer: bot.seesPlayer,
+    hasTarget: bot.hasTarget,
+    targetBotId: bot.targetBotId,
+    targetPlayer: bot.targetPlayer,
+    alert: Number(bot.alertTimer.toFixed(2)),
+    reaction: Number(bot.reactionTimer.toFixed(2)),
+    burstLeft: bot.burstLeft,
+    burstPause: Number(bot.burstPauseTimer.toFixed(2)),
+    ammo: bot.ammo,
+    reserve: bot.reserve,
+    reloading: bot.reloading,
+    reloadTimer: Number(bot.reloadTimer.toFixed(2)),
+    grounded: bot.grounded,
+    speed: Number(bot.speed.toFixed(2)),
+    distance: Number(Math.hypot(bot.x - p.x, bot.z - p.z).toFixed(2)),
+    patrolIndex: bot.patrolIndex,
+    retreatCooldown: Number(bot.retreatCooldown.toFixed(2)),
+    coverHold: Number(bot.coverHoldTimer.toFixed(2)),
+    knock: Number(Math.hypot(bot.knockVX, bot.knockVZ).toFixed(2)),
+    stun: Number(bot.stunTimer.toFixed(2)),
+    kills: Math.round(sim.score[bot.team] / KNOCKOUT_VOTES),
+  };
+}
 
 export interface EngineCallbacks {
   onPauseRequest: () => void;
@@ -140,10 +237,10 @@ export interface EngineDebugStats {
   captures: number;
   memeKos: number;
   captureFlash: { district: string; timer: number; serial: number } | null;
-  botReact: { text: string; timer: number } | null;
+  botReact: { text: string; timer: number; botId: number } | null;
   wheel: { open: boolean; highlight: number };
   lastMatch: MatchSummary | null;
-  /** Run 2.0 1v1 match state: scores, winner and the player's knockout / respawn state. */
+  /** Run 2.4 5v5 match state: electoral vote scores, winner and the player's knockout / respawn state. */
   match: {
     redScore: number;
     blueScore: number;
@@ -153,40 +250,20 @@ export interface EngineDebugStats {
     suddenDeath: boolean;
     botTeam: string;
     botPoliticianId: string;
+    playerKos: number;
+    playerFlair: string | null;
+    botEmoteCooldown: number;
   };
   dead: boolean;
   respawnTimer: number;
   spawnProtect: number;
   hurtTimer: number;
-  bot: {
-    x: number;
-    y: number;
-    z: number;
-    yaw: number;
-    mode: BotMode;
-    hp: number;
-    active: boolean;
-    respawn: number;
-    seesPlayer: boolean;
-    hasTarget: boolean;
-    alert: number;
-    reaction: number;
-    burstLeft: number;
-    burstPause: number;
-    ammo: number;
-    reserve: number;
-    reloading: boolean;
-    reloadTimer: number;
-    grounded: boolean;
-    speed: number;
-    distance: number;
-    patrolIndex: number;
-    retreatCooldown: number;
-    coverHold: number;
-    knock: number;
-    stun: number;
-    kills: number;
-  };
+  /** First rival bot (kept for older probes). */
+  bot: BotDebugStats;
+  /** All nine bots: 4 allies (ids 0-3) then 5 rivals (ids 4-8). */
+  bots: BotDebugStats[];
+  /** Per-bot rig readiness and nameplate banner state. */
+  squad: Array<{ id: number; loaded: boolean; banner: boolean }>;
   pads: Array<{ id: string; item: string | null; respawn: number }>;
   grenade: { active: boolean; flying: boolean; x: number; y: number; z: number; cloud: number };
   audio: AudioDebug;
@@ -246,15 +323,17 @@ export class GameEngine {
     this.loadout = loadout;
     this.map = map;
     this.sim = createSimulation(loadout, settings.fov, map);
+    // Run 2.4: the player's banner flair rides on KO feed lines the player scores.
+    const profileNow = getProfile();
+    this.sim.playerFlair = bannerFlair(profileNow.equipped.banner);
     this.input = new InputController(canvas);
     // The arena starts unpaused, so input must start enabled before the first setPaused() call.
     this.input.setEnabled(true);
-    // Equipped cosmetics ride into the arena: suit, tie, weapon skin, banner, level title.
-    const profileNow = getProfile();
+    // Equipped cosmetics ride into the arena: suit, tie, hat, back bling, weapon skin, banner, level title.
     this.renderer = new Renderer(canvas, loadout.politician, settings.quality, map, {
       equipped: profileNow.equipped,
       title: levelFromXp(profileNow.xp).title,
-    });
+    }, this.sim);
     this.renderStats = this.renderer.getStats();
 
     this.applySettings(settings);
@@ -392,9 +471,9 @@ export class GameEngine {
           playSfx("hitTick", { gain: event.kind === "knockout" ? 1.3 : 1 });
           this.callbacks.onHit?.(event.kind);
         } else if (event.type === "emote") {
-          // Paired beat for the clip: bots and spectators near the player hear it too.
+          // Paired beat for the player's own clips only; bot celebrations play the emote callout, no music.
           const def = emoteById(event.id);
-          if (def) {
+          if (def && !event.bot) {
             const pl = this.sim.player;
             startEmoteMusic(def.bpm, def.groove, def.duration, event.x, event.z, pl.x, pl.z);
             this.emoteMusicSerial = pl.emoteSerial;
@@ -549,7 +628,8 @@ export class GameEngine {
     const me = this.sim.team;
     const summary = recordMatch({
       won: this.sim.winner === me,
-      kos: this.sim.score[me],
+      // Payout counts the knockouts the player scored themselves (score is electoral votes now).
+      kos: this.sim.playerKos,
       memeKos: this.sim.memeKos,
       captures: this.sim.captures,
       dailyFirst: true,
@@ -569,7 +649,9 @@ export class GameEngine {
     }
     this.closeEmoteWheel();
     this.sim = createSimulation(this.loadout, this.sim.baseFov, this.map);
+    this.sim.playerFlair = bannerFlair(getProfile().equipped.banner);
     this.sim.aimFromEye = this.renderer.isFirstPerson();
+    this.renderer.syncBots(this.sim);
     this.wasMatchOver = false;
     this.accumulator = 0;
     this.hudAccumulator = HUD_INTERVAL;
@@ -584,7 +666,8 @@ export class GameEngine {
   getDebugStats(): EngineDebugStats {
     const p = this.sim.player;
     const cam = this.sim.camera;
-    const bot = this.sim.bot;
+    const bots = this.sim.bots;
+    const bot = bots[ALLY_BOT_COUNT];
     return {
       fps: Number(this.fps.toFixed(1)),
       frameMs: Number(this.frameMs.toFixed(2)),
@@ -697,7 +780,11 @@ export class GameEngine {
           }
         : null,
       botReact: this.sim.botReact
-        ? { text: this.sim.botReact.text, timer: Number(this.sim.botReact.timer.toFixed(2)) }
+        ? {
+            text: this.sim.botReact.text,
+            timer: Number(this.sim.botReact.timer.toFixed(2)),
+            botId: this.sim.botReact.botId ?? -1,
+          }
         : null,
       wheel: { open: getEmoteWheel().open, highlight: getEmoteWheel().highlight },
       lastMatch: getLastMatch(),
@@ -710,40 +797,17 @@ export class GameEngine {
         suddenDeath: this.sim.suddenDeath,
         botTeam: this.sim.botTeam,
         botPoliticianId: this.sim.botPoliticianId,
+        playerKos: this.sim.playerKos,
+        playerFlair: this.sim.playerFlair,
+        botEmoteCooldown: Number(this.sim.botEmoteCooldown.toFixed(2)),
       },
       dead: p.dead,
       respawnTimer: Number(p.respawnTimer.toFixed(2)),
       spawnProtect: Number(p.spawnProtect.toFixed(2)),
       hurtTimer: Number(p.hurtTimer.toFixed(2)),
-      bot: {
-        x: Number(bot.x.toFixed(2)),
-        y: Number(bot.y.toFixed(2)),
-        z: Number(bot.z.toFixed(2)),
-        yaw: Number(bot.yaw.toFixed(3)),
-        mode: bot.mode,
-        hp: Number(bot.hp.toFixed(1)),
-        active: bot.active,
-        respawn: Number(bot.respawnTimer.toFixed(2)),
-        seesPlayer: bot.seesPlayer,
-        hasTarget: bot.hasTarget,
-        alert: Number(bot.alertTimer.toFixed(2)),
-        reaction: Number(bot.reactionTimer.toFixed(2)),
-        burstLeft: bot.burstLeft,
-        burstPause: Number(bot.burstPauseTimer.toFixed(2)),
-        ammo: bot.ammo,
-        reserve: bot.reserve,
-        reloading: bot.reloading,
-        reloadTimer: Number(bot.reloadTimer.toFixed(2)),
-        grounded: bot.grounded,
-        speed: Number(bot.speed.toFixed(2)),
-        distance: Number(Math.hypot(bot.x - p.x, bot.z - p.z).toFixed(2)),
-        patrolIndex: bot.patrolIndex,
-        retreatCooldown: Number(bot.retreatCooldown.toFixed(2)),
-        coverHold: Number(bot.coverHoldTimer.toFixed(2)),
-        knock: Number(Math.hypot(bot.knockVX, bot.knockVZ).toFixed(2)),
-        stun: Number(bot.stunTimer.toFixed(2)),
-        kills: this.sim.score[this.sim.botTeam],
-      },
+      bot: botDebugStats(this.sim, bot),
+      bots: bots.map((b) => botDebugStats(this.sim, b)),
+      squad: this.renderer.getSquadDebug(),
       pads: this.sim.pads.map((pad) => ({
         id: pad.id,
         item: pad.item,
