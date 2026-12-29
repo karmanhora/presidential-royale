@@ -264,8 +264,8 @@ export interface BotEquipped {
 }
 
 /**
- * Run 2.4: one bot of the 5v5 match. It extends DummyState so every weapon, melee swing,
- * special, projectile and meme item that targets sim.dummies can hit bots.
+ * Run 2.4: one bot of the 5v5 match. It extends DummyState (position, approval, timers) so the
+ * shared damage helpers work on the single typed target list, sim.bots.
  */
 export interface BotState extends DummyState {
   /** Spawn slot within its team (0..4): offsets the HQ spawn point and the patrol seed. */
@@ -448,9 +448,7 @@ export interface SimulationState {
   classId: CampaignClass["id"];
   baseFov: number;
   player: PlayerState;
-  /** Every damageable target: the 9 bots (sim.dummies = sim.bots). */
-  dummies: DummyState[];
-  /** 5v5 squads: 4 allied bots and 5 rival bots, in id order (ally ids 0-3, rival ids 4-8). */
+  /** Every damageable target in the match: 4 allied bots and 5 rival bots, in id order. */
   bots: BotState[];
   botTeam: Team;
   /** Rival politician id of the first rival bot (feed intro and debug stats). */

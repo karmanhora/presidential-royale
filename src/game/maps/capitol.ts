@@ -405,6 +405,7 @@ export async function loadCapitolMap(): Promise<GameMap> {
     powerPad,
     rampHeightAt,
     supportHeightAt,
+    standOnSolidTops: false,
     surfaceAt,
     locationAt,
     nav,

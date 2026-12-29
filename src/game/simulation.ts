@@ -34,18 +34,17 @@ import {
 import { SPRINT_SPEED, eyeY, shotSpread } from "./aim";
 import type { GameMap } from "./maps/types";
 import {
-  circleOverlapsBox,
   clamp,
   damp,
   lerp,
   rayAABB,
   rayCylinder,
+  resolveCircleAgainstSolids,
 } from "./math";
 import { OPINION, SPECIAL_TUNING, specialForPolitician, type SpecialDef } from "./specials";
 import type {
   BotState,
   CameraPose,
-  DummyState,
   PlayerState,
   PoliticianLoadout,
   SimulationInput,
@@ -260,7 +259,6 @@ export function createSimulation(
     classId: loadout.classId,
     baseFov,
     player,
-    dummies: bots,
     bots,
     botTeam,
     botPoliticianId: opponent.id,
@@ -370,6 +368,27 @@ export function slotWeaponId(p: PlayerState, slot: 0 | 1): WeaponId {
 
 export function currentWeapon(sim: SimulationState): WeaponDef {
   return weaponById(slotWeaponId(sim.player, sim.player.weaponSlot));
+}
+
+/**
+ * Ground height under the player: the map's own support (ground, ramps, raised decks and
+ * platforms), plus on maps with `standOnSolidTops` (Maple Heights) the flat top of any solid the
+ * player's feet are already close to, so a jump onto a cover block, planter, crate or roof
+ * parapet lands on it instead of dropping inside it. The map's supportHeightAt is left untouched
+ * for bots and navigation, and Capitol Hill keeps its own platforms only (no new perches there).
+ */
+function playerSupportAt(sim: SimulationState, x: number, z: number, feetY: number): number {
+  const height = sim.map.supportHeightAt(x, z, feetY);
+  if (!sim.map.standOnSolidTops) return height;
+  let top = height;
+  for (const s of sim.map.solids) {
+    if (s.maxY <= top + 0.001) continue;
+    if (s.maxY > feetY + STEP_UP + 0.03) continue;
+    // Stand while the body center is over the top; a small ledge overhang is allowed.
+    if (x < s.minX - 0.12 || x > s.maxX + 0.12 || z < s.minZ - 0.12 || z > s.maxZ + 0.12) continue;
+    top = s.maxY;
+  }
+  return top;
 }
 
 export function stepSimulation(
@@ -660,64 +679,74 @@ export function stepSimulation(
     }
   }
 
-  // Horizontal collision against solids and ramps, one axis at a time.
+  // Horizontal collision against solids and ramps. The capsule moves freely on both axes and is
+  // then pushed out of every solid it overlaps along the shortest exit. That slides along walls
+  // and around corners and can never snap the player to the far face of a box. The old per-axis
+  // clamp did exactly that when a wall was touched flush or a bot shoved the capsule into a wall,
+  // which read as a random teleport.
   const solids = sim.map.solids;
   const bounds = sim.map.bounds;
   const moveX = p.vx * dt;
   const moveZ = p.vz * dt;
+  const bodyBottom = p.y;
+  let nx = p.x + moveX;
+  let nz = p.z + moveZ;
   if (Math.abs(moveX) > 1e-6) {
-    let nx = p.x + moveX;
-    for (const s of solids) {
-      if (s.maxY <= p.y + STEP_UP || s.minY >= p.y + playerHeight - 0.04) continue;
-      if (circleOverlapsBox(nx, p.z, PLAYER_RADIUS, s.minX, s.maxX, s.minZ, s.maxZ)) {
-        nx = moveX > 0 ? s.minX - PLAYER_RADIUS : s.maxX + PLAYER_RADIUS;
-        p.vx = 0;
-      }
-    }
     const ramp = sim.map.rampHeightAt(nx, p.z);
     if (ramp !== null && ramp > p.y + STEP_UP) {
       nx = p.x;
       p.vx = 0;
     }
-    if (nx < bounds.minX) {
-      nx = bounds.minX;
-      p.vx = Math.max(0, p.vx);
-    } else if (nx > bounds.maxX) {
-      nx = bounds.maxX;
-      p.vx = Math.min(0, p.vx);
-    }
-    p.x = nx;
   }
   if (Math.abs(moveZ) > 1e-6) {
-    let nz = p.z + moveZ;
-    for (const s of solids) {
-      if (s.maxY <= p.y + STEP_UP || s.minY >= p.y + playerHeight - 0.04) continue;
-      if (circleOverlapsBox(p.x, nz, PLAYER_RADIUS, s.minX, s.maxX, s.minZ, s.maxZ)) {
-        nz = moveZ > 0 ? s.minZ - PLAYER_RADIUS : s.maxZ + PLAYER_RADIUS;
-        p.vz = 0;
-      }
-    }
-    const ramp = sim.map.rampHeightAt(p.x, nz);
+    const ramp = sim.map.rampHeightAt(nx, nz);
     if (ramp !== null && ramp > p.y + STEP_UP) {
       nz = p.z;
       p.vz = 0;
     }
-    if (nz < bounds.minZ) {
-      nz = bounds.minZ;
-      p.vz = Math.max(0, p.vz);
-    } else if (nz > bounds.maxZ) {
-      nz = bounds.maxZ;
-      p.vz = Math.min(0, p.vz);
-    }
-    p.z = nz;
   }
+  const freeX = nx;
+  const freeZ = nz;
+  const pushed = resolveCircleAgainstSolids(nx, nz, PLAYER_RADIUS, bodyBottom, playerHeight, STEP_UP, solids);
+  nx = pushed[0];
+  nz = pushed[1];
+  // Drop the velocity that points into the wall so speed, bob and footsteps stay honest.
+  const pushX = nx - freeX;
+  const pushZ = nz - freeZ;
+  const pushLen = Math.hypot(pushX, pushZ);
+  if (pushLen > 1e-6) {
+    const nxn = pushX / pushLen;
+    const nzn = pushZ / pushLen;
+    const into = p.vx * nxn + p.vz * nzn;
+    if (into < 0) {
+      p.vx -= nxn * into;
+      p.vz -= nzn * into;
+    }
+  }
+  if (nx < bounds.minX) {
+    nx = bounds.minX;
+    p.vx = Math.max(0, p.vx);
+  } else if (nx > bounds.maxX) {
+    nx = bounds.maxX;
+    p.vx = Math.min(0, p.vx);
+  }
+  if (nz < bounds.minZ) {
+    nz = bounds.minZ;
+    p.vz = Math.max(0, p.vz);
+  } else if (nz > bounds.maxZ) {
+    nz = bounds.maxZ;
+    p.vz = Math.min(0, p.vz);
+  }
+  p.x = nx;
+  p.z = nz;
 
-  // Keep the capsule from walking through dummies on the same level.
-  for (const d of sim.dummies) {
-    if (!d.active) continue;
-    if (d.anchorY > p.y + playerHeight - 0.1 || d.anchorY + 2.3 < p.y + 0.1) continue;
-    const dx = p.x - d.anchorX;
-    const dz = p.z - d.anchorZ;
+  // Keep the capsule from walking through bots on the same level. Any shove from a bot is
+  // resolved against solids again, so a bot can never push the player into (or through) a wall.
+  for (const bot of sim.bots) {
+    if (!bot.active) continue;
+    if (bot.anchorY > p.y + playerHeight - 0.1 || bot.anchorY + 2.3 < p.y + 0.1) continue;
+    const dx = p.x - bot.anchorX;
+    const dz = p.z - bot.anchorZ;
     const dist = Math.hypot(dx, dz);
     const minDist = PLAYER_RADIUS + 0.36;
     if (dist < minDist) {
@@ -728,13 +757,16 @@ export function stepSimulation(
       p.z += uz * push;
     }
   }
+  const settled = resolveCircleAgainstSolids(p.x, p.z, PLAYER_RADIUS, bodyBottom, playerHeight, STEP_UP, solids);
+  p.x = settled[0];
+  p.z = settled[1];
 
   // Vertical motion and ground snapping.
   if (jumped) {
     p.grounded = false;
     p.y += p.vy * dt;
   } else if (p.grounded) {
-    const support = sim.map.supportHeightAt(p.x, p.z, p.y);
+    const support = playerSupportAt(sim, p.x, p.z, p.y);
     const delta = support - p.y;
     if (delta > 0.02) {
       if (delta <= STEP_UP + 0.03) {
@@ -763,7 +795,7 @@ export function stepSimulation(
     const oldY = p.y;
     p.y += p.vy * dt;
     if (p.vy <= 0) {
-      const landSupport = sim.map.supportHeightAt(p.x, p.z, oldY);
+      const landSupport = playerSupportAt(sim, p.x, p.z, oldY);
       if (p.y <= landSupport) {
         const impact = -p.vy;
         p.y = landSupport;
@@ -1119,7 +1151,7 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
   const spread = shotSpread(p, weapon);
 
   type Aggregate = {
-    dummy: DummyState;
+    dummy: BotState;
     damage: number;
     pellets: number;
     dirX: number;
@@ -1150,9 +1182,9 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
       if (groundT > 0 && groundT < bestT) bestT = groundT;
     }
 
-    let hitDummy: DummyState | null = null;
+    let hitDummy: BotState | null = null;
     let dummyT = bestT;
-    for (const d of sim.dummies) {
+    for (const d of sim.bots) {
       if (!d.active || d.team === sim.team) continue;
       const t = rayCylinder(
         aimX,
@@ -1301,8 +1333,8 @@ function botCredit(bot: BotState): KnockoutCredit {
   };
 }
 
-function victimName(d: DummyState): string {
-  return getPolitician((d as BotState).politicianId).lastName;
+function victimName(bot: BotState): string {
+  return getPolitician(bot.politicianId).lastName;
 }
 
 /**
@@ -1501,7 +1533,7 @@ function makeBotCtx(sim: SimulationState): BotContext {
  */
 function damageDummy(
   sim: SimulationState,
-  d: DummyState,
+  d: BotState,
   damage: number,
   dirX: number,
   dirZ: number,
@@ -1517,7 +1549,7 @@ function damageDummy(
   d.hp -= damage;
   d.flashTimer = 0.1;
   // A bot taking a hit drops any celebration emote at once.
-  const victim = d as BotState;
+  const victim = d;
   if (victim.emote) {
     victim.emote = null;
     victim.emoteTimer = 0;
@@ -1542,7 +1574,7 @@ function damageDummy(
     creditKnockout(sim, credit, victimName(d), opts.feedLine);
   } else if (!opts.credit) {
     // Shot by the player: the bot turns toward the player and hunts, even from outside the view cone.
-    onBotDamaged(sim, d as BotState);
+    onBotDamaged(sim, d);
   }
 
   sim.events.push({
@@ -1561,7 +1593,7 @@ function damageDummy(
 }
 
 function updateDummies(sim: SimulationState, dt: number): void {
-  for (const d of sim.dummies) {
+  for (const d of sim.bots) {
     if (d.flashTimer > 0) d.flashTimer = Math.max(0, d.flashTimer - dt);
     if (d.spawnTimer > 0) d.spawnTimer = Math.max(0, d.spawnTimer - dt);
     if (d.sleepTimer > 0) d.sleepTimer = Math.max(0, d.sleepTimer - dt);
@@ -1573,7 +1605,7 @@ function updateDummies(sim: SimulationState, dt: number): void {
       d.respawnTimer -= dt;
       if (d.respawnTimer <= 0) {
         // Bot respawn: back at its own HQ with full approval, ammo and a fresh patrol.
-        resetBot(sim, d as BotState);
+        resetBot(sim, d);
         d.flashTimer = 0.09;
         d.spawnTimer = 0.28;
         d.recoilX = 0;
@@ -1751,9 +1783,8 @@ function updateMeme(sim: SimulationState, input: SimulationInput, dt: number): v
     p.filibusterTimer = Math.max(0, p.filibusterTimer - dt);
     const fx = -Math.sin(p.yaw);
     const fz = -Math.cos(p.yaw);
-    for (const d of sim.dummies) {
-      if (!d.active || d.team === sim.team) continue;
-      const bot = d as BotState;
+    for (const bot of sim.bots) {
+      if (!bot.active || bot.team === sim.team) continue;
       const dx = bot.x - p.x;
       const dz = bot.z - p.z;
       const dist = Math.hypot(dx, dz);
@@ -1783,7 +1814,7 @@ function updateMeme(sim: SimulationState, input: SimulationInput, dt: number): v
       g.cloudX = g.x;
       g.cloudZ = g.z;
       cue(sim, "sleepyPoof", g.x, g.z);
-      for (const d of sim.dummies) {
+      for (const d of sim.bots) {
         if (!d.active || d.team === sim.team) continue;
         if (Math.hypot(d.anchorX - g.x, d.anchorZ - g.z) <= SLEEPY_RADIUS) {
           d.sleepTimer = SLEEPY_NAP_TIME;
@@ -1794,8 +1825,7 @@ function updateMeme(sim: SimulationState, input: SimulationInput, dt: number): v
     g.cloudTimer -= dt;
     // Rival bots that step into the cloud while it lasts are lulled for the time left.
     if (g.cloudTimer > 0) {
-      for (const d of sim.dummies) {
-        const cloudBot = d as BotState;
+      for (const cloudBot of sim.bots) {
         if (!cloudBot.active || cloudBot.team === sim.team) continue;
         if (Math.hypot(cloudBot.x - g.cloudX, cloudBot.z - g.cloudZ) <= SLEEPY_RADIUS) {
           cloudBot.sleepTimer = Math.max(cloudBot.sleepTimer, Math.min(g.cloudTimer, SLEEPY_NAP_TIME));
@@ -1865,9 +1895,8 @@ function updateMeme(sim: SimulationState, input: SimulationInput, dt: number): v
           maxTimer: ITEM_TIMERS.micBanner,
         };
         // Rival bots are movable bodies: the blast shoves each one back and staggers it.
-        for (const d of sim.dummies) {
-          if (!d.active || d.team === sim.team) continue;
-          const micBot = d as BotState;
+        for (const micBot of sim.bots) {
+          if (!micBot.active || micBot.team === sim.team) continue;
           const dx = micBot.x - p.x;
           const dz = micBot.z - p.z;
           const dist = Math.hypot(dx, dz);
@@ -1970,10 +1999,10 @@ function updateProjectiles(sim: SimulationState, dt: number): void {
       const dy = stepY / step;
       const dz = stepZ / step;
       let tBest = step;
-      let hitDummy: DummyState | null = null;
+      let hitDummy: BotState | null = null;
 
       // Point-blank: the glob may already overlap a rival bot at the start of the step.
-      for (const d of sim.dummies) {
+      for (const d of sim.bots) {
         if (!d.active || d.team === sim.team) continue;
         if (
           Math.hypot(pr.x - d.anchorX, pr.z - d.anchorZ) < BOT_HIT_RADIUS + 0.15 &&
@@ -1993,7 +2022,7 @@ function updateProjectiles(sim: SimulationState, dt: number): void {
             hitDummy = null;
           }
         }
-        for (const d of sim.dummies) {
+        for (const d of sim.bots) {
           if (!d.active || d.team === sim.team) continue;
           const t = rayCylinder(
             pr.x,
@@ -2054,7 +2083,7 @@ function impactProjectile(
   dx: number,
   _dy: number,
   dz: number,
-  hitDummy: DummyState | null,
+  hitDummy: BotState | null,
 ): void {
   if (barrel) {
     explodeBarrel(sim, x, Math.max(0.3, y), z);
@@ -2090,14 +2119,14 @@ function updateTapeZones(sim: SimulationState, dt: number): void {
     const z = zones[i];
     z.timer -= dt;
     if (z.dummyId >= 0) {
-      const d = sim.dummies[z.dummyId];
+      const d = sim.bots[z.dummyId];
       if (d) {
         z.x = d.anchorX + d.recoilX;
         z.z = d.anchorZ + d.recoilZ;
         if (d.active) d.slowTimer = Math.max(d.slowTimer, Math.min(TAPE.slowTime, z.timer + 0.02));
       }
     } else {
-      for (const d of sim.dummies) {
+      for (const d of sim.bots) {
         if (!d.active || d.team === sim.team) continue;
         if (Math.hypot(d.anchorX - z.x, d.anchorZ - z.z) <= TAPE.radius) {
           d.slowTimer = Math.max(d.slowTimer, 0.14);
@@ -2117,7 +2146,7 @@ function explodeBarrel(sim: SimulationState, x: number, y: number, z: number): v
   cue(sim, "crowdGasp", x, z);
   let hitAny = false;
   let knockoutAny = false;
-  for (const d of sim.dummies) {
+  for (const d of sim.bots) {
     if (!d.active || d.team === sim.team) continue;
     const dx = d.anchorX - x;
     const dz = d.anchorZ - z;
@@ -2154,22 +2183,18 @@ function explodeBarrel(sim: SimulationState, x: number, y: number, z: number): v
 function lungePlayer(sim: SimulationState, dx: number, dz: number): void {
   const p = sim.player;
   const bounds = sim.map.bounds;
-  if (Math.abs(dx) > 1e-6) {
-    let nx = clamp(p.x + dx, bounds.minX, bounds.maxX);
-    for (const s of sim.map.solids) {
-      if (s.maxY <= p.y + STEP_UP || s.minY >= p.y + PLAYER_HEIGHT_STAND - 0.04) continue;
-      if (circleOverlapsBox(nx, p.z, PLAYER_RADIUS, s.minX, s.maxX, s.minZ, s.maxZ)) nx = p.x;
-    }
-    p.x = nx;
-  }
-  if (Math.abs(dz) > 1e-6) {
-    let nz = clamp(p.z + dz, bounds.minZ, bounds.maxZ);
-    for (const s of sim.map.solids) {
-      if (s.maxY <= p.y + STEP_UP || s.minY >= p.y + PLAYER_HEIGHT_STAND - 0.04) continue;
-      if (circleOverlapsBox(p.x, nz, PLAYER_RADIUS, s.minX, s.maxX, s.minZ, s.maxZ)) nz = p.z;
-    }
-    p.z = nz;
-  }
+  // Same push-out resolver as walking, so a lunge slides along a wall instead of sticking.
+  const out = resolveCircleAgainstSolids(
+    clamp(p.x + dx, bounds.minX, bounds.maxX),
+    clamp(p.z + dz, bounds.minZ, bounds.maxZ),
+    PLAYER_RADIUS,
+    p.y,
+    PLAYER_HEIGHT_STAND,
+    STEP_UP,
+    sim.map.solids,
+  );
+  p.x = out[0];
+  p.z = out[1];
 }
 
 function updateMelee(sim: SimulationState, input: SimulationInput, dt: number): void {
@@ -2199,11 +2224,11 @@ function updateMelee(sim: SimulationState, input: SimulationInput, dt: number): 
     // The camera sits 1 m to the right of the body, so a crosshair-centred target at close
     // range sits off the body's facing line; steering keeps it inside the cone after the lunge.
     let nearest = Infinity;
-    for (const d of sim.dummies) {
-      if (!d.active || d.team === sim.team) continue;
-      if (Math.abs(d.anchorY - p.y) > 1.6) continue;
-      const dx = d.anchorX - p.x;
-      const dz = d.anchorZ - p.z;
+    for (const bot of sim.bots) {
+      if (!bot.active || bot.team === sim.team) continue;
+      if (Math.abs(bot.anchorY - p.y) > 1.6) continue;
+      const dx = bot.anchorX - p.x;
+      const dz = bot.anchorZ - p.z;
       const dist = Math.hypot(dx, dz);
       if (dist > MELEE.range + 0.45 || dist < 1e-3) continue;
       if ((dx * lx + dz * lz) / dist < MELEE.coneCos) continue;
@@ -2233,11 +2258,11 @@ function resolveMelee(sim: SimulationState): void {
   // Prop sound per skin at the contact moment: metallic ting, scissor snip or pen scratch.
   cue(sim, skin.id === "golden-scissors" ? "meleeSnip" : skin.id === "executive-pen" ? "meleeScratch" : "meleeTing");
 
-  let target: DummyState | null = null;
+  let target: BotState | null = null;
   let bestScore = Infinity;
   let tx = 0;
   let tz = 0;
-  for (const d of sim.dummies) {
+  for (const d of sim.bots) {
     if (!d.active || d.team === sim.team) continue;
     if (Math.abs(d.anchorY - p.y) > 1.6) continue;
     const dx = d.anchorX - p.x;
@@ -2379,7 +2404,7 @@ function updateSpecials(sim: SimulationState, input: SimulationInput, dt: number
     }
     if (def.kind === "train") {
       // Shoulder-check: rival bots within reach are knocked aside and take a light hit.
-      for (const d of sim.dummies) {
+      for (const d of sim.bots) {
         if (!d.active || d.team === sim.team || d.bumpTimer > 0) continue;
         const dx = d.anchorX - p.x;
         const dz = d.anchorZ - p.z;
@@ -2431,7 +2456,7 @@ function updateSpecials(sim: SimulationState, input: SimulationInput, dt: number
       // Mic-drop shockwave: damages, slows and pushes every rival bot in the ring.
       let hitAny = false;
       let knockoutAny = false;
-      for (const d of sim.dummies) {
+      for (const d of sim.bots) {
         if (!d.active || d.team === sim.team) continue;
         const dx = d.anchorX - p.x;
         const dz = d.anchorZ - p.z;
@@ -2455,7 +2480,7 @@ function updateSpecials(sim: SimulationState, input: SimulationInput, dt: number
   }
 }
 
-export function dummyShotHeight(d: DummyState): number {
+export function dummyShotHeight(d: BotState): number {
   return d.anchorY + 1.5;
 }
 

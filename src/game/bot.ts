@@ -4,7 +4,7 @@ import type { SfxName } from "./audio/synth";
 import { findPath, navDistances } from "./maps/nav";
 import type { Solid } from "./map";
 import type { GameMap, NavGraph } from "./maps/types";
-import { clamp, lerp, rayAABB, rayCylinder } from "./math";
+import { clamp, lerp, rayAABB, rayCylinder, resolveCircleAgainstSolids } from "./math";
 import type { BotEquipped, BotState, SimulationState } from "./types";
 import { weaponById, type WeaponDef, type WeaponId } from "./weapons";
 
@@ -515,6 +515,11 @@ function moveBot(sim: SimulationState, bot: BotState, wishVX: number, wishVZ: nu
       bot.z += uz * push;
     }
   }
+  // A shove from the player or a squad mate can press a bot into a solid at a crowded wall;
+  // push it back out along the shortest exit so no bot is ever left embedded.
+  const out = resolveCircleAgainstSolids(bot.x, bot.z, BOT_RADIUS, bot.y, BOT_HEIGHT, BOT_STEP_UP, map.solids);
+  bot.x = clamp(out[0], map.bounds.minX, map.bounds.maxX);
+  bot.z = clamp(out[1], map.bounds.minZ, map.bounds.maxZ);
 
   // Vertical motion and ground snapping (ramps, raised floors, falls).
   if (bot.grounded) {

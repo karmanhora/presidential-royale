@@ -123,6 +123,12 @@ export interface GameMap {
   powerPad: MapPowerPad;
   rampHeightAt(x: number, z: number): number | null;
   supportHeightAt(x: number, z: number, feetY: number): number;
+  /**
+   * True when solid tops are walkable for the player: low cover blocks, planters, crates and roof
+   * parapets (Maple Heights). Capitol Hill's solids are walls and decorative collision; its
+   * walkable raised surfaces come from its platforms instead.
+   */
+  standOnSolidTops: boolean;
   surfaceAt(x: number, y: number, z: number): "grass" | "hard";
   locationAt(x: number, y: number, z: number): string;
   nav: NavGraph;

@@ -207,6 +207,7 @@ export const MAPLE_MAP: GameMap = {
   powerPad: { x: POWER_PAD.x, y: 0, z: POWER_PAD.z, radius: POWER_PAD.radius, respawn: POWER_PAD.respawn },
   rampHeightAt,
   supportHeightAt,
+  standOnSolidTops: true,
   surfaceAt,
   locationAt,
   nav: buildNav(),

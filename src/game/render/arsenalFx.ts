@@ -651,7 +651,7 @@ export class ArsenalWorldFx {
       if (zone.dummyId >= 0) {
         if (dummyUsed >= MAX_TAPE_DUMMY) continue;
         const slot = this.tapeDummy[dummyUsed++];
-        const d = sim.dummies[zone.dummyId];
+        const d = sim.bots[zone.dummyId];
         slot.mesh.visible = true;
         if (d) {
           slot.mesh.position.set(d.anchorX + d.recoilX, d.anchorY + Math.min(1.95, Math.max(0.45, zone.y - d.anchorY)), d.anchorZ + d.recoilZ);
@@ -826,7 +826,7 @@ export class ArsenalWorldFx {
 
     // Fact-checked markers: always drawn over walls for the player's team.
     let markUsed = 0;
-    for (const d of sim.dummies) {
+    for (const d of sim.bots) {
       if (!d.active || d.markTimer <= 0) continue;
       if (markUsed >= MAX_MARKS) break;
       const slot = this.marks[markUsed++];

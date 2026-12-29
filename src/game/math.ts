@@ -165,3 +165,77 @@ export function circleOverlapsBox(
   const dz = z - nz;
   return dx * dx + dz * dz < radius * radius;
 }
+
+/** XZ footprint and vertical span of a solid collider. */
+export interface CircleBox {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minZ: number;
+  maxZ: number;
+}
+
+/**
+ * Push a circle at (x, z) out of an XZ box along the shortest exit. A circle that only touches a
+ * face is returned unchanged; a center inside the box leaves through the nearest face, so a body
+ * can never be thrown across to the far side of the box.
+ */
+function pushOutOfBox(x: number, z: number, radius: number, s: CircleBox): [number, number] {
+  const nx = clamp(x, s.minX, s.maxX);
+  const nz = clamp(z, s.minZ, s.maxZ);
+  const dx = x - nx;
+  const dz = z - nz;
+  const d2 = dx * dx + dz * dz;
+  if (d2 >= radius * radius) return [x, z];
+  const d = Math.sqrt(d2);
+  if (d > 1e-6) {
+    const push = radius - d;
+    return [x + (dx / d) * push, z + (dz / d) * push];
+  }
+  // Center is inside the box: leave through the nearest face.
+  const left = x - s.minX;
+  const right = s.maxX - x;
+  const back = z - s.minZ;
+  const front = s.maxZ - z;
+  const m = Math.min(left, right, back, front);
+  if (m === left) return [s.minX - radius, z];
+  if (m === right) return [s.maxX + radius, z];
+  if (m === back) return [x, s.minZ - radius];
+  return [x, s.maxZ + radius];
+}
+
+/**
+ * Push a capsule circle at (x, z) out of every solid that overlaps its vertical span (feet at
+ * `feetY`, capsule `height` tall, `stepUp` lets low tops pass under it). Two passes settle corner
+ * and wall-plus-wall contacts. Returns a fresh [x, z] pair; a body that overlaps nothing comes
+ * back unchanged. This is the single resolver shared by the player, the bots and the melee lunge.
+ */
+export function resolveCircleAgainstSolids(
+  x: number,
+  z: number,
+  radius: number,
+  feetY: number,
+  height: number,
+  stepUp: number,
+  solids: readonly CircleBox[],
+): [number, number] {
+  let cx = x;
+  let cz = z;
+  const feetLimit = feetY + stepUp;
+  const headLimit = feetY + height - 0.04;
+  for (let pass = 0; pass < 2; pass++) {
+    for (const s of solids) {
+      if (s.maxY <= feetLimit || s.minY >= headLimit) continue;
+      const nx = clamp(cx, s.minX, s.maxX);
+      const nz = clamp(cz, s.minZ, s.maxZ);
+      const dx = cx - nx;
+      const dz = cz - nz;
+      if (dx * dx + dz * dz >= radius * radius) continue;
+      const out = pushOutOfBox(cx, cz, radius, s);
+      cx = out[0];
+      cz = out[1];
+    }
+  }
+  return [cx, cz];
+}

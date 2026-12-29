@@ -689,7 +689,7 @@ export class MemeWorldFx {
 
   private updateSleepZeds(sim: SimulationState, time: number): void {
     let k = 0;
-    for (const d of sim.dummies) {
+    for (const d of sim.bots) {
       if (k >= ZED_POOL) break;
       if (!d.active || d.sleepTimer <= 0) continue;
       const sprite = this.sleepZeds[k];

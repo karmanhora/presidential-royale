@@ -739,7 +739,7 @@ export class GameEngine {
       hitmarkers: this.hitCount,
       camera: { x: Number(cam.x.toFixed(2)), y: Number(cam.y.toFixed(2)), z: Number(cam.z.toFixed(2)) },
       character: this.renderer.getCharacterDebugStats(),
-      dummies: this.sim.dummies.map((d) => ({
+      dummies: this.sim.bots.map((d) => ({
         id: d.id,
         hp: Number(d.hp.toFixed(1)),
         active: d.active,
