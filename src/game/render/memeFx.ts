@@ -795,7 +795,7 @@ export class MemeWorldFx {
   private updateShield(sim: SimulationState, px: number, py: number, pz: number, yaw: number): void {
     const p = sim.player;
     if (p.shieldTimer > 0) {
-      const elapsed = 3 - p.shieldTimer;
+      const elapsed = ITEM_TIMERS.shield - p.shieldTimer;
       const fadeIn = clamp(elapsed / 0.12, 0, 1);
       const fadeOut = clamp(p.shieldTimer / 0.35, 0, 1);
       const fade = fadeIn * fadeOut;

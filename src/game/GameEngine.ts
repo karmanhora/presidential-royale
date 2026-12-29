@@ -112,6 +112,7 @@ export interface EngineDebugStats {
   tauntTimer: number;
   redactedTimer: number;
   shieldTimer: number;
+  shieldFlash: number;
   laserTimer: number;
   filibusterTimer: number;
   micFlash: number;
@@ -508,6 +509,7 @@ export class GameEngine {
       tauntTimer: Number(p.tauntTimer.toFixed(2)),
       redactedTimer: Number(p.redactedTimer.toFixed(2)),
       shieldTimer: Number(p.shieldTimer.toFixed(2)),
+      shieldFlash: Number(p.shieldFlash.toFixed(2)),
       laserTimer: Number(p.laserTimer.toFixed(2)),
       filibusterTimer: Number(p.filibusterTimer.toFixed(2)),
       micFlash: Number(p.micFlash.toFixed(2)),
