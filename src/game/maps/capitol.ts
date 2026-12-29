@@ -403,7 +403,6 @@ export async function loadCapitolMap(): Promise<GameMap> {
     zones,
     pads,
     powerPad,
-    dummySpawns: [],
     rampHeightAt,
     supportHeightAt,
     surfaceAt,

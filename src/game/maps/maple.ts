@@ -1,6 +1,5 @@
 import {
   CAMERA_OCCLUDERS,
-  DUMMY_SPAWNS,
   PLAY_BOUNDS,
   SOLIDS,
   SPAWNS,
@@ -164,7 +163,6 @@ function buildNav(): NavGraph {
     adj,
     patrolRoute: PATROL_ROUTE,
     nodeReach: 0.95,
-    spacing: 0,
     startRadius: 7,
     coverRadius: Infinity,
   };
@@ -207,7 +205,6 @@ export const MAPLE_MAP: GameMap = {
   zones: ZONES,
   pads: PAD_SPOTS.map((spot) => ({ ...spot, y: 0 })),
   powerPad: { x: POWER_PAD.x, y: 0, z: POWER_PAD.z, radius: POWER_PAD.radius, respawn: POWER_PAD.respawn },
-  dummySpawns: DUMMY_SPAWNS,
   rampHeightAt,
   supportHeightAt,
   surfaceAt,

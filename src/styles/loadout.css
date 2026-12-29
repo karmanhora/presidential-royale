@@ -179,8 +179,12 @@
     color 180ms var(--ease-swift);
 }
 
-.map-tab:hover {
+.map-tab:not(:disabled):hover {
   color: var(--ink);
+}
+
+.map-tab:disabled {
+  cursor: default;
 }
 
 .map-tab.is-selected {

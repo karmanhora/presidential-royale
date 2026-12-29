@@ -83,12 +83,17 @@ export default function App() {
     setClassId(getPolitician(id).defaultClass);
   }, []);
 
-  const handleSelectMap = useCallback((id: MapId) => {
-    setMapId(id);
-    setDeployError(null);
-    // Start fetching the map as soon as it is picked so Deploy does not wait.
-    void loadArenaMap(id).catch(() => undefined);
-  }, []);
+  const handleSelectMap = useCallback(
+    (id: MapId) => {
+      // The picker is locked while the deploy wipe is up: the map being loaded must not change.
+      if (deploying) return;
+      setMapId(id);
+      setDeployError(null);
+      // Start fetching the map as soon as it is picked so Deploy does not wait.
+      void loadArenaMap(id).catch(() => undefined);
+    },
+    [deploying],
+  );
 
   const handleDeploy = useCallback(() => {
     if (deploying) return;
@@ -153,10 +158,12 @@ export default function App() {
   }, []);
 
   const loadout: PoliticianLoadout = useMemo(
-    () => ({ politician: getPolitician(politicianId), classId, primary, melee, mapId }),
-    [politicianId, classId, primary, melee, mapId],
+    () => ({ politician: getPolitician(politicianId), classId, primary, melee }),
+    [politicianId, classId, primary, melee],
   );
   const selectedMap = mapOption(mapId);
+  // Pause text always follows the arena the engine actually loaded, not the picker.
+  const activeOption = activeMap ? mapOption(activeMap.id) : selectedMap;
 
   return (
     <div className="app">
@@ -204,8 +211,8 @@ export default function App() {
                 open={paused}
                 team={loadout.politician.team}
                 mapName={activeMap.name}
-                howtoIntro={selectedMap.howtoIntro}
-                padNames={selectedMap.padNames}
+                howtoIntro={activeOption.howtoIntro}
+                padNames={activeOption.padNames}
                 settings={settings}
                 onResume={handleResume}
                 onQuit={handleQuit}

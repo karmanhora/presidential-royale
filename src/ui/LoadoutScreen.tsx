@@ -197,6 +197,7 @@ export function LoadoutScreen({
   };
 
   const handleMapKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (deploying) return;
     let nextIndex: number | null = null;
     if (event.key === "ArrowRight" || event.key === "ArrowDown") {
       nextIndex = (index + 1) % MAP_OPTIONS.length;
@@ -341,11 +342,13 @@ export function LoadoutScreen({
                       type="button"
                       role="radio"
                       aria-checked={selected}
+                      disabled={deploying}
                       tabIndex={selected ? 0 : -1}
                       className={`map-tab${selected ? " is-selected" : ""}`}
                       title={`${option.name} · ${option.blurb}`}
                       onPointerEnter={() => playSfx("uiHover")}
                       onClick={() => {
+                        if (deploying || selected) return;
                         unlockAudio();
                         playSfx("uiSelect");
                         onSelectMap(option.id);

@@ -287,7 +287,6 @@ export function buildGridNav(input: GridNavInput): NavGraph {
     adj,
     patrolRoute,
     nodeReach: NODE_REACH,
-    spacing: GRID_SPACING,
     startRadius: START_RADIUS,
     coverRadius: COVER_RADIUS,
   };

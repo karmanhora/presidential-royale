@@ -1,6 +1,6 @@
 import type { CampaignClass, Politician, Team } from "../data/roster";
 import type { SfxName } from "./audio/synth";
-import type { GameMap, MapId } from "./maps/types";
+import type { GameMap } from "./maps/types";
 import type { BannerKind, MemeItemId, PadId, TauntId } from "./meme";
 import type { SpecialKind } from "./specials";
 import type { MeleeSkinId, WeaponId } from "./weapons";
@@ -423,6 +423,4 @@ export interface PoliticianLoadout {
   primary: WeaponId;
   /** Melee skin (same stats). */
   melee: MeleeSkinId;
-  /** Loadout map: Maple Heights (default) or Capitol Hill Plaza. */
-  mapId: MapId;
 }

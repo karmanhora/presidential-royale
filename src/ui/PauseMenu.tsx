@@ -15,6 +15,7 @@ import {
 import { CONTROL_LEGEND } from "../data/controls";
 import type { Team } from "../data/roster";
 import { playSfx } from "../game/audio/audio";
+import { mapOption } from "../game/maps/options";
 import {
   QUALITY_DETAIL,
   QUALITY_LABEL,
@@ -38,15 +39,15 @@ interface PauseMenuProps {
 
 type View = "pause" | "howto";
 const QUALITIES: readonly Quality[] = ["low", "medium", "high"];
-const MAPLE_HOWTO =
-  "Maple Heights is a three-lane suburb. One rival candidate patrols it with a Talking Point Rifle.";
+// Defaults come from the single map text table so the fallback copy cannot drift from the arena.
+const MAPLE_OPTION = mapOption("maple-heights");
 
 export function PauseMenu({
   open,
   team,
-  mapName = "Maple Heights",
-  howtoIntro = MAPLE_HOWTO,
-  padNames = "Library, Town Hall or Diner",
+  mapName = MAPLE_OPTION.name,
+  howtoIntro = MAPLE_OPTION.howtoIntro,
+  padNames = MAPLE_OPTION.padNames,
   settings,
   onResume,
   onQuit,

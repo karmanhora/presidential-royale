@@ -1,7 +1,7 @@
 import type * as THREE from "three";
 import type { Team } from "../../data/roster";
 import type { MemeItemId, PadId } from "../meme";
-import type { DistrictZone, DummySpawn, Solid } from "../map";
+import type { DistrictZone, Solid } from "../map";
 
 /** Selectable arenas. Maple Heights is the original; Capitol Hill Plaza ships as Arena 2. */
 export type MapId = "maple-heights" | "capitol-hill";
@@ -60,8 +60,6 @@ export interface NavGraph {
   patrolRoute: readonly number[];
   /** Distance at which an intermediate waypoint counts as reached. */
   nodeReach: number;
-  /** Grid spacing in metres; 0 for the hand-built Maple Heights graph. */
-  spacing: number;
   /** Radius searched for the best first waypoint of a new route. */
   startRadius: number;
   /** Max distance to a cover waypoint (Infinity = no limit). */
@@ -123,7 +121,6 @@ export interface GameMap {
   zones: readonly DistrictZone[];
   pads: readonly MapPadSpot[];
   powerPad: MapPowerPad;
-  dummySpawns: readonly DummySpawn[];
   rampHeightAt(x: number, z: number): number | null;
   supportHeightAt(x: number, z: number, feetY: number): number;
   surfaceAt(x: number, y: number, z: number): "grass" | "hard";
@@ -139,7 +136,6 @@ export interface MapOption {
   name: string;
   /** Shorter label for the compact 800×450 layout. */
   shortName: string;
-  tagline: string;
   blurb: string;
   howtoIntro: string;
   padNames: string;

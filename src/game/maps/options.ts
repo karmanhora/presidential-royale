@@ -9,17 +9,15 @@ export const MAP_OPTIONS: readonly MapOption[] = [
     id: "maple-heights",
     name: "Maple Heights",
     shortName: "Maple Heights",
-    tagline: "Three-lane suburb",
     blurb: "Suburb lanes, a rooftop deck and Town Hall.",
-    howtoIntro:
-      "Maple Heights is a three-lane suburb. One rival candidate patrols it with a Talking Point Rifle.",
+    // The pause card appends the rival-candidate sentence, so the intro stops after the layout line.
+    howtoIntro: "Maple Heights is a three-lane suburb.",
     padNames: "Library, Town Hall or Diner",
   },
   {
     id: "capitol-hill",
     name: "Capitol Hill Plaza",
     shortName: "Capitol Hill",
-    tagline: "Capitol plaza",
     blurb: "Steps, Pool lane, Garden, bus roofs and overlooks.",
     howtoIntro:
       "Capitol Hill Plaza is a capitol square. The Steps climb to a terrace; the Pool lane runs north and the Garden south.",
