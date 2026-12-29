@@ -1,7 +1,7 @@
 import type { CampaignClass, Politician } from "../data/roster";
 import { getPolitician, opponentFor, type Team } from "../data/roster";
 import type { SfxName } from "./audio/synth";
-import { createBot, onBotDamaged, resetBot, stepBot, type BotContext } from "./bot";
+import { createBot, onBotDamaged, resetBot, shoveBot, stepBot, type BotContext } from "./bot";
 import {
   FILIBUSTER_CONE_COS,
   FILIBUSTER_PUSH,
@@ -73,6 +73,11 @@ const JUMP_BUFFER_TIME = 0.13;
 const BOT_HIT_RADIUS = 0.45;
 const BOT_HIT_BOTTOM = 0.15;
 const BOT_HIT_TOP = 1.85;
+/** Debate Mic vs the bot: shove speed (m/s) and stagger time (s). */
+const MIC_BOT_KNOCK = 18;
+const MIC_BOT_STUN = 0.55;
+/** Filibuster Beam vs the bot: shove speed added per second while the cone holds it (m/s^2). */
+const FILIBUSTER_BOT_SHOVE = 55;
 /** Seconds a knocked-out player or bot stays out before respawning at its own HQ. */
 export const RESPAWN_TIME = 3;
 /** Knockouts needed to win the 1v1 match. */
@@ -1378,6 +1383,30 @@ function updateDummies(sim: SimulationState, dt: number): void {
 }
 
 /**
+ * Meme cones stop at walls: true when a solid blocks the line from the player's chest to a point,
+ * so the Debate Mic and Filibuster Beam cannot reach the bot through cover.
+ */
+function coneBlocked(sim: SimulationState, tx: number, ty: number, tz: number): boolean {
+  const p = sim.player;
+  const x0 = p.x;
+  const y0 = p.y + 1.3;
+  const z0 = p.z;
+  const dx = tx - x0;
+  const dy = ty - y0;
+  const dz = tz - z0;
+  const dist = Math.hypot(dx, dy, dz);
+  if (dist < 0.05) return false;
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const uz = dz / dist;
+  for (const s of sim.map.solids) {
+    const t = rayAABB(x0, y0, z0, ux, uy, uz, s, dist);
+    if (t < dist - 0.05) return true;
+  }
+  return false;
+}
+
+/**
  * Meme layer: pickup pads, held items, paired effects, taunt cycle, knockout banners and the
  * Sleepy Grenade. Presentation (meshes, banners, sound) only reads these fields and events.
  */
@@ -1440,6 +1469,11 @@ function updateMeme(sim: SimulationState, input: SimulationInput, dt: number): v
       if ((dx * fx + dz * fz) / dist < FILIBUSTER_CONE_COS) continue;
       d.recoilVX += (dx / dist) * FILIBUSTER_PUSH * dt;
       d.recoilVZ += (dz / dist) * FILIBUSTER_PUSH * dt;
+      if (d === sim.bot && !coneBlocked(sim, sim.bot.x, sim.bot.y + 1.15, sim.bot.z)) {
+        // The bot has a body: shove it down the cone and hold its fire while the beam is on it.
+        shoveBot(sim, dx / dist, dz / dist, FILIBUSTER_BOT_SHOVE * dt);
+        sim.bot.stunTimer = Math.max(sim.bot.stunTimer, 0.12);
+      }
     }
   }
 
@@ -1468,6 +1502,11 @@ function updateMeme(sim: SimulationState, input: SimulationInput, dt: number): v
     }
   } else if (g.active) {
     g.cloudTimer -= dt;
+    // A moving bot that steps into the cloud while it lasts is lulled for the time left.
+    const cloudBot = sim.bot;
+    if (g.cloudTimer > 0 && cloudBot.active && Math.hypot(cloudBot.x - g.cloudX, cloudBot.z - g.cloudZ) <= SLEEPY_RADIUS) {
+      cloudBot.sleepTimer = Math.max(cloudBot.sleepTimer, Math.min(g.cloudTimer, SLEEPY_NAP_TIME));
+    }
     if (g.cloudTimer <= 0) {
       g.cloudTimer = 0;
       g.active = false;
@@ -1509,7 +1548,7 @@ function updateMeme(sim: SimulationState, input: SimulationInput, dt: number): v
     }
   }
 
-  // Use the held item (F). Every item is a light test against dummies, not a balance pass.
+  // Use the held item (F). Each item changes the match: it naps, shoves, staggers, hides or protects.
   if (input.useItemPressed) {
     const item = p.heldItem;
     if (item === null) {
@@ -1541,6 +1580,23 @@ function updateMeme(sim: SimulationState, input: SimulationInput, dt: number): v
           d.recoilVZ = clamp(d.recoilVZ + (dz / dist) * MIC_KNOCKBACK, -10, 10);
           d.flashTimer = Math.max(d.flashTimer, 0.12);
           d.sleepTimer = Math.max(0, d.sleepTimer - 0.6);
+        }
+        // The bot is a movable body: the blast shoves it back and staggers it for a moment.
+        const micBot = sim.bot;
+        if (micBot.active) {
+          const dx = micBot.x - p.x;
+          const dz = micBot.z - p.z;
+          const dist = Math.hypot(dx, dz);
+          if (
+            dist >= 0.4 &&
+            dist <= MIC_CONE_RANGE &&
+            (dx * fx + dz * fz) / dist >= MIC_CONE_COS &&
+            !coneBlocked(sim, micBot.x, micBot.y + 1.15, micBot.z)
+          ) {
+            shoveBot(sim, dx / dist, dz / dist, MIC_BOT_KNOCK);
+            micBot.stunTimer = Math.max(micBot.stunTimer, MIC_BOT_STUN);
+            micBot.flashTimer = Math.max(micBot.flashTimer, 0.12);
+          }
         }
         cue(sim, "micDrop");
         break;

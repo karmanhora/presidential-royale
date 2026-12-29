@@ -63,6 +63,8 @@ export const BOT_CONFIG = {
   retreatCooldown: 7,
   /** Red Tape slow factor applied to the bot's move speed. */
   slowSpeedMult: 0.55,
+  /** Redacted Files: within this distance the bot still sees the player (m). */
+  redactedRevealRange: 4,
   /** Radius of the player hit cylinder the bot shoots at (m). */
   playerHitRadius: 0.4,
   /** Max range at which the bot pulls the trigger (m). */
@@ -86,6 +88,10 @@ const BOT_STEP_UP = 0.55;
 const BOT_HEIGHT = 1.8;
 const BOT_EYE = 1.55;
 const BOT_GRAVITY = -19.5;
+/** External shove damping (1/s): a shove of v m/s slides the bot about v / 6 m. */
+const BOT_KNOCK_DAMP = 6;
+/** Cap on the shove velocity (m/s). */
+const BOT_KNOCK_MAX = 24;
 
 /* ------------------------------ navigation helpers ------------------------------ */
 
@@ -202,6 +208,9 @@ export function createBot(team: Team, map: GameMap): BotState {
     lastSeenX: spawn.x,
     lastSeenZ: spawn.z,
     speed: 0,
+    knockVX: 0,
+    knockVZ: 0,
+    stunTimer: 0,
   };
 }
 
@@ -265,6 +274,28 @@ export function resetBot(sim: SimulationState): void {
   bot.lastSeenX = spawn.x;
   bot.lastSeenZ = spawn.z;
   bot.speed = 0;
+  bot.knockVX = 0;
+  bot.knockVZ = 0;
+  bot.stunTimer = 0;
+}
+
+/**
+ * Shove the bot: adds ux/uz * speed (m/s) to its knockback velocity (capped). The shove slides the
+ * bot with normal capsule collision and fades at BOT_KNOCK_DAMP per second.
+ */
+export function shoveBot(sim: SimulationState, ux: number, uz: number, speed: number): void {
+  const bot = sim.bot;
+  if (!bot.active) return;
+  const len = Math.hypot(ux, uz) || 1;
+  let nx = bot.knockVX + (ux / len) * speed;
+  let nz = bot.knockVZ + (uz / len) * speed;
+  const mag = Math.hypot(nx, nz);
+  if (mag > BOT_KNOCK_MAX) {
+    nx = (nx / mag) * BOT_KNOCK_MAX;
+    nz = (nz / mag) * BOT_KNOCK_MAX;
+  }
+  bot.knockVX = nx;
+  bot.knockVZ = nz;
 }
 
 /** The player just damaged the bot: it turns toward the player and hunts for a while. */
@@ -287,6 +318,49 @@ function syncAnchor(bot: BotState): void {
   bot.facing = bot.yaw + Math.PI;
 }
 
+/**
+ * Horizontal capsule move against solids, ramp cheeks and the play bounds (same rules as the
+ * player), one axis at a time. `stopBodyVel` zeroes the walk velocity on a blocked axis; an
+ * external shove passes false so the slide does not cancel the bot's own movement.
+ */
+function slideBot(sim: SimulationState, bot: BotState, moveX: number, moveZ: number, stopBodyVel: boolean): void {
+  const map = sim.map;
+  const solids = map.solids;
+  const bounds = map.bounds;
+  if (Math.abs(moveX) > 1e-6) {
+    let nx = bot.x + moveX;
+    for (const s of solids) {
+      if (s.maxY <= bot.y + BOT_STEP_UP || s.minY >= bot.y + BOT_HEIGHT - 0.04) continue;
+      if (circleOverlapsBox(nx, bot.z, BOT_RADIUS, s.minX, s.maxX, s.minZ, s.maxZ)) {
+        nx = moveX > 0 ? s.minX - BOT_RADIUS : s.maxX + BOT_RADIUS;
+        if (stopBodyVel) bot.vx = 0;
+      }
+    }
+    const ramp = map.rampHeightAt(nx, bot.z);
+    if (ramp !== null && ramp > bot.y + BOT_STEP_UP) {
+      nx = bot.x;
+      if (stopBodyVel) bot.vx = 0;
+    }
+    bot.x = clamp(nx, bounds.minX, bounds.maxX);
+  }
+  if (Math.abs(moveZ) > 1e-6) {
+    let nz = bot.z + moveZ;
+    for (const s of solids) {
+      if (s.maxY <= bot.y + BOT_STEP_UP || s.minY >= bot.y + BOT_HEIGHT - 0.04) continue;
+      if (circleOverlapsBox(bot.x, nz, BOT_RADIUS, s.minX, s.maxX, s.minZ, s.maxZ)) {
+        nz = moveZ > 0 ? s.minZ - BOT_RADIUS : s.maxZ + BOT_RADIUS;
+        if (stopBodyVel) bot.vz = 0;
+      }
+    }
+    const ramp = map.rampHeightAt(bot.x, nz);
+    if (ramp !== null && ramp > bot.y + BOT_STEP_UP) {
+      nz = bot.z;
+      if (stopBodyVel) bot.vz = 0;
+    }
+    bot.z = clamp(nz, bounds.minZ, bounds.maxZ);
+  }
+}
+
 function moveBot(sim: SimulationState, bot: BotState, wishVX: number, wishVZ: number, dt: number): void {
   const dvx = wishVX - bot.vx;
   const dvz = wishVZ - bot.vz;
@@ -302,42 +376,7 @@ function moveBot(sim: SimulationState, bot: BotState, wishVX: number, wishVZ: nu
 
   // Horizontal collision against solids and ramps, one axis at a time. Same rules as the player.
   const map = sim.map;
-  const solids = map.solids;
-  const bounds = map.bounds;
-  const moveX = bot.vx * dt;
-  const moveZ = bot.vz * dt;
-  if (Math.abs(moveX) > 1e-6) {
-    let nx = bot.x + moveX;
-    for (const s of solids) {
-      if (s.maxY <= bot.y + BOT_STEP_UP || s.minY >= bot.y + BOT_HEIGHT - 0.04) continue;
-      if (circleOverlapsBox(nx, bot.z, BOT_RADIUS, s.minX, s.maxX, s.minZ, s.maxZ)) {
-        nx = moveX > 0 ? s.minX - BOT_RADIUS : s.maxX + BOT_RADIUS;
-        bot.vx = 0;
-      }
-    }
-    const ramp = map.rampHeightAt(nx, bot.z);
-    if (ramp !== null && ramp > bot.y + BOT_STEP_UP) {
-      nx = bot.x;
-      bot.vx = 0;
-    }
-    bot.x = clamp(nx, bounds.minX, bounds.maxX);
-  }
-  if (Math.abs(moveZ) > 1e-6) {
-    let nz = bot.z + moveZ;
-    for (const s of solids) {
-      if (s.maxY <= bot.y + BOT_STEP_UP || s.minY >= bot.y + BOT_HEIGHT - 0.04) continue;
-      if (circleOverlapsBox(bot.x, nz, BOT_RADIUS, s.minX, s.maxX, s.minZ, s.maxZ)) {
-        nz = moveZ > 0 ? s.minZ - BOT_RADIUS : s.maxZ + BOT_RADIUS;
-        bot.vz = 0;
-      }
-    }
-    const ramp = map.rampHeightAt(bot.x, nz);
-    if (ramp !== null && ramp > bot.y + BOT_STEP_UP) {
-      nz = bot.z;
-      bot.vz = 0;
-    }
-    bot.z = clamp(nz, bounds.minZ, bounds.maxZ);
-  }
+  slideBot(sim, bot, bot.vx * dt, bot.vz * dt, true);
 
   // Keep a body's gap from the player capsule (the player's own push in the sim does the rest).
   const p = sim.player;
@@ -606,11 +645,34 @@ export function stepBot(sim: SimulationState, dt: number, ctx: BotContext): void
   bot.reactionTimer = Math.max(0, bot.reactionTimer - dt);
   bot.burstPauseTimer = Math.max(0, bot.burstPauseTimer - dt);
   bot.retreatCooldown = Math.max(0, bot.retreatCooldown - dt);
+  bot.stunTimer = Math.max(0, bot.stunTimer - dt);
+
+  // External shove (Debate Mic, Filibuster Beam): slide with capsule collision, then fade.
+  if (bot.knockVX !== 0 || bot.knockVZ !== 0) {
+    slideBot(sim, bot, bot.knockVX * dt, bot.knockVZ * dt, false);
+    const decay = Math.exp(-BOT_KNOCK_DAMP * dt);
+    bot.knockVX *= decay;
+    bot.knockVZ *= decay;
+    if (Math.hypot(bot.knockVX, bot.knockVZ) < 0.08) {
+      bot.knockVX = 0;
+      bot.knockVZ = 0;
+    }
+  }
 
   // Sleepy Grenade: nap in place.
   if (bot.sleepTimer > 0) {
     bot.seesPlayer = false;
     bot.hasTarget = false;
+    bot.burstLeft = 0;
+    bot.aiming = false;
+    moveBot(sim, bot, 0, 0, dt);
+    bot.speed = Math.hypot(bot.vx, bot.vz);
+    syncAnchor(bot);
+    return;
+  }
+
+  // Staggered by the Debate Mic or held in the Filibuster Beam: no steering, no shooting.
+  if (bot.stunTimer > 0) {
     bot.burstLeft = 0;
     bot.aiming = false;
     moveBot(sim, bot, 0, 0, dt);
@@ -638,7 +700,9 @@ export function stepBot(sim: SimulationState, dt: number, ctx: BotContext): void
   const dist = Math.hypot(dxp, dzp);
   const toX = dist > 1e-4 ? dxp / dist : 1;
   const toZ = dist > 1e-4 ? dzp / dist : 0;
-  const targetable = !p.dead && p.spawnProtect <= 0;
+  // Redacted Files: past arm's reach the bot cannot pick the semi-transparent player out.
+  const redactedHidden = p.redactedTimer > 0 && dist > cfg.redactedRevealRange;
+  const targetable = !p.dead && p.spawnProtect <= 0 && !redactedHidden;
   const eyeY = bot.y + BOT_EYE;
   const torsoY = p.y + 1.15 - 0.4 * p.crouchBlend;
   const nav = sim.map.nav;

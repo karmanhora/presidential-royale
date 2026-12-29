@@ -33,7 +33,7 @@ export const MEME_ITEMS: Record<MemeItemId, MemeItemDef> = {
   "redacted-files": {
     id: "redacted-files",
     name: "Redacted Files",
-    cue: "F · 4s semi-invisible",
+    cue: "F · 4s hidden from bot",
     duration: 4,
   },
   "sleepy-grenade": {

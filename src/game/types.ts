@@ -264,6 +264,11 @@ export interface BotState extends DummyState {
   lastSeenX: number;
   lastSeenZ: number;
   speed: number;
+  /** External shove from the Debate Mic and Filibuster Beam (m/s); slides the bot and fades each step. */
+  knockVX: number;
+  knockVZ: number;
+  /** Seconds left staggered by the Debate Mic or held in the Filibuster Beam (no steering, no fire). */
+  stunTimer: number;
 }
 
 export interface TapeZoneState {

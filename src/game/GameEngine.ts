@@ -160,6 +160,8 @@ export interface EngineDebugStats {
     patrolIndex: number;
     retreatCooldown: number;
     coverHold: number;
+    knock: number;
+    stun: number;
     kills: number;
   };
   pads: Array<{ id: string; item: string | null; respawn: number }>;
@@ -556,6 +558,8 @@ export class GameEngine {
         patrolIndex: bot.patrolIndex,
         retreatCooldown: Number(bot.retreatCooldown.toFixed(2)),
         coverHold: Number(bot.coverHoldTimer.toFixed(2)),
+        knock: Number(Math.hypot(bot.knockVX, bot.knockVZ).toFixed(2)),
+        stun: Number(bot.stunTimer.toFixed(2)),
         kills: this.sim.score[this.sim.botTeam],
       },
       pads: this.sim.pads.map((pad) => ({
