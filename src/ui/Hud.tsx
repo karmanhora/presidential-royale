@@ -1,5 +1,5 @@
 import { useSyncExternalStore, type CSSProperties } from "react";
-import { ZONES } from "../game/map";
+import type { DistrictZone } from "../game/map";
 import {
   CARDS_GAG_SCORES,
   PHONE_GAG_LINES,
@@ -18,11 +18,12 @@ interface HudProps {
   onPlayAgain: () => void;
 }
 
-function DistrictPills({ current }: { current: string }) {
+function DistrictPills({ zones, current }: { zones: readonly DistrictZone[]; current: string }) {
+  // "Rooftop Lane" is the Maple Heights deck, which sits in the Town Hall district.
   const activeLabel = current === "Rooftop Lane" ? "Town Hall" : current;
   return (
     <ul className="district-pills" aria-label="District zones">
-      {ZONES.map((zone) => {
+      {zones.map((zone) => {
         const active = activeLabel === zone.label;
         return (
           <li
@@ -366,7 +367,7 @@ export function Hud({ onPlayAgain }: HudProps) {
             {ruleLabel}
           </p>
           <div aria-hidden="true">
-            <DistrictPills current={hud.location} />
+            <DistrictPills zones={hud.zones} current={hud.location} />
           </div>
         </section>
       </div>
@@ -546,8 +547,8 @@ export function Hud({ onPlayAgain }: HudProps) {
             </p>
             <p className="match-over-sub">
               {win
-                ? "Maple Heights is yours. The other candidate is drafting a concession speech."
-                : "The other candidate took Maple Heights. Call for a recount and run it back."}
+                ? `${hud.mapName} is yours. The other candidate is drafting a concession speech.`
+                : `The other candidate took ${hud.mapName}. Call for a recount and run it back.`}
             </p>
             <button type="button" className="match-over-btn" onClick={onPlayAgain}>
               Play Again

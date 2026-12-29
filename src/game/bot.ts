@@ -1,6 +1,7 @@
 import type { Team } from "../data/roster";
 import type { SfxName } from "./audio/synth";
-import { PLAY_BOUNDS, SOLIDS, SPAWNS, rampHeightAt, supportHeightAt } from "./map";
+import { findPath, navDistances } from "./maps/nav";
+import type { GameMap, NavGraph } from "./maps/types";
 import { circleOverlapsBox, clamp, lerp, rayAABB, rayCylinder } from "./math";
 import type { BotState, SimulationState } from "./types";
 import { RIFLE } from "./weapons";
@@ -86,127 +87,10 @@ const BOT_HEIGHT = 1.8;
 const BOT_EYE = 1.55;
 const BOT_GRAVITY = -19.5;
 
-/* ------------------------------ waypoint graph ------------------------------ */
+/* ------------------------------ navigation helpers ------------------------------ */
 
-interface Waypoint {
-  id: string;
-  x: number;
-  y: number;
-  z: number;
-}
-
-/**
- * Ground-level waypoint graph plus the rooftop ramps and deck. Nodes sit at least one body
- * radius clear of every solid, so the bot never grinds on walls, props or the ramp sides.
- */
-const WAYPOINTS: readonly Waypoint[] = [
-  { id: "blue-hq", x: -37, y: 0, z: 0 },
-  { id: "west-hq-gap", x: -31, y: 0, z: 0 },
-  { id: "west-bypass", x: -30.6, y: 0, z: 3.6 },
-  { id: "west-bypass-in", x: -24.5, y: 0, z: 3.6 },
-  { id: "green-west", x: -20, y: 0, z: 0 },
-  { id: "green-west-inner", x: -13.5, y: 0, z: 0 },
-  { id: "green-south-west", x: -12.5, y: 0, z: 6.8 },
-  { id: "green-south", x: 0, y: 0, z: 8.2 },
-  { id: "green-south-east", x: 12.5, y: 0, z: 6.8 },
-  { id: "green-east-inner", x: 12.5, y: 0, z: 0 },
-  { id: "green-east", x: 20, y: 0, z: 0 },
-  { id: "east-bypass-in", x: 24.5, y: 0, z: 3.6 },
-  { id: "east-bypass", x: 30.6, y: 0, z: 3.6 },
-  { id: "east-hq-gap", x: 31, y: 0, z: 0 },
-  { id: "red-hq", x: 37, y: 0, z: 0 },
-  { id: "south-west-far", x: -30, y: 0, z: 16.5 },
-  { id: "south-west", x: -22, y: 0, z: 16.5 },
-  { id: "south-mid-west", x: -12.5, y: 0, z: 16.5 },
-  { id: "south-centre", x: 0, y: 0, z: 16.5 },
-  { id: "south-mid-east", x: 12.5, y: 0, z: 16.5 },
-  { id: "south-east", x: 22, y: 0, z: 16.5 },
-  { id: "south-east-far", x: 30, y: 0, z: 16.5 },
-  { id: "north-west-far", x: -30, y: 0, z: -16.5 },
-  { id: "north-west", x: -20, y: 0, z: -16.5 },
-  { id: "north-centre", x: 0, y: 0, z: -16.5 },
-  { id: "north-east", x: 20, y: 0, z: -16.5 },
-  { id: "north-east-far", x: 30, y: 0, z: -16.5 },
-  // Rooftop Lane: west ramp, deck, east ramp.
-  { id: "roof-foot-w", x: -26, y: 0, z: -10 },
-  { id: "roof-ramp-w", x: -20, y: 2.25, z: -10 },
-  { id: "roof-top-w", x: -16.6, y: 4.1625, z: -10 },
-  { id: "roof-west", x: -12, y: 4.5, z: -8.5 },
-  { id: "roof-centre", x: 0, y: 4.5, z: -8.5 },
-  { id: "roof-east", x: 12, y: 4.5, z: -8.5 },
-  { id: "roof-top-e", x: 16.6, y: 4.1625, z: -10 },
-  { id: "roof-ramp-e", x: 20, y: 2.25, z: -10 },
-  { id: "roof-foot-e", x: 26, y: 0, z: -10 },
-];
-
-const EDGES: readonly [string, string][] = [
-  ["blue-hq", "west-hq-gap"],
-  ["west-hq-gap", "west-bypass"],
-  ["west-bypass", "west-bypass-in"],
-  ["west-bypass-in", "green-west"],
-  ["west-hq-gap", "south-west-far"],
-  ["west-hq-gap", "north-west-far"],
-  ["green-west", "green-west-inner"],
-  ["green-west", "roof-foot-w"],
-  ["roof-foot-w", "north-west-far"],
-  ["roof-foot-w", "roof-ramp-w"],
-  ["roof-ramp-w", "roof-top-w"],
-  ["roof-top-w", "roof-west"],
-  ["roof-west", "roof-centre"],
-  ["roof-centre", "roof-east"],
-  ["roof-east", "roof-top-e"],
-  ["roof-top-e", "roof-ramp-e"],
-  ["roof-ramp-e", "roof-foot-e"],
-  ["roof-foot-e", "east-hq-gap"],
-  ["roof-foot-e", "north-east-far"],
-  ["green-west-inner", "green-south-west"],
-  ["green-south-west", "green-south"],
-  ["green-south", "green-south-east"],
-  ["green-south-east", "green-east-inner"],
-  ["green-south-west", "south-mid-west"],
-  ["green-south-east", "south-mid-east"],
-  ["green-east-inner", "green-east"],
-  ["green-east", "east-bypass-in"],
-  ["east-bypass-in", "east-bypass"],
-  ["east-bypass", "east-hq-gap"],
-  ["east-hq-gap", "red-hq"],
-  ["east-hq-gap", "south-east-far"],
-  ["east-hq-gap", "north-east-far"],
-  ["south-west-far", "south-west"],
-  ["south-west", "south-mid-west"],
-  ["south-mid-west", "south-centre"],
-  ["south-centre", "south-mid-east"],
-  ["south-mid-east", "south-east"],
-  ["south-east", "south-east-far"],
-  ["north-west-far", "north-west"],
-  ["north-west", "north-centre"],
-  ["north-centre", "north-east"],
-  ["north-east", "north-east-far"],
-];
-
-/** District stops the bot walks between while it patrols. */
-const PATROL_ROUTE: readonly string[] = [
-  "green-south",
-  "south-west",
-  "green-west",
-  "north-west",
-  "north-centre",
-  "north-east",
-  "green-east",
-  "south-east",
-  "south-centre",
-];
-
-const WP_INDEX: Record<string, number> = {};
-for (let i = 0; i < WAYPOINTS.length; i++) WP_INDEX[WAYPOINTS[i].id] = i;
-
-const ADJ: number[][] = WAYPOINTS.map(() => []);
-for (const [a, b] of EDGES) {
-  const ia = WP_INDEX[a];
-  const ib = WP_INDEX[b];
-  ADJ[ia].push(ib);
-  ADJ[ib].push(ia);
-}
+// The waypoint graph itself lives with the map (src/game/maps): Maple Heights uses a hand-built
+// graph, Capitol Hill Plaza a collision grid generated from its GLB. Both expose the same shape.
 
 function wrapAngle(angle: number): number {
   let a = angle;
@@ -215,37 +99,12 @@ function wrapAngle(angle: number): number {
   return a;
 }
 
-function findPath(from: number, to: number): number[] {
-  if (from === to) return [from];
-  const prev = new Int16Array(WAYPOINTS.length).fill(-1);
-  const queue: number[] = [from];
-  prev[from] = from;
-  for (let qi = 0; qi < queue.length; qi++) {
-    const cur = queue[qi];
-    if (cur === to) break;
-    for (const nb of ADJ[cur]) {
-      if (prev[nb] !== -1) continue;
-      prev[nb] = cur;
-      queue.push(nb);
-    }
-  }
-  if (prev[to] === -1) return [from];
-  const path: number[] = [];
-  let cur = to;
-  while (cur !== from) {
-    path.push(cur);
-    cur = prev[cur];
-  }
-  path.push(from);
-  path.reverse();
-  return path;
-}
-
-function nearestNode(x: number, y: number, z: number): number {
+function nearestNode(nav: NavGraph, x: number, y: number, z: number): number {
   let best = 0;
   let bestD = Infinity;
-  for (let i = 0; i < WAYPOINTS.length; i++) {
-    const w = WAYPOINTS[i];
+  const nodes = nav.waypoints;
+  for (let i = 0; i < nodes.length; i++) {
+    const w = nodes[i];
     const d = Math.hypot(w.x - x, w.z - z) + Math.abs(w.y - y) * 1.5;
     if (d < bestD) {
       bestD = d;
@@ -256,7 +115,7 @@ function nearestNode(x: number, y: number, z: number): number {
 }
 
 /** Clear line of sight between two points against the map solids and the ground. */
-function hasLineOfSight(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean {
+function hasLineOfSight(map: GameMap, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean {
   const dx = x1 - x0;
   const dy = y1 - y0;
   const dz = z1 - z0;
@@ -266,7 +125,7 @@ function hasLineOfSight(x0: number, y0: number, z0: number, x1: number, y1: numb
   const uy = dy / dist;
   const uz = dz / dist;
   let bestT = dist;
-  for (const s of SOLIDS) {
+  for (const s of map.solids) {
     const t = rayAABB(x0, y0, z0, ux, uy, uz, s, bestT);
     if (t < bestT) bestT = t;
   }
@@ -280,8 +139,8 @@ function hasLineOfSight(x0: number, y0: number, z0: number, x1: number, y1: numb
 
 /* ------------------------------ bot lifecycle ------------------------------ */
 
-export function createBot(team: Team): BotState {
-  const spawn = SPAWNS[team];
+export function createBot(team: Team, map: GameMap): BotState {
+  const spawn = map.spawns[team];
   return {
     id: 0,
     anchorX: spawn.x,
@@ -349,7 +208,7 @@ export function createBot(team: Team): BotState {
 /** Put the bot back on its HQ pad with full approval and ammo after a knockout or a restart. */
 export function resetBot(sim: SimulationState): void {
   const bot = sim.bot;
-  const spawn = SPAWNS[bot.team];
+  const spawn = sim.map.spawns[bot.team];
   bot.x = spawn.x;
   bot.y = spawn.y;
   bot.z = spawn.z;
@@ -442,39 +301,42 @@ function moveBot(sim: SimulationState, bot: BotState, wishVX: number, wishVZ: nu
   }
 
   // Horizontal collision against solids and ramps, one axis at a time. Same rules as the player.
+  const map = sim.map;
+  const solids = map.solids;
+  const bounds = map.bounds;
   const moveX = bot.vx * dt;
   const moveZ = bot.vz * dt;
   if (Math.abs(moveX) > 1e-6) {
     let nx = bot.x + moveX;
-    for (const s of SOLIDS) {
+    for (const s of solids) {
       if (s.maxY <= bot.y + BOT_STEP_UP || s.minY >= bot.y + BOT_HEIGHT - 0.04) continue;
       if (circleOverlapsBox(nx, bot.z, BOT_RADIUS, s.minX, s.maxX, s.minZ, s.maxZ)) {
         nx = moveX > 0 ? s.minX - BOT_RADIUS : s.maxX + BOT_RADIUS;
         bot.vx = 0;
       }
     }
-    const ramp = rampHeightAt(nx, bot.z);
+    const ramp = map.rampHeightAt(nx, bot.z);
     if (ramp !== null && ramp > bot.y + BOT_STEP_UP) {
       nx = bot.x;
       bot.vx = 0;
     }
-    bot.x = clamp(nx, PLAY_BOUNDS.minX, PLAY_BOUNDS.maxX);
+    bot.x = clamp(nx, bounds.minX, bounds.maxX);
   }
   if (Math.abs(moveZ) > 1e-6) {
     let nz = bot.z + moveZ;
-    for (const s of SOLIDS) {
+    for (const s of solids) {
       if (s.maxY <= bot.y + BOT_STEP_UP || s.minY >= bot.y + BOT_HEIGHT - 0.04) continue;
       if (circleOverlapsBox(bot.x, nz, BOT_RADIUS, s.minX, s.maxX, s.minZ, s.maxZ)) {
         nz = moveZ > 0 ? s.minZ - BOT_RADIUS : s.maxZ + BOT_RADIUS;
         bot.vz = 0;
       }
     }
-    const ramp = rampHeightAt(bot.x, nz);
+    const ramp = map.rampHeightAt(bot.x, nz);
     if (ramp !== null && ramp > bot.y + BOT_STEP_UP) {
       nz = bot.z;
       bot.vz = 0;
     }
-    bot.z = clamp(nz, PLAY_BOUNDS.minZ, PLAY_BOUNDS.maxZ);
+    bot.z = clamp(nz, bounds.minZ, bounds.maxZ);
   }
 
   // Keep a body's gap from the player capsule (the player's own push in the sim does the rest).
@@ -493,9 +355,9 @@ function moveBot(sim: SimulationState, bot: BotState, wishVX: number, wishVZ: nu
     }
   }
 
-  // Vertical motion and ground snapping (ramps, deck, falls).
+  // Vertical motion and ground snapping (ramps, raised floors, falls).
   if (bot.grounded) {
-    const support = supportHeightAt(bot.x, bot.z, bot.y);
+    const support = map.supportHeightAt(bot.x, bot.z, bot.y);
     const delta = support - bot.y;
     if (Math.abs(delta) <= BOT_STEP_UP + 0.03) {
       bot.y = support;
@@ -510,7 +372,7 @@ function moveBot(sim: SimulationState, bot: BotState, wishVX: number, wishVZ: nu
     const oldY = bot.y;
     bot.y += bot.vy * dt;
     if (bot.vy <= 0) {
-      const landSupport = supportHeightAt(bot.x, bot.z, oldY);
+      const landSupport = map.supportHeightAt(bot.x, bot.z, oldY);
       if (bot.y <= landSupport) {
         bot.y = landSupport;
         bot.vy = 0;
@@ -537,61 +399,63 @@ function turnToward(bot: BotState, targetYaw: number, rate: number, dt: number):
  * around the HQ gap nodes and left the bot walking back and forth in front of them.
  */
 function steerGoal(
+  map: GameMap,
   bot: BotState,
   gx: number,
   gz: number,
   gy: number,
   allowDirect: boolean,
 ): [number, number] {
+  const nav = map.nav;
   const straightDist = Math.hypot(gx - bot.x, gz - bot.z);
   if (allowDirect && straightDist < 11 && Math.abs(gy - bot.y) < 1.6) {
     bot.path = [];
     bot.pathGoal = -1;
     return [gx, gz];
   }
-  const to = nearestNode(gx, gy, gz);
+  const to = nearestNode(nav, gx, gy, gz);
   if (bot.path.length === 0 || bot.pathGoal !== to) {
-    const from = bestStartNode(bot.x, bot.y, bot.z, to);
-    bot.path = findPath(from, to);
+    const from = bestStartNode(map, bot.x, bot.y, bot.z, to);
+    bot.path = findPath(nav, from, to);
     bot.pathIndex = 0;
     bot.pathGoal = to;
   }
   while (bot.pathIndex < bot.path.length) {
-    const node = WAYPOINTS[bot.path[bot.pathIndex]];
+    const node = nav.waypoints[bot.path[bot.pathIndex]];
     const d = Math.hypot(node.x - bot.x, node.z - bot.z);
     const last = bot.pathIndex === bot.path.length - 1;
-    const reached = d < (last ? 0.4 : 0.95) && Math.abs(node.y - bot.y) < 1.3;
+    // Height slack stays above the biggest ramp step (0.62) but below a platform level (1.5+):
+    // a walker on the ground can never "reach" a node up on a landing or terrace.
+    const reached = d < (last ? 0.4 : nav.nodeReach) && Math.abs(node.y - bot.y) < 0.85;
     if (reached) bot.pathIndex++;
     else break;
   }
   if (bot.pathIndex >= bot.path.length) return [gx, gz];
-  const node = WAYPOINTS[bot.path[bot.pathIndex]];
+  const node = nav.waypoints[bot.path[bot.pathIndex]];
   return [node.x, node.z];
 }
 
 /**
- * First node to walk to on a new route: the nearest node the bot can see (within 7 m), scored
- * by the straight walk to it plus the graph distance from it to the goal node. This lets the
- * bot step back onto the better end of a leg it is standing beside instead of cutting corners.
+ * First node to walk to on a new route: the node the bot can see (within the graph's start
+ * radius), scored by the straight walk to it plus the shortest graph distance from it to the
+ * goal node. This lets the bot step back onto the better end of a leg it stands beside.
  */
-function bestStartNode(bx: number, by: number, bz: number, to: number): number {
-  let best = nearestNode(bx, by, bz);
+function bestStartNode(map: GameMap, bx: number, by: number, bz: number, to: number): number {
+  const nav = map.nav;
+  const nodes = nav.waypoints;
+  let best = nearestNode(nav, bx, by, bz);
   let bestCost = Infinity;
-  for (let i = 0; i < WAYPOINTS.length; i++) {
-    const w = WAYPOINTS[i];
+  const dist = navDistances(nav, to);
+  for (let i = 0; i < nodes.length; i++) {
+    const w = nodes[i];
     const first = Math.hypot(w.x - bx, w.z - bz);
-    if (first > 7 || Math.abs(w.y - by) > 2.2) continue;
-    if (first > 1.2 && !hasLineOfSight(bx, by + 1.0, bz, w.x, w.y + 1.0, w.z)) continue;
-    const path = findPath(i, to);
-    if (path.length === 0 || path[0] !== i || path[path.length - 1] !== to) continue;
-    let len = first;
-    for (let k = 1; k < path.length; k++) {
-      const a = WAYPOINTS[path[k - 1]];
-      const b = WAYPOINTS[path[k]];
-      len += Math.hypot(a.x - b.x, a.z - b.z) + Math.abs(a.y - b.y) * 2;
-    }
-    if (len < bestCost) {
-      bestCost = len;
+    // Start nodes must sit on the bot's own level; anything higher is climbed through the graph.
+    if (first > nav.startRadius || Math.abs(w.y - by) > 0.9) continue;
+    if (!Number.isFinite(dist[i])) continue;
+    if (first > 1.2 && !hasLineOfSight(map, bx, by + 1.0, bz, w.x, w.y + 1.0, w.z)) continue;
+    const cost = first + dist[i];
+    if (cost < bestCost) {
+      bestCost = cost;
       best = i;
     }
   }
@@ -600,20 +464,25 @@ function bestStartNode(bx: number, by: number, bz: number, to: number): number {
 
 function pickCoverNode(sim: SimulationState, bot: BotState): number {
   const p = sim.player;
+  const map = sim.map;
+  const nav = map.nav;
+  const nodes = nav.waypoints;
   let best = -1;
   let bestCost = Infinity;
-  for (let i = 0; i < WAYPOINTS.length; i++) {
-    const w = WAYPOINTS[i];
+  for (let i = 0; i < nodes.length; i++) {
+    const w = nodes[i];
+    const fromBot = Math.hypot(w.x - bot.x, w.z - bot.z);
+    if (fromBot > nav.coverRadius) continue;
     const dp = Math.hypot(w.x - p.x, w.z - p.z);
     if (dp < 7 && Math.abs(w.y - p.y) < 2) continue;
-    if (!p.dead && hasLineOfSight(w.x, w.y + 1.45, w.z, p.x, p.y + 1.2, p.z)) continue;
-    const cost = Math.hypot(w.x - bot.x, w.z - bot.z) + Math.abs(w.y - bot.y) * 2;
+    if (!p.dead && hasLineOfSight(map, w.x, w.y + 1.45, w.z, p.x, p.y + 1.2, p.z)) continue;
+    const cost = fromBot + Math.abs(w.y - bot.y) * 2;
     if (cost < bestCost) {
       bestCost = cost;
       best = i;
     }
   }
-  return best >= 0 ? best : nearestNode(bot.x, bot.y, bot.z);
+  return best >= 0 ? best : nearestNode(nav, bot.x, bot.y, bot.z);
 }
 
 /* ------------------------------ combat ------------------------------ */
@@ -664,7 +533,7 @@ function fireBotShot(sim: SimulationState, bot: BotState, ctx: BotContext): void
 
   // Same hitscan rules as the player's rifle: solids and ground stop the round first.
   let bestT = RIFLE.range;
-  for (const s of SOLIDS) {
+  for (const s of sim.map.solids) {
     const t = rayAABB(eyeX, eyeY, eyeZ, dx, dy, dz, s, bestT);
     if (t < bestT) bestT = t;
   }
@@ -772,7 +641,8 @@ export function stepBot(sim: SimulationState, dt: number, ctx: BotContext): void
   const targetable = !p.dead && p.spawnProtect <= 0;
   const eyeY = bot.y + BOT_EYE;
   const torsoY = p.y + 1.15 - 0.4 * p.crouchBlend;
-  const los = targetable && dist <= cfg.viewRange && hasLineOfSight(bot.x, eyeY, bot.z, p.x, torsoY, p.z);
+  const nav = sim.map.nav;
+  const los = targetable && dist <= cfg.viewRange && hasLineOfSight(sim.map, bot.x, eyeY, bot.z, p.x, torsoY, p.z);
   const fwdX = -Math.sin(bot.yaw);
   const fwdZ = -Math.cos(bot.yaw);
   const inCone = fwdX * toX + fwdZ * toZ >= cfg.viewConeCos || bot.alertTimer > 0;
@@ -869,7 +739,7 @@ export function stepBot(sim: SimulationState, dt: number, ctx: BotContext): void
     const gx = sees ? p.x : bot.lastSeenX;
     const gz = sees ? p.z : bot.lastSeenZ;
     const gy = sees ? p.y : 0;
-    const [tx, tz] = steerGoal(bot, gx, gz, gy, sees && bot.stuckTimer < 0.3);
+    const [tx, tz] = steerGoal(sim.map, bot, gx, gz, gy, sees && bot.stuckTimer < 0.3);
     const dx = tx - bot.x;
     const dz = tz - bot.z;
     const dl = Math.hypot(dx, dz) || 1;
@@ -885,11 +755,11 @@ export function stepBot(sim: SimulationState, dt: number, ctx: BotContext): void
     }
     if (!bot.reloading && bot.ammo < RIFLE.magSize * 0.5 && bot.reserve > 0 && !sees) startReload(bot, ctx);
   } else if (bot.mode === "retreat") {
-    const node = WAYPOINTS[bot.retreatNode] ?? WAYPOINTS[nearestNode(bot.x, bot.y, bot.z)];
+    const node = nav.waypoints[bot.retreatNode] ?? nav.waypoints[nearestNode(nav, bot.x, bot.y, bot.z)];
     const dNode = Math.hypot(node.x - bot.x, node.z - bot.z);
     const atCover = dNode <= 0.8 && Math.abs(node.y - bot.y) <= 1.2;
     if (!atCover && bot.coverHoldTimer > 0) {
-      const [tx, tz] = steerGoal(bot, node.x, node.z, node.y, bot.stuckTimer < 0.3);
+      const [tx, tz] = steerGoal(sim.map, bot, node.x, node.z, node.y, bot.stuckTimer < 0.3);
       const dx = tx - bot.x;
       const dz = tz - bot.z;
       const dl = Math.hypot(dx, dz) || 1;
@@ -918,14 +788,15 @@ export function stepBot(sim: SimulationState, dt: number, ctx: BotContext): void
     }
   } else {
     // Patrol between districts along the waypoint graph.
-    let stop = WAYPOINTS[WP_INDEX[PATROL_ROUTE[bot.patrolIndex]]];
+    const route = nav.patrolRoute;
+    let stop = nav.waypoints[route[bot.patrolIndex % route.length]];
     if (Math.hypot(stop.x - bot.x, stop.z - bot.z) < 1.4 && Math.abs(stop.y - bot.y) < 1.3) {
-      bot.patrolIndex = (bot.patrolIndex + 1) % PATROL_ROUTE.length;
+      bot.patrolIndex = (bot.patrolIndex + 1) % route.length;
       bot.path = [];
       bot.pathGoal = -1;
-      stop = WAYPOINTS[WP_INDEX[PATROL_ROUTE[bot.patrolIndex]]];
+      stop = nav.waypoints[route[bot.patrolIndex % route.length]];
     }
-    const [tx, tz] = steerGoal(bot, stop.x, stop.z, stop.y, false);
+    const [tx, tz] = steerGoal(sim.map, bot, stop.x, stop.z, stop.y, false);
     const dx = tx - bot.x;
     const dz = tz - bot.z;
     const dl = Math.hypot(dx, dz) || 1;

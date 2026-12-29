@@ -14,7 +14,7 @@ export type TauntId = 0 | 1 | 2 | 3 | 4;
 
 export type BannerKind = "phone" | "split" | "cards" | "mic-drop";
 
-export type PadId = "library" | "town-hall" | "diner";
+export type PadId = "library" | "town-hall" | "diner" | "pool" | "steps" | "garden";
 
 export interface MemeItemDef {
   id: MemeItemId;

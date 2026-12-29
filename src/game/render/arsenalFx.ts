@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { Team } from "../../data/roster";
 import { specialForPolitician } from "../specials";
-import { POWER_PAD } from "../weapons";
+import type { MapPowerPad } from "../maps/types";
 import type { ExplosionEvent, MeleeEvent, SimulationState, SpecialEvent } from "../types";
 
 /**
@@ -232,7 +232,7 @@ export class ArsenalWorldFx {
   // Shared geometries / textures (disposed once).
   private readonly owned: Array<{ dispose(): void }> = [];
 
-  constructor(scene: THREE.Scene, team: Team) {
+  constructor(scene: THREE.Scene, team: Team, powerPad: MapPowerPad) {
     this.scene = scene;
     this.team = team;
     const teamColor = new THREE.Color(TEAM_HEX[team]);
@@ -255,7 +255,7 @@ export class ArsenalWorldFx {
     this.owned.push(this.padRingMat);
     this.padRing = new THREE.Mesh(ringGeo, this.padRingMat);
     this.padRing.rotation.x = -Math.PI / 2;
-    this.padRing.position.set(POWER_PAD.x, 0.08, POWER_PAD.z);
+    this.padRing.position.set(powerPad.x, powerPad.y + 0.08, powerPad.z);
     this.padRing.renderOrder = 3;
     this.scene.add(this.padRing);
 
@@ -273,7 +273,7 @@ export class ArsenalWorldFx {
     });
     this.owned.push(this.padBeamMat);
     this.padBeam = new THREE.Mesh(beamGeo, this.padBeamMat);
-    this.padBeam.position.set(POWER_PAD.x, 0.9, POWER_PAD.z);
+    this.padBeam.position.set(powerPad.x, powerPad.y + 0.9, powerPad.z);
     this.padBeam.renderOrder = 2;
     this.scene.add(this.padBeam);
 
@@ -282,7 +282,7 @@ export class ArsenalWorldFx {
     this.padActiveTex = this.padLabelMat.map;
     this.owned.push(this.padLabelMat);
     this.padLabel.scale.set(3.0, 0.56, 1);
-    this.padLabel.position.set(POWER_PAD.x, 1.95, POWER_PAD.z);
+    this.padLabel.position.set(powerPad.x, powerPad.y + 1.95, powerPad.z);
     this.scene.add(this.padLabel);
 
     // --- Red tape ground strips and dummy bands ---
@@ -610,9 +610,9 @@ export class ArsenalWorldFx {
 
     // --- Power pad ---
     const pad = sim.powerPad;
-    this.padRing.position.set(POWER_PAD.x, 0.08, POWER_PAD.z);
-    this.padBeam.position.set(POWER_PAD.x, 0.9, POWER_PAD.z);
-    this.padLabel.position.set(POWER_PAD.x, 1.95 + Math.sin(time * 2.1) * 0.05, POWER_PAD.z);
+    this.padRing.position.set(pad.x, pad.y + 0.08, pad.z);
+    this.padBeam.position.set(pad.x, pad.y + 0.9, pad.z);
+    this.padLabel.position.set(pad.x, pad.y + 1.95 + Math.sin(time * 2.1) * 0.05, pad.z);
     if (pad.active) {
       const pulse = 1 + Math.sin(time * 3.4) * 0.04;
       this.padRing.scale.set(pulse, pulse, 1);

@@ -16,14 +16,16 @@ import {
   updateAmbienceListener,
   type AudioDebug,
 } from "./audio/audio";
+import type { GameMap } from "./maps/types";
 import type { BannerKind, MemeItemId, TauntId } from "./meme";
-import type { BotMode, FeedEntry } from "./types";
+import type { BotMode, FeedEntry, SimulationInput } from "./types";
 import { specialForPolitician } from "./specials";
 import { InputController } from "./input";
 import { Renderer, type RenderStats } from "./render/Renderer";
 import { operativeLoadLog, type OperativeLoadRecord } from "./render/glbLoader";
 import type { CharacterDebugStats } from "./render/operative";
 import {
+  EMPTY_INPUT,
   FIXED_DT,
   createSimulation,
   currentWeapon,
@@ -52,6 +54,7 @@ export interface EngineDebugStats {
   quality: Quality;
   paused: boolean;
   locked: boolean;
+  mapId: string;
   simTime: number;
   steps: number;
   fov: number;
@@ -178,6 +181,7 @@ export class GameEngine {
   /** Live simulation. Replaced by restartMatch() (Play Again). */
   sim: SimulationState;
   private readonly loadout: PoliticianLoadout;
+  private readonly map: GameMap;
   private readonly input: InputController;
   private readonly renderer: Renderer;
   private readonly callbacks: EngineCallbacks;
@@ -205,15 +209,17 @@ export class GameEngine {
     loadout: PoliticianLoadout,
     settings: GameSettings,
     callbacks: EngineCallbacks,
+    map: GameMap,
   ) {
     this.canvas = canvas;
     this.callbacks = callbacks;
     this.loadout = loadout;
-    this.sim = createSimulation(loadout, settings.fov);
+    this.map = map;
+    this.sim = createSimulation(loadout, settings.fov, map);
     this.input = new InputController(canvas);
     // The arena starts unpaused, so input must start enabled before the first setPaused() call.
     this.input.setEnabled(true);
-    this.renderer = new Renderer(canvas, loadout.politician, settings.quality);
+    this.renderer = new Renderer(canvas, loadout.politician, settings.quality, map);
     this.renderStats = this.renderer.getStats();
 
     this.applySettings(settings);
@@ -398,7 +404,7 @@ export class GameEngine {
 
   /** Run 2.0 Play Again: a fresh simulation (0-0, full timers, both back at HQ) and a re-lock. */
   restartMatch(): void {
-    this.sim = createSimulation(this.loadout, this.sim.baseFov);
+    this.sim = createSimulation(this.loadout, this.sim.baseFov, this.map);
     this.sim.aimFromEye = this.renderer.isFirstPerson();
     this.wasMatchOver = false;
     this.accumulator = 0;
@@ -426,6 +432,7 @@ export class GameEngine {
       quality: this.renderStats.quality,
       paused: this.paused,
       locked: this.input.isLocked(),
+      mapId: this.sim.map.id,
       simTime: Number(this.sim.time.toFixed(3)),
       steps: this.sim.steps,
       fov: Number(cam.fov.toFixed(2)),
@@ -576,6 +583,19 @@ export class GameEngine {
   /** Clears the knockout preview by resetting the mixer so the held confetti never blends back. */
   debugResetKnockout(): boolean {
     return this.renderer.debugResetKnockout();
+  }
+
+  /**
+   * QA only: advance the fixed-step simulation without real input (bot matches, reachability
+   * probes). Presentation, audio and pointer lock are not touched.
+   */
+  debugStepSim(steps: number, partial?: Partial<SimulationInput>): void {
+    const input: SimulationInput = partial ? { ...EMPTY_INPUT, ...partial } : EMPTY_INPUT;
+    for (let i = 0; i < steps; i++) {
+      stepSimulation(this.sim, input, FIXED_DT);
+      this.sim.events.length = 0;
+    }
+    this.needsRender = true;
   }
 
   /** QA only: set the camera mode and optionally hold the dolly at a blend for a still frame. */

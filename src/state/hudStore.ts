@@ -1,5 +1,5 @@
 import type { Team } from "../data/roster";
-import { locationAt } from "../game/map";
+import type { DistrictZone } from "../game/map";
 import {
   MEME_ITEMS,
   TAUNT_NAMES,
@@ -33,6 +33,9 @@ export interface HudSnapshot {
   slot: number;
   team: Team;
   location: string;
+  /** Active arena name and its district list (pills and end-card text follow the map). */
+  mapName: string;
+  zones: readonly DistrictZone[];
   timer: string;
   timerSeconds: number;
   aiming: boolean;
@@ -114,6 +117,8 @@ const INITIAL_HUD: HudSnapshot = {
   slot: 1,
   team: "blue",
   location: "Blue HQ",
+  mapName: "Maple Heights",
+  zones: [],
   timer: "3:42",
   timerSeconds: 222,
   aiming: false,
@@ -232,7 +237,9 @@ export function snapshotFromSimulation(sim: SimulationState, view?: ViewSnapshot
     reloadProgress: Math.min(1, Math.max(0, reloadProgress)),
     slot: p.weaponSlot + 1,
     team: sim.team,
-    location: locationAt(p.x, p.y, p.z),
+    location: sim.map.locationAt(p.x, p.y, p.z),
+    mapName: sim.map.name,
+    zones: sim.map.zones,
     timer: formatMatchTime(sim.matchTimer),
     timerSeconds: Math.ceil(sim.matchTimer),
     aiming: p.aiming,
@@ -307,6 +314,8 @@ function hudEqual(a: HudSnapshot, b: HudSnapshot): boolean {
     a.slot === b.slot &&
     a.team === b.team &&
     a.location === b.location &&
+    a.mapName === b.mapName &&
+    a.zones === b.zones &&
     a.timer === b.timer &&
     a.timerSeconds === b.timerSeconds &&
     a.aiming === b.aiming &&

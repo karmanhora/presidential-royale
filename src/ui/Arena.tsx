@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { GameMap } from "../game/maps/types";
 import type { PoliticianLoadout } from "../game/types";
 import { GameEngine } from "../game/GameEngine";
 import { getHudSnapshot, resetHits, subscribeHud } from "../state/hudStore";
@@ -7,17 +8,19 @@ import { Hud } from "./Hud";
 
 interface ArenaProps {
   loadout: PoliticianLoadout;
+  /** Loaded arena (Maple Heights or Capitol Hill Plaza); fixed for this arena visit. */
+  map: GameMap;
   settings: GameSettings;
   paused: boolean;
   onPauseRequest: () => void;
 }
 
-export function Arena({ loadout, settings, paused, onPauseRequest }: ArenaProps) {
+export function Arena({ loadout, map, settings, paused, onPauseRequest }: ArenaProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const onPauseRef = useRef(onPauseRequest);
   onPauseRef.current = onPauseRequest;
-  const initialRef = useRef({ loadout, settings });
+  const initialRef = useRef({ loadout, map, settings });
   const prevPaused = useRef(paused);
   const [ready, setReady] = useState(false);
   const [locked, setLocked] = useState(false);
@@ -30,10 +33,16 @@ export function Arena({ loadout, settings, paused, onPauseRequest }: ArenaProps)
     const canvas = canvasRef.current;
     if (!canvas) return;
     resetHits();
-    const engine = new GameEngine(canvas, initialRef.current.loadout, initialRef.current.settings, {
-      onPauseRequest: () => onPauseRef.current(),
-      onLockChange: (nextLocked) => setLocked(nextLocked),
-    });
+    const engine = new GameEngine(
+      canvas,
+      initialRef.current.loadout,
+      initialRef.current.settings,
+      {
+        onPauseRequest: () => onPauseRef.current(),
+        onLockChange: (nextLocked) => setLocked(nextLocked),
+      },
+      initialRef.current.map,
+    );
     engineRef.current = engine;
     window.__RVD_DEBUG__ = { engine };
     engine.start();
@@ -89,7 +98,7 @@ export function Arena({ loadout, settings, paused, onPauseRequest }: ArenaProps)
       <canvas
         ref={canvasRef}
         className="arena-canvas"
-        aria-label="Maple Heights arena"
+        aria-label={`${map.name} arena`}
         tabIndex={-1}
       />
       {ready && <Hud onPlayAgain={playAgain} />}

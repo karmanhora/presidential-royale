@@ -26,6 +26,10 @@ import { ArrowLeftIcon, CloseIcon } from "./Icons";
 interface PauseMenuProps {
   open: boolean;
   team: Team;
+  /** Active arena name and its how-to lines (default to Maple Heights). */
+  mapName?: string;
+  howtoIntro?: string;
+  padNames?: string;
   settings: GameSettings;
   onResume: () => void;
   onQuit: () => void;
@@ -34,10 +38,15 @@ interface PauseMenuProps {
 
 type View = "pause" | "howto";
 const QUALITIES: readonly Quality[] = ["low", "medium", "high"];
+const MAPLE_HOWTO =
+  "Maple Heights is a three-lane suburb. One rival candidate patrols it with a Talking Point Rifle.";
 
 export function PauseMenu({
   open,
   team,
+  mapName = "Maple Heights",
+  howtoIntro = MAPLE_HOWTO,
+  padNames = "Library, Town Hall or Diner",
   settings,
   onResume,
   onQuit,
@@ -113,7 +122,7 @@ export function PauseMenu({
                   Paused
                 </h2>
                 <p id="pause-desc" className="pause-desc">
-                  Maple Heights can wait. The match clock is frozen.
+                  {mapName} can wait. The match clock is frozen.
                 </p>
               </div>
               <button
@@ -158,7 +167,7 @@ export function PauseMenu({
                   Quit to loadout
                 </button>
                 <p className="pause-note">
-                  1v1 match vs one rival bot. First to 10 knockouts takes Maple Heights.
+                  1v1 match vs one rival bot. First to 10 knockouts takes {mapName}.
                 </p>
               </div>
 
@@ -310,7 +319,7 @@ export function PauseMenu({
                   How to play
                 </h2>
                 <p id="pause-desc" className="pause-desc">
-                  Maple Heights is a three-lane suburb. One rival candidate patrols it with a Talking Point Rifle.
+                  {howtoIntro} One rival candidate patrols it with a Talking Point Rifle.
                   First to 10 knockouts takes the match; if the clock runs out the leader wins, and a tie goes to sudden death.
                 </p>
               </div>
@@ -350,7 +359,7 @@ export function PauseMenu({
                   your weapon.
                 </p>
                 <p>
-                  Walk over a glowing pad at the Library, Town Hall or Diner to load a meme item.
+                  Walk over a glowing pad at the {padNames} to load a meme item.
                   Press F to use it and T to taunt. All sound is synthesized in the browser; the
                   volume and mute controls are in Settings.
                 </p>

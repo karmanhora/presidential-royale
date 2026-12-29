@@ -16,6 +16,8 @@ import {
 } from "../data/roster";
 import { CONTROL_LEGEND } from "../data/controls";
 import { playSfx, unlockAudio } from "../game/audio/audio";
+import { MAP_OPTIONS, mapOption } from "../game/maps/options";
+import type { MapId } from "../game/maps/types";
 import { clamp } from "../game/math";
 import {
   MELEE_SKINS,
@@ -39,12 +41,15 @@ interface LoadoutScreenProps {
   classId: ClassId;
   primary: WeaponId;
   melee: MeleeSkinId;
+  mapId: MapId;
   onSelectPolitician: (id: string) => void;
   onSelectClass: (id: ClassId) => void;
   onSelectPrimary: (id: WeaponId) => void;
   onSelectMelee: (id: MeleeSkinId) => void;
+  onSelectMap: (id: MapId) => void;
   onDeploy: () => void;
   deploying: boolean;
+  deployError?: string | null;
 }
 
 function statsFor(weaponId: WeaponId): readonly Stat[] {
@@ -86,23 +91,28 @@ export function LoadoutScreen({
   classId,
   primary,
   melee,
+  mapId,
   onSelectPolitician,
   onSelectClass,
   onSelectPrimary,
   onSelectMelee,
+  onSelectMap,
   onDeploy,
   deploying,
+  deployError = null,
 }: LoadoutScreenProps) {
   const politician = getPolitician(politicianId);
   const classDef = getCampaignClass(classId);
   const primaryDef = weaponById(primary);
   const primaryStats = statsFor(primary);
   const initials = `${politician.firstName.charAt(0)}${politician.lastName.charAt(0)}`;
+  const selectedMap = mapOption(mapId);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const inspectRef = useRef<InspectController | null>(null);
   const radioRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const classRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const mapRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [dragging, setDragging] = useState(false);
   const drag = useRef({
     active: false,
@@ -184,6 +194,26 @@ export function LoadoutScreen({
     playSfx("uiSelect");
     onSelectClass(next.id);
     window.requestAnimationFrame(() => classRefs.current[next.id]?.focus());
+  };
+
+  const handleMapKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      nextIndex = (index + 1) % MAP_OPTIONS.length;
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      nextIndex = (index - 1 + MAP_OPTIONS.length) % MAP_OPTIONS.length;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = MAP_OPTIONS.length - 1;
+    }
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const next = MAP_OPTIONS[nextIndex];
+    unlockAudio();
+    playSfx("uiSelect");
+    onSelectMap(next.id);
+    window.requestAnimationFrame(() => mapRefs.current[next.id]?.focus());
   };
 
   const onStagePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -294,6 +324,40 @@ export function LoadoutScreen({
                 Campaign
                 <span className="mode-later">Later</span>
               </button>
+            </div>
+            <div className="map-picker" role="radiogroup" aria-label="Map">
+              <span className="map-picker-label" aria-hidden="true">
+                Map
+              </span>
+              <div className="map-tabs">
+                {MAP_OPTIONS.map((option, index) => {
+                  const selected = option.id === mapId;
+                  return (
+                    <button
+                      key={option.id}
+                      ref={(node) => {
+                        mapRefs.current[option.id] = node;
+                      }}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      tabIndex={selected ? 0 : -1}
+                      className={`map-tab${selected ? " is-selected" : ""}`}
+                      title={`${option.name} · ${option.blurb}`}
+                      onPointerEnter={() => playSfx("uiHover")}
+                      onClick={() => {
+                        unlockAudio();
+                        playSfx("uiSelect");
+                        onSelectMap(option.id);
+                      }}
+                      onKeyDown={(event) => handleMapKeyDown(event, index)}
+                    >
+                      <span className="map-tab-full">{option.name}</span>
+                      <span className="map-tab-short">{option.shortName}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>
@@ -567,6 +631,11 @@ export function LoadoutScreen({
           </p>
         </div>
         <div className="footer-deploy">
+          {deployError && (
+            <p className="deploy-error" role="alert">
+              {deployError}
+            </p>
+          )}
           <DeployButton onClick={onDeploy} disabled={deploying} busy={deploying}>
             {deploying ? "Deploying" : "Deploy"}
           </DeployButton>
@@ -577,7 +646,7 @@ export function LoadoutScreen({
         <div className="deploy-wipe" aria-hidden="true">
           <div className="deploy-wipe-inner">
             <p className="deploy-wipe-kicker">PRESIDENTIAL ROYALE</p>
-            <p className="deploy-wipe-title">Maple Heights</p>
+            <p className="deploy-wipe-title">{selectedMap.name}</p>
           </div>
         </div>
       )}

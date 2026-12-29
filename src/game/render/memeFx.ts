@@ -618,7 +618,7 @@ export class MemeWorldFx {
       const pad = sim.pads[i];
       if (!pad) continue;
       this.ringMatrix.makeScale(breathe, 1, breathe);
-      this.ringMatrix.setPosition(pad.x, PAD_RING_Y, pad.z);
+      this.ringMatrix.setPosition(pad.x, pad.y + PAD_RING_Y, pad.z);
       this.ringMesh.setMatrixAt(i, this.ringMatrix);
       this.ringColor.set(pad.item ? PAD_ACTIVE : PAD_RESTOCK);
       this.ringMesh.setColorAt(i, this.ringColor);
@@ -633,7 +633,7 @@ export class MemeWorldFx {
           mat.map = this.padIconTex[pad.item];
         }
         icon.visible = true;
-        icon.position.set(pad.x, 2.26 + Math.sin(time * 2 + i * 1.7) * 0.07, pad.z);
+        icon.position.set(pad.x, pad.y + 2.26 + Math.sin(time * 2 + i * 1.7) * 0.07, pad.z);
       } else {
         this.padIconKeys[i] = null;
         icon.visible = false;

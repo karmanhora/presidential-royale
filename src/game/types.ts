@@ -1,5 +1,6 @@
 import type { CampaignClass, Politician, Team } from "../data/roster";
 import type { SfxName } from "./audio/synth";
+import type { GameMap, MapId } from "./maps/types";
 import type { BannerKind, MemeItemId, PadId, TauntId } from "./meme";
 import type { SpecialKind } from "./specials";
 import type { MeleeSkinId, WeaponId } from "./weapons";
@@ -289,6 +290,7 @@ export interface ProjectileState {
 
 export interface PowerPadState {
   x: number;
+  y: number;
   z: number;
   active: boolean;
   respawnTimer: number;
@@ -298,6 +300,7 @@ export interface MemePadState {
   id: PadId;
   label: string;
   x: number;
+  y: number;
   z: number;
   item: MemeItemId | null;
   /** Index in PAD_ROTATION for the next item this pad will show. */
@@ -337,6 +340,8 @@ export interface GrenadeState {
 export interface SimulationState {
   time: number;
   matchTimer: number;
+  /** Active arena: solids, ramps, zones, spawns, pads, navigation and lighting all come from here. */
+  map: GameMap;
   team: Team;
   politicianId: string;
   classId: CampaignClass["id"];
@@ -418,4 +423,6 @@ export interface PoliticianLoadout {
   primary: WeaponId;
   /** Melee skin (same stats). */
   melee: MeleeSkinId;
+  /** Loadout map: Maple Heights (default) or Capitol Hill Plaza. */
+  mapId: MapId;
 }

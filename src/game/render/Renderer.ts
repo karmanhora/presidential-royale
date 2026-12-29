@@ -7,7 +7,9 @@ import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js"
 import { opponentFor, type Politician, type Team } from "../../data/roster";
 import { QUALITY_SPEC, type Quality } from "../../state/settings";
 import { eyeY } from "../aim";
-import { ZONES, type DistrictZone } from "../map";
+import type { MapSky } from "../maps/types";
+import type { GameMap } from "../maps/types";
+import type { DistrictZone } from "../map";
 import { clamp, lerp } from "../math";
 import { specialForPolitician } from "../specials";
 import type {
@@ -26,14 +28,12 @@ import { buildArenaGeometries } from "./buildArena";
 import { createArenaTextures, type ArenaTextureKey, type ArenaTextures } from "./arenaTextures";
 import { MemeWorldFx } from "./memeFx";
 import { OperativeRig, type CharacterDebugStats } from "./operative";
-import { SUN_DIR, SUN_LIGHT_POS } from "./sun";
 import { preloadWeaponModels, setWeaponEnvironment } from "./weaponModels";
 import { FirstPersonViewModel } from "./viewmodel";
 
 const MAX_TRACERS = 96;
 const MAX_PARTICLES = 180;
 const BOT_KNOCKOUT_HOLD = 0.9;
-const FOG_COLOR = 0xa5708f;
 const TEAM_HEX: Record<Team, string> = { red: "#b3232a", blue: "#1d4e9e" };
 const EXPOSURE = 1.0;
 const BLOOM_STRENGTH = 0.36;
@@ -184,18 +184,21 @@ function makeSignTexture(text: string, style: SignStyle): THREE.CanvasTexture {
   });
 }
 
-function buildSky(): THREE.Group {
+function buildSky(sky: MapSky, sunDir: readonly [number, number, number]): THREE.Group {
   const group = new THREE.Group();
   const geometry = new THREE.SphereGeometry(260, 32, 16);
   const position = geometry.getAttribute("position");
   const colors = new Float32Array(position.count * 3);
-  const horizon = new THREE.Color("#ffc188");
-  const rose = new THREE.Color("#d98a9c");
-  const top = new THREE.Color("#34366f");
-  const below = new THREE.Color("#9a7686");
-  const sunTint = new THREE.Color("#ffd6a0");
+  const horizon = new THREE.Color(sky.horizon);
+  const rose = new THREE.Color(sky.rose);
+  const top = new THREE.Color(sky.top);
+  const below = new THREE.Color(sky.below);
+  const sunTint = new THREE.Color(sky.sunTint);
   const tmp = new THREE.Color();
-  const skyLift = 1.12;
+  const skyLift = sky.skyLift;
+  const sdx = sunDir[0];
+  const sdy = sunDir[1];
+  const sdz = sunDir[2];
   for (let i = 0; i < position.count; i++) {
     const x = position.getX(i) / 260;
     const y = position.getY(i) / 260;
@@ -209,8 +212,8 @@ function buildSky(): THREE.Group {
       tmp.copy(rose).lerp(top, Math.pow(t, 0.8));
     }
     // Warm glow around the low sun and a brighter band along the horizon beneath it.
-    const towardSun = Math.max(0, x * SUN_DIR.x + y * SUN_DIR.y + z * SUN_DIR.z);
-    const horizonBand = Math.exp(-Math.abs(y - 0.04) * 9) * Math.max(0, x * SUN_DIR.x + z * SUN_DIR.z) * 0.2;
+    const towardSun = Math.max(0, x * sdx + y * sdy + z * sdz);
+    const horizonBand = Math.exp(-Math.abs(y - 0.04) * 9) * Math.max(0, x * sdx + z * sdz) * 0.2;
     const glowAmt = clamp(Math.pow(towardSun, 8) * 0.34 + Math.pow(towardSun, 40) * 0.44 + horizonBand, 0, 0.72);
     tmp.lerp(sunTint, glowAmt);
     colors[i * 3] = tmp.r * skyLift;
@@ -231,7 +234,7 @@ function buildSky(): THREE.Group {
   group.add(mesh);
 
   // Early stars in the upper dome, fading out toward the bright horizon.
-  const STAR_COUNT = 190;
+  const STAR_COUNT = sky.stars;
   const starPos = new Float32Array(STAR_COUNT * 3);
   const starCol = new Float32Array(STAR_COUNT * 3);
   let starSeed = 4242;
@@ -276,7 +279,7 @@ function buildSky(): THREE.Group {
 
   // Sun disc and soft halo, far outside the playable space. Colours exceed 1.0 so
   // the half-res bloom pass catches the disc while ACES rolls the core off to warm white.
-  const discPos = SUN_DIR.clone().multiplyScalar(246);
+  const discPos = new THREE.Vector3(sdx, sdy, sdz).multiplyScalar(246);
   const disc = new THREE.Mesh(
     new THREE.CircleGeometry(7.5, 28),
     new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(3.6, 2.5, 1.45), transparent: true, opacity: 0.96, depthWrite: false, fog: false, toneMapped: false, side: THREE.DoubleSide }),
@@ -290,7 +293,7 @@ function buildSky(): THREE.Group {
     new THREE.CircleGeometry(25, 28),
     new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(2.5, 1.15, 0.62), transparent: true, opacity: 0.26, depthWrite: false, fog: false, toneMapped: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
   );
-  halo.position.copy(SUN_DIR.clone().multiplyScalar(244));
+  halo.position.copy(new THREE.Vector3(sdx, sdy, sdz).multiplyScalar(244));
   halo.lookAt(0, 0, 0);
   halo.renderOrder = -9;
   halo.frustumCulled = false;
@@ -328,6 +331,9 @@ export class Renderer {
   private readonly fog: THREE.FogExp2;
   private readonly arenaTextures: ArenaTextures;
   private readonly team: Team;
+  private readonly map: GameMap;
+  /** Capitol Hill: pickup meshes under Spinner_* that turn on Y while the match runs. */
+  private readonly capitolSpinners: THREE.Object3D[] = [];
 
   // Post-processing: half-res bloom with an ACES output pass (Medium and High).
   private readonly composer: EffectComposer;
@@ -336,8 +342,9 @@ export class Renderer {
   private fogActivePrev = false;
   private shadowsActive = false;
   private fxOverride: { bloom?: boolean; shadows?: boolean; fog?: boolean } = {};
-  private readonly tvMaterial: THREE.MeshBasicMaterial;
-  private readonly mistMesh: THREE.Mesh | null;
+  /** Maple Heights only (flickering TV windows); null on GLB arenas. */
+  private tvMaterial: THREE.MeshBasicMaterial | null = null;
+  private mistMesh: THREE.Mesh | null = null;
   private readonly playerShadow: THREE.Mesh;
 
   private quality: Quality = "medium";
@@ -410,9 +417,11 @@ export class Renderer {
   private readonly confettiScale = new THREE.Vector3();
   private readonly confettiColor = new THREE.Color();
 
-  constructor(canvas: HTMLCanvasElement, politician: Politician, quality: Quality) {
+  constructor(canvas: HTMLCanvasElement, politician: Politician, quality: Quality, map: GameMap) {
     this.canvas = canvas;
     this.team = politician.team;
+    this.map = map;
+    const lighting = map.lighting;
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
@@ -436,45 +445,249 @@ export class Renderer {
     setWeaponEnvironment(this.weaponEnv);
     void preloadWeaponModels();
 
-    this.scene.background = new THREE.Color("#6b586d");
-    this.fog = new THREE.FogExp2(FOG_COLOR, 0.0062);
+    this.scene.background = new THREE.Color(lighting.background);
+    this.fog = new THREE.FogExp2(lighting.fogColor, 0.0062);
     this.scene.fog = null;
 
     this.camera = new THREE.PerspectiveCamera(78, 16 / 9, 0.08, 520);
     this.scene.add(this.camera);
 
-    // Dusk bounce: lavender sky fill over warm pavement bounce.
-    this.hemiLight = new THREE.HemisphereLight(0x9f97dc, 0x6b4a3f, 0.8);
+    // Hemisphere fill per map lighting (Maple Heights: dusk lavender over warm pavement;
+    // Capitol Hill: REPORT.md sky #6a66a8 over ground #6b4a3a at 0.8).
+    this.hemiLight = new THREE.HemisphereLight(lighting.hemiSky, lighting.hemiGround, lighting.hemiIntensity);
     this.scene.add(this.hemiLight);
 
-    // Low sunset key light: long shadows, PCF soft, ortho frustum fitted to the arena.
-    // Same azimuth as the visible sun disc (sun.ts).
-    this.dirLight = new THREE.DirectionalLight(0xffb06a, 3.2);
-    this.dirLight.position.copy(SUN_LIGHT_POS);
+    // Key light: long shadows, PCF soft, ortho frustum fitted to the arena. Its position uses
+    // the same azimuth as the visible sun disc in the sky dome.
+    this.dirLight = new THREE.DirectionalLight(lighting.sunColor, lighting.sunIntensity);
+    this.dirLight.position.set(lighting.sunLightPos[0], lighting.sunLightPos[1], lighting.sunLightPos[2]);
     this.dirLight.target.position.set(0, 0, 0);
     this.dirLight.castShadow = true;
     this.dirLight.shadow.mapSize.set(2048, 2048);
-    this.dirLight.shadow.camera.left = -55;
-    this.dirLight.shadow.camera.right = 55;
-    this.dirLight.shadow.camera.top = 42;
-    this.dirLight.shadow.camera.bottom = -42;
-    this.dirLight.shadow.camera.near = 4;
-    this.dirLight.shadow.camera.far = 150;
+    this.dirLight.shadow.camera.left = lighting.shadow.left;
+    this.dirLight.shadow.camera.right = lighting.shadow.right;
+    this.dirLight.shadow.camera.top = lighting.shadow.top;
+    this.dirLight.shadow.camera.bottom = lighting.shadow.bottom;
+    this.dirLight.shadow.camera.near = lighting.shadow.near;
+    this.dirLight.shadow.camera.far = lighting.shadow.far;
     this.dirLight.shadow.bias = -0.00035;
     this.dirLight.shadow.normalBias = 0.045;
     this.scene.add(this.dirLight);
     this.scene.add(this.dirLight.target);
 
-    // Cool rim light from behind Town Hall: edge-lights roofs and the operative silhouette.
-    this.rimLight = new THREE.DirectionalLight(0x8fa9ff, 0.7);
-    this.rimLight.position.set(34, 26, -42);
+    // Cool rim light from behind the far landmark: edge-lights roofs and the operative silhouette.
+    this.rimLight = new THREE.DirectionalLight(lighting.rimColor, lighting.rimIntensity);
+    this.rimLight.position.set(lighting.rimPos[0], lighting.rimPos[1], lighting.rimPos[2]);
     this.rimLight.target.position.set(0, 1, 0);
     this.scene.add(this.rimLight);
     this.scene.add(this.rimLight.target);
 
-    // Sky and static arena.
-    this.scene.add(buildSky());
+    // Sky and static arena: the Capitol Hill visual GLB, or the Maple Heights geometry.
+    this.scene.add(buildSky(lighting.sky, lighting.sunDir));
     this.arenaTextures = createArenaTextures();
+    if (map.world.kind === "gltf") {
+      this.addGltfWorld(map.world.scene, map.world.spinners);
+    } else {
+      this.addMapleArena();
+    }
+
+    // Campaign operative: the selected president's GLB (the primitive fallback only covers the load).
+    const teamColor = new THREE.Color(TEAM_HEX[this.team]).multiplyScalar(1.85);
+    this.operative = new OperativeRig(politician);
+    this.scene.add(this.operative.root);
+    this.scene.add(this.operative.nameplate);
+
+    // Run 2.0 enemy bot: the opposing party's president, driven by sim.bot each frame.
+    this.botRig = new OperativeRig(opponentFor(politician));
+    this.scene.add(this.botRig.root);
+    this.scene.add(this.botRig.nameplate);
+    this.botView = createOperativeView();
+
+    // Q ability rally ring.
+    this.abilityMaterial = new THREE.MeshBasicMaterial({
+      color: teamColor,
+      transparent: true,
+      opacity: 0.8,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      toneMapped: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    });
+    this.abilityRing = new THREE.Mesh(new THREE.RingGeometry(0.86, 1.05, 56), this.abilityMaterial);
+    this.abilityRing.rotation.x = -Math.PI / 2;
+    this.abilityRing.visible = false;
+    this.abilityRing.renderOrder = 2;
+    this.scene.add(this.abilityRing);
+
+    // Meme layer world effects (pads, grenade, Zzz, speech bubbles, shield).
+    this.memeFx = new MemeWorldFx(this.scene, this.team);
+    // Arsenal world effects (power pad, tape, projectiles, blasts, melee slashes, specials).
+    this.arsenalFx = new ArsenalWorldFx(this.scene, this.team, map.powerPad);
+
+    // First-person viewmodel (v3 gun GLBs with Sight nodes, suit-sleeve arms, melee props, mic).
+    this.viewmodel = new FirstPersonViewModel(politician);
+
+    // Tracer pool: one draw call for every live tracer.
+    this.tracerPositions = new Float32Array(MAX_TRACERS * 6);
+    this.tracerColors = new Float32Array(MAX_TRACERS * 6);
+    for (let i = 0; i < MAX_TRACERS; i++) {
+      this.tracers.push({
+        active: false,
+        fx: 0,
+        fy: 0,
+        fz: 0,
+        tx: 0,
+        ty: 0,
+        tz: 0,
+        r: 1,
+        g: 1,
+        b: 1,
+        life: 0,
+        maxLife: 0.08,
+      });
+    }
+    this.tracerGeometry = new THREE.BufferGeometry();
+    this.tracerGeometry.setAttribute("position", new THREE.BufferAttribute(this.tracerPositions, 3));
+    this.tracerGeometry.setAttribute("color", new THREE.BufferAttribute(this.tracerColors, 3));
+    this.tracerGeometry.setDrawRange(0, 0);
+    const tracerLines = new THREE.LineSegments(
+      this.tracerGeometry,
+      new THREE.LineBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        depthWrite: false,
+        fog: false,
+        toneMapped: false,
+      }),
+    );
+    tracerLines.frustumCulled = false;
+    tracerLines.renderOrder = 3;
+    this.scene.add(tracerLines);
+
+    // Confetti pool: one instanced draw call.
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      this.particles.push({
+        active: false,
+        x: 0,
+        y: 0,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        rx: 0,
+        ry: 0,
+        rz: 0,
+        vrx: 0,
+        vry: 0,
+        vrz: 0,
+        life: 0,
+        maxLife: 1,
+        size: 1,
+        floorY: 0.05,
+        r: 1,
+        g: 1,
+        b: 1,
+      });
+    }
+    this.confetti = new THREE.InstancedMesh(
+      new THREE.BoxGeometry(0.085, 0.018, 0.135),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(1.7, 1.64, 1.52), fog: false, toneMapped: false }),
+      MAX_PARTICLES,
+    );
+    this.confetti.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.confetti.frustumCulled = false;
+    this.confetti.renderOrder = 2;
+    const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      this.confetti.setMatrixAt(i, zero);
+      this.confetti.setColorAt(i, this.confettiColor.set("#f6eee0"));
+    }
+    this.confetti.instanceMatrix.needsUpdate = true;
+    if (this.confetti.instanceColor) this.confetti.instanceColor.needsUpdate = true;
+    this.scene.add(this.confetti);
+
+    // Soft contact disc under the player operative (fake AO, follows the feet).
+    this.playerShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.3, 1.3),
+      new THREE.MeshBasicMaterial({
+        map: this.arenaTextures.contactShadow,
+        color: 0x120c18,
+        transparent: true,
+        opacity: 0.6,
+        depthWrite: false,
+        fog: false,
+        toneMapped: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      }),
+    );
+    this.playerShadow.rotation.x = -Math.PI / 2;
+    this.playerShadow.renderOrder = 1;
+    this.scene.add(this.playerShadow);
+
+    // Half-res bloom chain: MSAA half-float target -> RenderPass -> UnrealBloomPass -> ACES OutputPass.
+    const composerTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
+    this.composer = new EffectComposer(this.renderer, composerTarget);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    // First-person viewmodel pass: draws on top of the world into the same HDR target, with the
+    // depth buffer cleared, so bloom picks up the muzzle puff and gold props but world geometry
+    // never clips into the gun. Disabled outside first-person mode.
+    const fpPass = new RenderPass(this.viewmodel.scene, this.viewmodel.camera);
+    fpPass.clear = false;
+    fpPass.clearDepth = true;
+    fpPass.enabled = false;
+    this.fpPass = fpPass;
+    this.composer.addPass(fpPass);
+    this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(1280, 720), BLOOM_STRENGTH, BLOOM_RADIUS, BLOOM_THRESHOLD));
+    this.composer.addPass(new OutputPass());
+
+    this.reducedMotion =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    if (typeof ResizeObserver !== "undefined") {
+      this.resizeObserver = new ResizeObserver(() => this.resize());
+      this.resizeObserver.observe(canvas);
+    }
+    window.addEventListener("resize", this.resize);
+
+    this.setQuality(quality);
+    this.resize();
+  }
+
+  /**
+   * Arena 2: attach the visual GLB. Colours come from COLOR_0; the emissive materials keep their
+   * KHR emissive strength so the half-res bloom pass catches lamps and pad rings.
+   */
+  private addGltfWorld(root: THREE.Group, spinners: readonly THREE.Object3D[]): void {
+    root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const isBackdrop = mesh.name.startsWith("Backdrop");
+      mesh.castShadow = !isBackdrop;
+      mesh.receiveShadow = !isBackdrop;
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const mat of materials) {
+        const std = mat as THREE.MeshStandardMaterial;
+        if (!std.isMeshStandardMaterial) continue;
+        // The GLB ships without an environment: metal, glass and water borrow the weapon-only
+        // RoomEnvironment so they read as glossy materials under the dusk sky.
+        if (std.name === "M_metal" || std.name === "M_glass" || std.name === "M_water") {
+          std.envMap = this.weaponEnv;
+          std.envMapIntensity = 0.6;
+        }
+        std.needsUpdate = true;
+      }
+    });
+    this.scene.add(root);
+    this.capitolSpinners.push(...spinners);
+  }
+
+  /** Maple Heights static arena (opaque, gloss, textured, signs, decals, pools, cones, glow, TV, mist, rings, labels). */
+  private addMapleArena(): void {
     const arena = buildArenaGeometries();
     const arenaMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 });
     const arenaMesh = new THREE.Mesh(arena.opaque, arenaMaterial);
@@ -661,172 +874,6 @@ export class Renderer {
 
     this.addSigns();
     this.addZoneLabels();
-
-    // Campaign operative: the selected president's GLB (the primitive fallback only covers the load).
-    const teamColor = new THREE.Color(TEAM_HEX[this.team]).multiplyScalar(1.85);
-    this.operative = new OperativeRig(politician);
-    this.scene.add(this.operative.root);
-    this.scene.add(this.operative.nameplate);
-
-    // Run 2.0 enemy bot: the opposing party's president, driven by sim.bot each frame.
-    this.botRig = new OperativeRig(opponentFor(politician));
-    this.scene.add(this.botRig.root);
-    this.scene.add(this.botRig.nameplate);
-    this.botView = createOperativeView();
-
-    // Q ability rally ring.
-    this.abilityMaterial = new THREE.MeshBasicMaterial({
-      color: teamColor,
-      transparent: true,
-      opacity: 0.8,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      toneMapped: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -4,
-      polygonOffsetUnits: -4,
-    });
-    this.abilityRing = new THREE.Mesh(new THREE.RingGeometry(0.86, 1.05, 56), this.abilityMaterial);
-    this.abilityRing.rotation.x = -Math.PI / 2;
-    this.abilityRing.visible = false;
-    this.abilityRing.renderOrder = 2;
-    this.scene.add(this.abilityRing);
-
-    // Meme layer world effects (pads, grenade, Zzz, speech bubbles, shield).
-    this.memeFx = new MemeWorldFx(this.scene, this.team);
-    // Arsenal world effects (power pad, tape, projectiles, blasts, melee slashes, specials).
-    this.arsenalFx = new ArsenalWorldFx(this.scene, this.team);
-
-    // First-person viewmodel (v3 gun GLBs with Sight nodes, suit-sleeve arms, melee props, mic).
-    this.viewmodel = new FirstPersonViewModel(politician);
-
-    // Tracer pool: one draw call for every live tracer.
-    this.tracerPositions = new Float32Array(MAX_TRACERS * 6);
-    this.tracerColors = new Float32Array(MAX_TRACERS * 6);
-    for (let i = 0; i < MAX_TRACERS; i++) {
-      this.tracers.push({
-        active: false,
-        fx: 0,
-        fy: 0,
-        fz: 0,
-        tx: 0,
-        ty: 0,
-        tz: 0,
-        r: 1,
-        g: 1,
-        b: 1,
-        life: 0,
-        maxLife: 0.08,
-      });
-    }
-    this.tracerGeometry = new THREE.BufferGeometry();
-    this.tracerGeometry.setAttribute("position", new THREE.BufferAttribute(this.tracerPositions, 3));
-    this.tracerGeometry.setAttribute("color", new THREE.BufferAttribute(this.tracerColors, 3));
-    this.tracerGeometry.setDrawRange(0, 0);
-    const tracerLines = new THREE.LineSegments(
-      this.tracerGeometry,
-      new THREE.LineBasicMaterial({
-        vertexColors: true,
-        transparent: true,
-        depthWrite: false,
-        fog: false,
-        toneMapped: false,
-      }),
-    );
-    tracerLines.frustumCulled = false;
-    tracerLines.renderOrder = 3;
-    this.scene.add(tracerLines);
-
-    // Confetti pool: one instanced draw call.
-    for (let i = 0; i < MAX_PARTICLES; i++) {
-      this.particles.push({
-        active: false,
-        x: 0,
-        y: 0,
-        z: 0,
-        vx: 0,
-        vy: 0,
-        vz: 0,
-        rx: 0,
-        ry: 0,
-        rz: 0,
-        vrx: 0,
-        vry: 0,
-        vrz: 0,
-        life: 0,
-        maxLife: 1,
-        size: 1,
-        floorY: 0.05,
-        r: 1,
-        g: 1,
-        b: 1,
-      });
-    }
-    this.confetti = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(0.085, 0.018, 0.135),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(1.7, 1.64, 1.52), fog: false, toneMapped: false }),
-      MAX_PARTICLES,
-    );
-    this.confetti.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.confetti.frustumCulled = false;
-    this.confetti.renderOrder = 2;
-    const zero = new THREE.Matrix4().makeScale(0, 0, 0);
-    for (let i = 0; i < MAX_PARTICLES; i++) {
-      this.confetti.setMatrixAt(i, zero);
-      this.confetti.setColorAt(i, this.confettiColor.set("#f6eee0"));
-    }
-    this.confetti.instanceMatrix.needsUpdate = true;
-    if (this.confetti.instanceColor) this.confetti.instanceColor.needsUpdate = true;
-    this.scene.add(this.confetti);
-
-    // Soft contact disc under the player operative (fake AO, follows the feet).
-    this.playerShadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.3, 1.3),
-      new THREE.MeshBasicMaterial({
-        map: this.arenaTextures.contactShadow,
-        color: 0x120c18,
-        transparent: true,
-        opacity: 0.6,
-        depthWrite: false,
-        fog: false,
-        toneMapped: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
-      }),
-    );
-    this.playerShadow.rotation.x = -Math.PI / 2;
-    this.playerShadow.renderOrder = 1;
-    this.scene.add(this.playerShadow);
-
-    // Half-res bloom chain: MSAA half-float target -> RenderPass -> UnrealBloomPass -> ACES OutputPass.
-    const composerTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
-    this.composer = new EffectComposer(this.renderer, composerTarget);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    // First-person viewmodel pass: draws on top of the world into the same HDR target, with the
-    // depth buffer cleared, so bloom picks up the muzzle puff and gold props but world geometry
-    // never clips into the gun. Disabled outside first-person mode.
-    const fpPass = new RenderPass(this.viewmodel.scene, this.viewmodel.camera);
-    fpPass.clear = false;
-    fpPass.clearDepth = true;
-    fpPass.enabled = false;
-    this.fpPass = fpPass;
-    this.composer.addPass(fpPass);
-    this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(1280, 720), BLOOM_STRENGTH, BLOOM_RADIUS, BLOOM_THRESHOLD));
-    this.composer.addPass(new OutputPass());
-
-    this.reducedMotion =
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-    if (typeof ResizeObserver !== "undefined") {
-      this.resizeObserver = new ResizeObserver(() => this.resize());
-      this.resizeObserver.observe(canvas);
-    }
-    window.addEventListener("resize", this.resize);
-
-    this.setQuality(quality);
-    this.resize();
   }
 
   private addZoneLabels(): void {
@@ -836,7 +883,7 @@ export class Renderer {
       "town-hall": [0, 15.9, 0, 5.0, 1.25],
       diner: [20, 3.15, 18.4, 4.0, 1.0],
     };
-    for (const zone of ZONES) {
+    for (const zone of this.map.zones) {
       const place = placements[zone.id];
       if (!place) continue;
       const texture = makeZoneLabelTexture(zone);
@@ -1399,11 +1446,18 @@ export class Renderer {
     this.updateTracers(frameDt);
     this.updateConfetti(frameDt);
 
-    // Blue TV flicker: slow drifting brightness with fast noise spikes.
-    const tvT = sim.time;
-    const flick = 0.95 + 0.34 * Math.sin(tvT * 11.3) * Math.sin(tvT * 5.9 + 1.1) + 0.22 * Math.sin(tvT * 27.7 + 0.4);
-    const fb = clamp(flick, 0.45, 1.7);
-    this.tvMaterial.color.setRGB(1.05 * fb, 1.2 * fb, 1.85 * fb);
+    // Capitol Hill: the pickup meshes under Spinner_* turn slowly on Y.
+    for (const spinner of this.capitolSpinners) {
+      spinner.rotation.y = sim.time * 0.8;
+    }
+
+    // Blue TV flicker (Maple Heights only): slow drifting brightness with fast noise spikes.
+    if (this.tvMaterial) {
+      const tvT = sim.time;
+      const flick = 0.95 + 0.34 * Math.sin(tvT * 11.3) * Math.sin(tvT * 5.9 + 1.1) + 0.22 * Math.sin(tvT * 27.7 + 0.4);
+      const fb = clamp(flick, 0.45, 1.7);
+      this.tvMaterial.color.setRGB(1.05 * fb, 1.2 * fb, 1.85 * fb);
+    }
     this.playerShadow.position.set(px, py + 0.035, pz);
 
     this.renderer.info.reset();

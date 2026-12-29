@@ -15,23 +15,13 @@ import {
   PAD_RESPAWN_TIME,
   PAD_ROTATE_TIME,
   PAD_ROTATION,
-  PAD_SPOTS,
   SLEEPY_NAP_TIME,
   SLEEPY_RADIUS,
   TAUNT_DURATION,
   type TauntId,
 } from "./meme";
 import { SPRINT_SPEED, eyeY, shotSpread } from "./aim";
-import {
-  CAMERA_OCCLUDERS,
-  DECK,
-  PLAY_BOUNDS,
-  SOLIDS,
-  SPAWNS,
-  rampHeightAt,
-  supportHeightAt,
-  surfaceAt,
-} from "./map";
+import type { GameMap } from "./maps/types";
 import {
   circleOverlapsBox,
   clamp,
@@ -53,7 +43,6 @@ import type {
 import {
   BARREL,
   MELEE,
-  POWER_PAD,
   PRIMARY_WEAPON_IDS,
   RIFLE,
   SCATTERGUN,
@@ -90,9 +79,8 @@ export const RESPAWN_TIME = 3;
 export const SCORE_TARGET = 10;
 const SLIDE_DURATION = 0.78;
 
-// The camera stops for solids and for thin visual blockers such as the HQ canopy columns.
-// Player movement and weapon rays still use SOLIDS only.
-const CAMERA_BLOCKERS = [...SOLIDS, ...CAMERA_OCCLUDERS];
+// The camera stops for solids and for camera-only blockers (Maple Heights: HQ canopy columns;
+// Capitol Hill Plaza: stair slices). Player movement and weapon rays use sim.map.solids only.
 const CAMERA_RAY_PAD = 0.16; // gap kept between the camera and a blocker
 const BODY_HALF_WIDTH = 0.34; // operative body half-width for sight-line rays
 const BODY_RADIUS = 0.42; // radius kept around the operative so the camera stays outside it
@@ -135,12 +123,13 @@ function cue(sim: SimulationState, name: SfxName, x?: number, z?: number, value?
 export function createSimulation(
   loadout: PoliticianLoadout,
   baseFov: number,
+  map: GameMap,
 ): SimulationState {
   const team = loadout.politician.team;
-  const spawn = SPAWNS[team];
+  const spawn = map.spawns[team];
   const botTeam: Team = team === "red" ? "blue" : "red";
   const opponent = opponentFor(loadout.politician);
-  const bot = createBot(botTeam);
+  const bot = createBot(botTeam, map);
   const primaryId: WeaponId = PRIMARY_WEAPON_IDS.includes(loadout.primary) ? loadout.primary : RIFLE.id;
   const primaryDef = weaponById(primaryId);
   const player: PlayerState = {
@@ -212,6 +201,7 @@ export function createSimulation(
   const sim: SimulationState = {
     time: 0,
     matchTimer: MATCH_START_SECONDS,
+    map,
     team,
     politicianId: loadout.politician.id,
     classId: loadout.classId,
@@ -236,12 +226,13 @@ export function createSimulation(
     rng: 0x9e3779b9,
     events: [],
     steps: 0,
-    pads: PAD_SPOTS.map((spot) => {
+    pads: map.pads.map((spot) => {
       const first = PAD_ROTATION.indexOf(spot.first);
       return {
         id: spot.id,
         label: spot.label,
         x: spot.x,
+        y: spot.y,
         z: spot.z,
         item: spot.first,
         nextIndex: (first + 1) % PAD_ROTATION.length,
@@ -270,7 +261,13 @@ export function createSimulation(
       cloudX: 0,
       cloudZ: 0,
     },
-    powerPad: { x: POWER_PAD.x, z: POWER_PAD.z, active: true, respawnTimer: 0 },
+    powerPad: {
+      x: map.powerPad.x,
+      y: map.powerPad.y,
+      z: map.powerPad.z,
+      active: true,
+      respawnTimer: 0,
+    },
     projectiles: [],
     tapeZones: [],
     tapeSerial: 0,
@@ -524,50 +521,52 @@ export function stepSimulation(
   }
 
   // Horizontal collision against solids and ramps, one axis at a time.
+  const solids = sim.map.solids;
+  const bounds = sim.map.bounds;
   const moveX = p.vx * dt;
   const moveZ = p.vz * dt;
   if (Math.abs(moveX) > 1e-6) {
     let nx = p.x + moveX;
-    for (const s of SOLIDS) {
+    for (const s of solids) {
       if (s.maxY <= p.y + STEP_UP || s.minY >= p.y + playerHeight - 0.04) continue;
       if (circleOverlapsBox(nx, p.z, PLAYER_RADIUS, s.minX, s.maxX, s.minZ, s.maxZ)) {
         nx = moveX > 0 ? s.minX - PLAYER_RADIUS : s.maxX + PLAYER_RADIUS;
         p.vx = 0;
       }
     }
-    const ramp = rampHeightAt(nx, p.z);
+    const ramp = sim.map.rampHeightAt(nx, p.z);
     if (ramp !== null && ramp > p.y + STEP_UP) {
       nx = p.x;
       p.vx = 0;
     }
-    if (nx < PLAY_BOUNDS.minX) {
-      nx = PLAY_BOUNDS.minX;
+    if (nx < bounds.minX) {
+      nx = bounds.minX;
       p.vx = Math.max(0, p.vx);
-    } else if (nx > PLAY_BOUNDS.maxX) {
-      nx = PLAY_BOUNDS.maxX;
+    } else if (nx > bounds.maxX) {
+      nx = bounds.maxX;
       p.vx = Math.min(0, p.vx);
     }
     p.x = nx;
   }
   if (Math.abs(moveZ) > 1e-6) {
     let nz = p.z + moveZ;
-    for (const s of SOLIDS) {
+    for (const s of solids) {
       if (s.maxY <= p.y + STEP_UP || s.minY >= p.y + playerHeight - 0.04) continue;
       if (circleOverlapsBox(p.x, nz, PLAYER_RADIUS, s.minX, s.maxX, s.minZ, s.maxZ)) {
         nz = moveZ > 0 ? s.minZ - PLAYER_RADIUS : s.maxZ + PLAYER_RADIUS;
         p.vz = 0;
       }
     }
-    const ramp = rampHeightAt(p.x, nz);
+    const ramp = sim.map.rampHeightAt(p.x, nz);
     if (ramp !== null && ramp > p.y + STEP_UP) {
       nz = p.z;
       p.vz = 0;
     }
-    if (nz < PLAY_BOUNDS.minZ) {
-      nz = PLAY_BOUNDS.minZ;
+    if (nz < bounds.minZ) {
+      nz = bounds.minZ;
       p.vz = Math.max(0, p.vz);
-    } else if (nz > PLAY_BOUNDS.maxZ) {
-      nz = PLAY_BOUNDS.maxZ;
+    } else if (nz > bounds.maxZ) {
+      nz = bounds.maxZ;
       p.vz = Math.min(0, p.vz);
     }
     p.z = nz;
@@ -595,7 +594,7 @@ export function stepSimulation(
     p.grounded = false;
     p.y += p.vy * dt;
   } else if (p.grounded) {
-    const support = supportHeightAt(p.x, p.z, p.y);
+    const support = sim.map.supportHeightAt(p.x, p.z, p.y);
     const delta = support - p.y;
     if (delta > 0.02) {
       if (delta <= STEP_UP + 0.03) {
@@ -624,7 +623,7 @@ export function stepSimulation(
     const oldY = p.y;
     p.y += p.vy * dt;
     if (p.vy <= 0) {
-      const landSupport = supportHeightAt(p.x, p.z, oldY);
+      const landSupport = sim.map.supportHeightAt(p.x, p.z, oldY);
       if (p.y <= landSupport) {
         const impact = -p.vy;
         p.y = landSupport;
@@ -637,8 +636,8 @@ export function stepSimulation(
   }
 
   p.speed = Math.hypot(p.vx, p.vz);
-  p.x = clamp(p.x, PLAY_BOUNDS.minX, PLAY_BOUNDS.maxX);
-  p.z = clamp(p.z, PLAY_BOUNDS.minZ, PLAY_BOUNDS.maxZ);
+  p.x = clamp(p.x, bounds.minX, bounds.maxX);
+  p.z = clamp(p.z, bounds.minZ, bounds.maxZ);
 
   // Soft footsteps follow ground distance so they stay in step with planted feet.
   if (p.grounded && !p.sliding && p.speed > 0.9) {
@@ -649,7 +648,7 @@ export function stepSimulation(
       sim.stepFoot = sim.stepFoot === 0 ? 1 : 0;
       cue(
         sim,
-        surfaceAt(p.x, p.y, p.z) === "grass" ? "stepGrass" : "stepHard",
+        sim.map.surfaceAt(p.x, p.y, p.z) === "grass" ? "stepGrass" : "stepHard",
         undefined,
         undefined,
         p.sprinting ? 1.25 : 1,
@@ -672,8 +671,8 @@ export function stepSimulation(
   stepBot(sim, dt, makeBotCtx(sim));
 }
 
-function cameraPivotBlocked(x: number, y: number, z: number): boolean {
-  for (const s of CAMERA_BLOCKERS) {
+function cameraPivotBlocked(sim: SimulationState, x: number, y: number, z: number): boolean {
+  for (const s of sim.map.cameraBlockers) {
     if (
       x > s.minX - 0.18 &&
       x < s.maxX + 0.18 &&
@@ -709,7 +708,7 @@ function updateCamera(sim: SimulationState, dt: number, snap: boolean): void {
   let shoulder = 0;
   for (const scale of [1, 0.65, 0.3, 0]) {
     const candidate = desiredShoulder * scale;
-    if (!cameraPivotBlocked(p.x + rx * candidate, pivotY, p.z + rz * candidate)) {
+    if (!cameraPivotBlocked(sim, p.x + rx * candidate, pivotY, p.z + rz * candidate)) {
       shoulder = candidate;
       break;
     }
@@ -727,7 +726,7 @@ function updateCamera(sim: SimulationState, dt: number, snap: boolean): void {
   const pivotZ = p.z + rz * shoulder;
 
   let nearest = rawDist;
-  for (const s of CAMERA_BLOCKERS) {
+  for (const s of sim.map.cameraBlockers) {
     const t = rayAABB(pivotX, pivotY, pivotZ, -dirX, -dirY, -dirZ, s, nearest);
     if (t < nearest) nearest = t;
   }
@@ -760,7 +759,7 @@ function updateCamera(sim: SimulationState, dt: number, snap: boolean): void {
       const vz = cz - qz;
       const len = Math.hypot(vx, vy, vz);
       if (len < 1e-4) continue;
-      for (const s of CAMERA_BLOCKERS) {
+      for (const s of sim.map.cameraBlockers) {
         const t = rayAABB(qx, pivotY, qz, vx / len, vy / len, vz / len, s, len);
         if (t >= len) continue;
         // Axial distance to the hit (lateral offsets do not change it), less the pad.
@@ -1001,7 +1000,7 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
     dz /= len;
 
     let bestT = weapon.range;
-    for (const s of SOLIDS) {
+    for (const s of sim.map.solids) {
       const t = rayAABB(aimX, aimY, aimZ, dx, dy, dz, s, bestT);
       if (t < bestT) bestT = t;
     }
@@ -1176,7 +1175,7 @@ function damagePlayer(sim: SimulationState, damage: number, fromX: number, fromZ
 /** Put the player back on their HQ pad with full approval, ammo and a short spawn shield. */
 function respawnPlayer(sim: SimulationState): void {
   const p = sim.player;
-  const spawn = SPAWNS[sim.team];
+  const spawn = sim.map.spawns[sim.team];
   p.dead = false;
   p.respawnTimer = 0;
   p.spawnProtect = 1.5;
@@ -1431,7 +1430,7 @@ function updateMeme(sim: SimulationState, input: SimulationInput, dt: number): v
     }
   }
 
-  // Sleepy Grenade: short lob, soft landing, 3 s Zzz cloud.
+  // Sleepy Grenade: short lob, soft landing, 3 s Zzz cloud. Lands on ramps and raised floors.
   const g = sim.grenade;
   if (g.flying) {
     g.fuse -= dt;
@@ -1439,8 +1438,9 @@ function updateMeme(sim: SimulationState, input: SimulationInput, dt: number): v
     g.x += g.vx * dt;
     g.y += g.vy * dt;
     g.z += g.vz * dt;
-    if (g.y <= 0.22 || g.fuse <= 0) {
-      g.y = 0.22;
+    const floorY = sim.map.supportHeightAt(g.x, g.z, g.y) + 0.22;
+    if (g.y <= floorY || g.fuse <= 0) {
+      g.y = Math.max(floorY, 0.22);
       g.flying = false;
       g.cloudTimer = SLEEPY_NAP_TIME;
       g.cloudX = g.x;
@@ -1484,7 +1484,11 @@ function updateMeme(sim: SimulationState, input: SimulationInput, dt: number): v
       cue(sim, "padSpawn", pad.x, pad.z);
       if (pad.item === "redacted-files") cue(sim, "crateStamp", pad.x, pad.z);
     }
-    if (p.heldItem === null && Math.hypot(p.x - pad.x, p.z - pad.z) <= PAD_PICKUP_RADIUS) {
+    if (
+      p.heldItem === null &&
+      Math.abs(p.y - pad.y) <= 1.6 &&
+      Math.hypot(p.x - pad.x, p.z - pad.z) <= PAD_PICKUP_RADIUS
+    ) {
       p.heldItem = pad.item;
       pad.item = null;
       pad.respawnTimer = PAD_RESPAWN_TIME;
@@ -1631,7 +1635,7 @@ function updateProjectiles(sim: SimulationState, dt: number): void {
         }
       }
       if (tBest > 0) {
-        for (const s of SOLIDS) {
+        for (const s of sim.map.solids) {
           const t = rayAABB(pr.x, pr.y, pr.z, dx, dy, dz, s, tBest);
           if (t < tBest) {
             tBest = t;
@@ -1798,17 +1802,18 @@ function explodeBarrel(sim: SimulationState, x: number, y: number, z: number): v
 
 function lungePlayer(sim: SimulationState, dx: number, dz: number): void {
   const p = sim.player;
+  const bounds = sim.map.bounds;
   if (Math.abs(dx) > 1e-6) {
-    let nx = clamp(p.x + dx, PLAY_BOUNDS.minX, PLAY_BOUNDS.maxX);
-    for (const s of SOLIDS) {
+    let nx = clamp(p.x + dx, bounds.minX, bounds.maxX);
+    for (const s of sim.map.solids) {
       if (s.maxY <= p.y + STEP_UP || s.minY >= p.y + PLAYER_HEIGHT_STAND - 0.04) continue;
       if (circleOverlapsBox(nx, p.z, PLAYER_RADIUS, s.minX, s.maxX, s.minZ, s.maxZ)) nx = p.x;
     }
     p.x = nx;
   }
   if (Math.abs(dz) > 1e-6) {
-    let nz = clamp(p.z + dz, PLAY_BOUNDS.minZ, PLAY_BOUNDS.maxZ);
-    for (const s of SOLIDS) {
+    let nz = clamp(p.z + dz, bounds.minZ, bounds.maxZ);
+    for (const s of sim.map.solids) {
       if (s.maxY <= p.y + STEP_UP || s.minY >= p.y + PLAYER_HEIGHT_STAND - 0.04) continue;
       if (circleOverlapsBox(p.x, nz, PLAYER_RADIUS, s.minX, s.maxX, s.minZ, s.maxZ)) nz = p.z;
     }
@@ -1965,16 +1970,18 @@ function updateSpecials(sim: SimulationState, input: SimulationInput, dt: number
   const p = sim.player;
   const def: SpecialDef = specialForPolitician(sim.politicianId);
 
-  // Town Hall power pad: the Pork Barrel Launcher replaces slot 1 until its 3 barrels are gone.
+  // Power weapon pad: the Pork Barrel Launcher replaces slot 1 until its 3 barrels are gone.
   const pad = sim.powerPad;
+  const powerPad = sim.map.powerPad;
   if (pad.active) {
     if (
       p.slot1Weapon === p.primaryWeapon &&
       p.meleeTimer <= 0 &&
-      Math.hypot(p.x - pad.x, p.z - pad.z) <= POWER_PAD.radius
+      Math.abs(p.y - pad.y) <= 1.5 &&
+      Math.hypot(p.x - pad.x, p.z - pad.z) <= powerPad.radius
     ) {
       pad.active = false;
-      pad.respawnTimer = POWER_PAD.respawn;
+      pad.respawnTimer = powerPad.respawn;
       p.savedPrimaryAmmo = p.ammo[0];
       p.savedPrimaryReserve = p.reserve[0];
       p.slot1Weapon = "porkbarrel";
@@ -2108,6 +2115,3 @@ export function playerClassLine(
   return `${politician.name} · ${classDef.name}`;
 }
 
-export function zoneDeckHeight(): number {
-  return DECK.y;
-}

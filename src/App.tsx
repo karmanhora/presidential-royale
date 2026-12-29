@@ -5,6 +5,8 @@ import {
   type ClassId,
 } from "./data/roster";
 import { applyAudioSettings, playSfx, unlockAudio } from "./game/audio/audio";
+import { mapOption } from "./game/maps/options";
+import type { GameMap, MapId } from "./game/maps/types";
 import type { PoliticianLoadout } from "./game/types";
 import {
   DEFAULT_MELEE,
@@ -25,6 +27,9 @@ const WIPE_MS = 470;
 // so the wipe covers the download.
 const loadArena = () => import("./ui/Arena");
 const Arena = lazy(() => loadArena().then((module) => ({ default: module.Arena })));
+// Map data (and the Capitol Hill GLB loader) also stays out of the entry chunk.
+const loadArenaMap = (id: MapId): Promise<GameMap> =>
+  import("./game/maps").then((module) => module.loadMap(id));
 
 export default function App() {
   const [politicianId, setPoliticianId] = useState<string>(DEFAULT_POLITICIAN_ID);
@@ -34,6 +39,10 @@ export default function App() {
   // Loadout choices: primary weapon (slot 1) and melee skin. Both are session-only like the class.
   const [primary, setPrimary] = useState<WeaponId>(DEFAULT_PRIMARY);
   const [melee, setMelee] = useState<MeleeSkinId>(DEFAULT_MELEE);
+  // Loadout map: Maple Heights (default) or Capitol Hill Plaza.
+  const [mapId, setMapId] = useState<MapId>("maple-heights");
+  const [activeMap, setActiveMap] = useState<GameMap | null>(null);
+  const [deployError, setDeployError] = useState<string | null>(null);
   const [screen, setScreen] = useState<Screen>("loadout");
   const [deploying, setDeploying] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -50,15 +59,17 @@ export default function App() {
     applyAudioSettings(settings.volume, settings.muted);
   }, [settings.volume, settings.muted]);
 
-  // Warm the arena chunk after the loadout screen settles, without blocking first paint.
+  // Warm the arena chunk and the selected map's GLBs after the loadout screen settles,
+  // without blocking first paint. Capitol Hill starts sooner because its GLBs are 4 MB.
   useEffect(() => {
     if (screen !== "loadout") return;
     const warm = () => {
       void loadArena();
+      void loadArenaMap(mapId).catch(() => undefined);
     };
-    const timer = window.setTimeout(warm, 900);
+    const timer = window.setTimeout(warm, mapId === "capitol-hill" ? 200 : 900);
     return () => window.clearTimeout(timer);
-  }, [screen]);
+  }, [screen, mapId]);
 
   useEffect(
     () => () => {
@@ -72,27 +83,56 @@ export default function App() {
     setClassId(getPolitician(id).defaultClass);
   }, []);
 
+  const handleSelectMap = useCallback((id: MapId) => {
+    setMapId(id);
+    setDeployError(null);
+    // Start fetching the map as soon as it is picked so Deploy does not wait.
+    void loadArenaMap(id).catch(() => undefined);
+  }, []);
+
   const handleDeploy = useCallback(() => {
     if (deploying) return;
     // The Deploy click is the user gesture that unlocks the single AudioContext.
     unlockAudio();
     playSfx("uiDeploy");
-    void loadArena();
     pausedRef.current = false;
+    setDeployError(null);
+    void loadArena();
+    const mapPromise = loadArenaMap(mapId);
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (reduced) {
-      setPaused(false);
-      setScreen("arena");
+      void mapPromise.then(
+        (loaded) => {
+          setActiveMap(loaded);
+          setPaused(false);
+          setScreen("arena");
+        },
+        () => {
+          setDeployError("Could not load the map. Check your connection and press Deploy again.");
+        },
+      );
       return;
     }
     setDeploying(true);
-    wipeTimer.current = window.setTimeout(() => {
-      wipeTimer.current = null;
-      setDeploying(false);
-      setPaused(false);
-      setScreen("arena");
-    }, WIPE_MS);
-  }, [deploying]);
+    const started = performance.now();
+    // Keep the wipe up until the map (GLB fetch and parse) and the arena chunk are ready.
+    void mapPromise.then(
+      (loaded) => {
+        const wait = Math.max(0, WIPE_MS - (performance.now() - started));
+        wipeTimer.current = window.setTimeout(() => {
+          wipeTimer.current = null;
+          setActiveMap(loaded);
+          setDeploying(false);
+          setPaused(false);
+          setScreen("arena");
+        }, wait);
+      },
+      () => {
+        setDeploying(false);
+        setDeployError("Could not load the map. Check your connection and press Deploy again.");
+      },
+    );
+  }, [deploying, mapId]);
 
   const handlePauseRequest = useCallback(() => {
     if (pausedRef.current) return;
@@ -113,9 +153,10 @@ export default function App() {
   }, []);
 
   const loadout: PoliticianLoadout = useMemo(
-    () => ({ politician: getPolitician(politicianId), classId, primary, melee }),
-    [politicianId, classId, primary, melee],
+    () => ({ politician: getPolitician(politicianId), classId, primary, melee, mapId }),
+    [politicianId, classId, primary, melee, mapId],
   );
+  const selectedMap = mapOption(mapId);
 
   return (
     <div className="app">
@@ -125,12 +166,15 @@ export default function App() {
           classId={classId}
           primary={primary}
           melee={melee}
+          mapId={mapId}
           onSelectPolitician={handleSelectPolitician}
           onSelectClass={setClassId}
           onSelectPrimary={setPrimary}
           onSelectMelee={setMelee}
+          onSelectMap={handleSelectMap}
           onDeploy={handleDeploy}
           deploying={deploying}
+          deployError={deployError}
         />
       ) : (
         <Suspense
@@ -142,25 +186,33 @@ export default function App() {
             >
               <div className="deploy-wipe-inner">
                 <p className="deploy-wipe-kicker">PRESIDENTIAL ROYALE</p>
-                <p className="deploy-wipe-title">Maple Heights</p>
+                <p className="deploy-wipe-title">{selectedMap.name}</p>
               </div>
             </div>
           }
         >
-          <Arena
-            loadout={loadout}
-            settings={settings}
-            paused={paused}
-            onPauseRequest={handlePauseRequest}
-          />
-          <PauseMenu
-            open={paused}
-            team={loadout.politician.team}
-            settings={settings}
-            onResume={handleResume}
-            onQuit={handleQuit}
-            onSettingsChange={setSettings}
-          />
+          {activeMap && (
+            <>
+              <Arena
+                loadout={loadout}
+                map={activeMap}
+                settings={settings}
+                paused={paused}
+                onPauseRequest={handlePauseRequest}
+              />
+              <PauseMenu
+                open={paused}
+                team={loadout.politician.team}
+                mapName={activeMap.name}
+                howtoIntro={selectedMap.howtoIntro}
+                padNames={selectedMap.padNames}
+                settings={settings}
+                onResume={handleResume}
+                onQuit={handleQuit}
+                onSettingsChange={setSettings}
+              />
+            </>
+          )}
         </Suspense>
       )}
     </div>
