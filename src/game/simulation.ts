@@ -187,6 +187,7 @@ export function createSimulation(
     tauntTimer: 0,
     redactedTimer: 0,
     shieldTimer: 0,
+    shieldFlash: 0,
     laserTimer: 0,
     filibusterTimer: 0,
     micFlash: 0,
@@ -1138,12 +1139,19 @@ function registerKnockout(sim: SimulationState, team: Team, line: string): void 
 }
 
 /**
- * Run 2.0: the bot's rifle round hit the player. Approval drops, the HUD shows where the shot
+ * Run 2.0: the bot's rifle round hit the player. A raised Fact-Check Shield absorbs the hit (the
+ * bubble flashes and the TRUE ding rings). Otherwise Approval drops, the HUD shows where the shot
  * came from, a hit sound plays, and at 0 the player is knocked out for RESPAWN_TIME seconds.
  */
 function damagePlayer(sim: SimulationState, damage: number, fromX: number, fromZ: number): void {
   const p = sim.player;
   if (p.dead || sim.matchOver || p.spawnProtect > 0) return;
+  // Fact-Check Shield: every hit is absorbed while the bubble is up. No HP loss, no hurt cue.
+  if (p.shieldTimer > 0) {
+    p.shieldFlash = ITEM_TIMERS.shieldFlash;
+    cue(sim, "shieldOn");
+    return;
+  }
   p.hp -= damage;
   const dx = fromX - p.x;
   const dz = fromZ - p.z;
@@ -1222,6 +1230,7 @@ function respawnPlayer(sim: SimulationState): void {
   p.tauntTimer = 0;
   p.redactedTimer = 0;
   p.shieldTimer = 0;
+  p.shieldFlash = 0;
   p.laserTimer = 0;
   p.filibusterTimer = 0;
   p.micFlash = 0;
@@ -1409,7 +1418,11 @@ function updateMeme(sim: SimulationState, input: SimulationInput, dt: number): v
     p.redactedTimer = Math.max(0, p.redactedTimer - dt);
     if (p.redactedTimer === 0) cue(sim, "redactedOff");
   }
-  if (p.shieldTimer > 0) p.shieldTimer = Math.max(0, p.shieldTimer - dt);
+  if (p.shieldTimer > 0) {
+    p.shieldTimer = Math.max(0, p.shieldTimer - dt);
+    if (p.shieldTimer === 0) p.shieldFlash = 0;
+  }
+  if (p.shieldFlash > 0) p.shieldFlash = Math.max(0, p.shieldFlash - dt);
   if (p.laserTimer > 0) p.laserTimer = Math.max(0, p.laserTimer - dt);
   if (p.micFlash > 0) p.micFlash = Math.max(0, p.micFlash - dt);
 
@@ -1554,6 +1567,7 @@ function updateMeme(sim: SimulationState, input: SimulationInput, dt: number): v
       }
       case "fact-check-shield":
         p.shieldTimer = ITEM_TIMERS.shield;
+        p.shieldFlash = 0;
         cue(sim, "shieldOn");
         break;
       case "filibuster-beam":

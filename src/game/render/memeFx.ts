@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { Team } from "../../data/roster";
-import { MEME_ITEMS, type MemeItemId } from "../meme";
+import { ITEM_TIMERS, MEME_ITEMS, type MemeItemId } from "../meme";
 import { clamp } from "../math";
 import type { SimulationState } from "../types";
 
@@ -799,16 +799,18 @@ export class MemeWorldFx {
       const fadeIn = clamp(elapsed / 0.12, 0, 1);
       const fadeOut = clamp(p.shieldTimer / 0.35, 0, 1);
       const fade = fadeIn * fadeOut;
-      const scale = 0.62 + 0.38 * clamp(elapsed / 0.16, 0, 1);
+      // A blocked hit pulses the bubble and its rim for a few frames.
+      const flash = clamp(p.shieldFlash / ITEM_TIMERS.shieldFlash, 0, 1);
+      const scale = (0.62 + 0.38 * clamp(elapsed / 0.16, 0, 1)) * (1 + 0.05 * flash);
       this.shieldMesh.visible = true;
       this.shieldMesh.position.set(px, py + 1.0, pz);
       this.shieldMesh.scale.setScalar(scale);
-      this.shieldMat.opacity = 0.19 * fade;
+      this.shieldMat.opacity = (0.19 + 0.24 * flash) * fade;
       this.shieldRim.visible = true;
       this.shieldRim.position.set(px, py + 1.0, pz);
       this.shieldRim.scale.setScalar(scale);
       this.shieldRim.rotation.y = elapsed * 0.6;
-      this.shieldRimMat.opacity = 0.13 * fade;
+      this.shieldRimMat.opacity = (0.13 + 0.5 * flash) * fade;
 
       const fx = -Math.sin(yaw);
       const fz = -Math.cos(yaw);

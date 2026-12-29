@@ -173,6 +173,8 @@ export interface PlayerState {
   tauntTimer: number;
   redactedTimer: number;
   shieldTimer: number;
+  /** Seconds left on the Fact-Check Shield's blocked-hit flash. */
+  shieldFlash: number;
   laserTimer: number;
   filibusterTimer: number;
   micFlash: number;

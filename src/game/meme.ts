@@ -45,7 +45,7 @@ export const MEME_ITEMS: Record<MemeItemId, MemeItemDef> = {
   "fact-check-shield": {
     id: "fact-check-shield",
     name: "Fact-Check Shield",
-    cue: "F · 3s bubble",
+    cue: "F · 3s shield",
     duration: 3,
   },
   "filibuster-beam": {
@@ -126,6 +126,8 @@ export const TAUNT_NAMES: Record<1 | 2 | 3 | 4, string> = {
 export const ITEM_TIMERS = {
   redacted: 4,
   shield: 3,
+  /** Seconds the shield bubble flashes after it absorbs a hit (presentation only). */
+  shieldFlash: 0.22,
   laser: 5,
   filibuster: 2,
   micFlash: 0.7,

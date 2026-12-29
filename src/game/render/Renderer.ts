@@ -315,7 +315,7 @@ function createOperativeView(): PlayerState {
     fireStreak: 0, opinion: 0, specialTimer: 0, specialLoop: 0, specialSerial: 0,
     fireCooldown: 0, muzzleKick: 0, reloading: false, reloadTimer: 0, reloadOutSent: false, reloadInSent: false,
     swapToSlot: null, swapTimer: 0, abilityTimer: 0, cameraDist: 6,
-    heldItem: null, taunt: 0, tauntTimer: 0, redactedTimer: 0, shieldTimer: 0, laserTimer: 0, filibusterTimer: 0, micFlash: 0,
+    heldItem: null, taunt: 0, tauntTimer: 0, redactedTimer: 0, shieldTimer: 0, shieldFlash: 0, laserTimer: 0, filibusterTimer: 0, micFlash: 0,
     dead: false, respawnTimer: 0, spawnProtect: 0, hurtTimer: 0, hurtDirX: 0, hurtDirZ: 0,
   };
 }
