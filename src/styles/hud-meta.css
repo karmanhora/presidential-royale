@@ -540,3 +540,20 @@
   .emote-slot { min-height: 14%; padding: 3px 3px 3px; }
   .emote-slot-meta { font-size: 6.5px; }
 }
+
+/* Equipped banner: a small campaign sticker in front of the knockout feed lines the player scored. */
+.feed-line .feed-flair {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 0 4px 1px;
+  border: 1.5px solid var(--ink, #231a2e);
+  background: var(--gold, #e7b94c);
+  color: var(--ink, #231a2e);
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  line-height: 1.35;
+  text-transform: uppercase;
+  white-space: nowrap;
+  transform: translateY(-1px) rotate(-2deg);
+}

@@ -12,6 +12,8 @@ import {
   subscribeHud,
   type HudSnapshot,
 } from "../state/hudStore";
+import { bannerFlair } from "../data/shop";
+import { useProfile } from "../state/profile";
 import { EmoteWheel, LevelUpOverlay, MatchPayout } from "./MetaHud";
 
 interface HudProps {
@@ -335,6 +337,9 @@ function KnockoutBanner({ hud }: { hud: HudSnapshot }) {
 
 export function Hud({ onPlayAgain }: HudProps) {
   const hud = useSyncExternalStore(subscribeHud, getHudSnapshot);
+  // The equipped nameplate banner also flairs the knockout feed lines the player scores.
+  const profile = useProfile();
+  const feedFlair = bannerFlair(profile.equipped.banner);
   const hpRatio = Math.max(0, Math.min(1, hud.hp / hud.maxHp));
   const partyLetter = hud.team === "red" ? "R" : "D";
   const win = hud.winner === hud.team;
@@ -395,7 +400,12 @@ export function Hud({ onPlayAgain }: HudProps) {
               <span className={`feed-badge feed-badge--${entry.team}`} aria-hidden="true">
                 {entry.team === "red" ? "R" : "D"}
               </span>
-              <span className="feed-line">{entry.line}</span>
+              <span className="feed-line">
+                {feedFlair && entry.id > 0 && entry.team === hud.team && (
+                  <span className="feed-flair">{feedFlair}</span>
+                )}
+                {entry.line}
+              </span>
             </div>
           ))}
         </aside>

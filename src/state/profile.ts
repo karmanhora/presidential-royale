@@ -4,7 +4,6 @@ import {
   dayKey,
   dailyRotation,
   levelFromXp,
-  nextTitleAt,
   passTierFromXp,
   PASS_TRACK,
   type PayoutInput,
@@ -357,19 +356,7 @@ export function recordMatch(input: PayoutInput, now = new Date()): MatchSummary 
     wins: state.wins + (input.won ? 1 : 0),
     lifetime: { cash: state.lifetime.cash + payout.cash, xp: state.lifetime.xp + payout.xp },
   });
-  emit();
   return summary;
-}
-
-/** Text for the level-up banner: "LEVEL UP — Staffer". */
-export function levelUpLabel(level: number, title: string): string {
-  void level;
-  return `LEVEL UP — ${title}`;
-}
-
-export function nextTitleHint(level: number): string {
-  const next = nextTitleAt(level);
-  return next ? `Next title: ${next.title} at level ${next.level}` : "Top of the ticket";
 }
 
 // ---------------------------------------------------------------------------

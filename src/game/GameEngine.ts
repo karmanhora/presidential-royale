@@ -283,6 +283,8 @@ export class GameEngine {
   setPaused(paused: boolean): void {
     if (this.paused === paused) return;
     this.paused = paused;
+    // Pausing (Esc while the wheel is open, window blur) must also shut the emote wheel.
+    if (paused) this.closeEmoteWheel();
     this.input.setEnabled(!paused);
     this.accumulator = 0;
     this.hudAccumulator = HUD_INTERVAL;
@@ -319,6 +321,8 @@ export class GameEngine {
   private onPointerLockChange = (): void => {
     const locked = document.pointerLockElement === this.canvas;
     this.input.onPointerLockChange(locked);
+    // Losing the pointer lock (Esc, tab switch, match end) closes the emote wheel with it.
+    if (!locked) this.closeEmoteWheel();
     if (locked) {
       this.hadLock = true;
       this.callbacks.onLockChange(true);
@@ -438,8 +442,7 @@ export class GameEngine {
     if (this.sim.matchOver && !this.wasMatchOver) {
       this.wasMatchOver = true;
       this.settleMatch();
-      if (this.input.isWheelOpen()) this.input.setWheelOpen(false);
-      resetEmoteWheel();
+      this.closeEmoteWheel();
       if (this.emoteMusicSerial !== -1) {
         stopEmoteMusic();
         this.emoteMusicSerial = -1;
@@ -471,6 +474,12 @@ export class GameEngine {
     }
   };
 
+  /** Close the emote wheel in both owners (input and the HUD store) and drop any pending pick. */
+  private closeEmoteWheel(): void {
+    if (this.input.isWheelOpen()) this.input.setWheelOpen(false);
+    resetEmoteWheel();
+  }
+
   /**
    * Emote wheel (T). The wheel state lives in the emoteWheel store so the HUD can draw it every
    * frame; picks are owned emotes only (locked wedges buzz), then queued for the next sim step.
@@ -480,8 +489,7 @@ export class GameEngine {
     if (input.consumeWheelToggle()) {
       const wantOpen = !input.isWheelOpen();
       if (wantOpen && (this.sim.matchOver || this.sim.player.dead)) {
-        input.setWheelOpen(false);
-        resetEmoteWheel();
+        this.closeEmoteWheel();
       } else {
         input.setWheelOpen(wantOpen);
         if (wantOpen) {
@@ -521,8 +529,7 @@ export class GameEngine {
     if (pickedSlot !== null || pick.click) {
       const slot = pickedSlot ?? getEmoteWheel().highlight;
       const def = emoteBySlot(slot);
-      input.setWheelOpen(false);
-      resetEmoteWheel();
+      this.closeEmoteWheel();
       if (def) {
         if (ownsItem(getProfile(), def.id)) {
           this.queuedEmote = def.id;
@@ -533,8 +540,7 @@ export class GameEngine {
         }
       }
     } else if (pick.close) {
-      input.setWheelOpen(false);
-      resetEmoteWheel();
+      this.closeEmoteWheel();
     }
   }
 
@@ -561,8 +567,7 @@ export class GameEngine {
       stopEmoteMusic();
       this.emoteMusicSerial = -1;
     }
-    if (this.input.isWheelOpen()) this.input.setWheelOpen(false);
-    resetEmoteWheel();
+    this.closeEmoteWheel();
     this.sim = createSimulation(this.loadout, this.sim.baseFov, this.map);
     this.sim.aimFromEye = this.renderer.isFirstPerson();
     this.wasMatchOver = false;

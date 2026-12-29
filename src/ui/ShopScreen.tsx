@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   SHOP_CATEGORIES,
+  SHOP_SECTIONS,
   SHOP_ITEMS,
   bannerDataUrl,
   itemsInCategory,
@@ -357,10 +358,10 @@ export function ShopScreen({ politicianName, candidateKey }: ShopScreenProps) {
       </header>
 
       <nav className="shop-nav" aria-label="Shop categories">
-        {SHOP_CATEGORIES.map((cat, index) => (
-          <a key={cat.id} href={`#shop-${cat.id}`} onClick={() => playSfx("uiHover")}>
+        {SHOP_SECTIONS.map((section, index) => (
+          <a key={section.id} href={`#shop-${section.id}`} onClick={() => playSfx("uiHover")}>
             <span className="shop-nav-no">{String(index + 1).padStart(2, "0")}</span>
-            {cat.label}
+            {section.label}
           </a>
         ))}
       </nav>

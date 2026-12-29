@@ -5,7 +5,7 @@ import type {
   TiePattern,
   WeaponSkinDef,
 } from "../game/cosmetics/cosmetics";
-import { EMOTES, emoteById, type EmoteDef, type EmoteId } from "./emotes";
+import { EMOTES, emoteById, type EmoteDef } from "./emotes";
 import type { Rarity } from "./rarity";
 import { rarityFromName } from "./rarity";
 
@@ -25,6 +25,14 @@ export const SHOP_CATEGORIES: readonly CategoryDef[] = [
   { id: "suits", label: "Suits", kicker: "Wardrobe · team trim stays" },
   { id: "ties", label: "Ties", kicker: "Pattern on the centre line" },
   { id: "banners", label: "Banners", kicker: "Nameplate · KO feed flair" },
+];
+
+/** Category jump chips on the store nav: one per section heading, in page order. */
+export const SHOP_SECTIONS: readonly { id: ShopCategory; label: string }[] = [
+  { id: "emotes", label: "Emotes" },
+  { id: "weapon-skins", label: "Weapon Skins" },
+  { id: "suits", label: "Suits & Ties" },
+  { id: "banners", label: "Banners" },
 ];
 
 export interface BannerDef {
@@ -63,6 +71,8 @@ export interface ShopItem {
   tie?: TiePattern;
   /** Banner items. */
   banner?: BannerDef;
+  /** Short KO feed flair tag for banner items (shown on knockout feed lines the wearer scores). */
+  flair?: string;
   /** Campaign Trail Pass premium preview only; never purchasable. */
   premiumOnly?: boolean;
 }
@@ -187,13 +197,14 @@ const BANNER_ITEMS: Array<{
   price: number;
   rarity: Rarity;
   blurb: string;
+  flair: string;
 }> = [
-  { id: "banner-ballot-paper", name: "Ballot Paper", price: 250, rarity: "common", blurb: "Hanging-chad chic, printed on real paper stock." },
-  { id: "banner-breaking-news", name: "Breaking News", price: 350, rarity: "common", blurb: "A lower-third ticker that follows you around." },
-  { id: "banner-rally-poster", name: "Rally Poster", price: 450, rarity: "rare", blurb: "Plum and cream, with a sunburst for the faithful." },
-  { id: "banner-redacted-file", name: "Redacted File", price: 500, rarity: "rare", blurb: "Black bars where the scandals would be." },
-  { id: "banner-confetti-burst", name: "Confetti Burst", price: 550, rarity: "rare", blurb: "A rally's worth of confetti on one plate." },
-  { id: "banner-marble-plaque", name: "Marble Plaque", price: 750, rarity: "legendary", blurb: "Carved by the finest lobbyists in marble." },
+  { id: "banner-ballot-paper", name: "Ballot Paper", price: 250, rarity: "common", blurb: "Hanging-chad chic, printed on real paper stock.", flair: "POLLED" },
+  { id: "banner-breaking-news", name: "Breaking News", price: 350, rarity: "common", blurb: "A lower-third ticker that follows you around.", flair: "BREAKING" },
+  { id: "banner-rally-poster", name: "Rally Poster", price: 450, rarity: "rare", blurb: "Plum and cream, with a sunburst for the faithful.", flair: "RALLY!" },
+  { id: "banner-redacted-file", name: "Redacted File", price: 500, rarity: "rare", blurb: "Black bars where the scandals would be.", flair: "REDACTED" },
+  { id: "banner-confetti-burst", name: "Confetti Burst", price: 550, rarity: "rare", blurb: "A rally's worth of confetti on one plate.", flair: "CONFETTI" },
+  { id: "banner-marble-plaque", name: "Marble Plaque", price: 750, rarity: "legendary", blurb: "Carved by the finest lobbyists in marble.", flair: "ON RECORD" },
 ];
 for (const b of BANNER_ITEMS) {
   items.push({
@@ -205,6 +216,7 @@ for (const b of BANNER_ITEMS) {
     blurb: b.blurb,
     note: "Nameplate banner · KO feed flair",
     banner: BANNERS[b.id],
+    flair: b.flair,
   });
 }
 
@@ -289,10 +301,10 @@ export function tieBaseFor(suit: SuitDef | null, team: "red" | "blue"): string |
   return suit?.tieBase?.[team] ?? null;
 }
 
-export function emoteItem(id: EmoteId): ShopItem {
-  const item = ITEM_BY_ID.get(id);
-  if (!item) throw new Error(`Missing emote item ${id}`);
-  return item;
+/** KO feed flair tag for the equipped banner item, or null when no banner is equipped. */
+export function bannerFlair(itemId: string | null | undefined): string | null {
+  if (!itemId) return null;
+  return shopItem(itemId)?.flair ?? null;
 }
 
 export { emoteById };

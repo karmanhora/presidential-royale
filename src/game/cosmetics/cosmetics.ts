@@ -281,5 +281,3 @@ export function applyTie(
     );
   });
 }
-
-export const _glsl = { COMMON, WEAPON, SUIT, TIE };

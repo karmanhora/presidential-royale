@@ -4,10 +4,6 @@
  * all agree on one set of numbers.
  */
 
-export const CURRENCY_NAME = "Campaign Cash";
-export const PREMIUM_NAME = "Donor Dollars";
-export const XP_NAME = "XP";
-
 /** Earn table (Campaign Cash / XP). Every match is settled once, when it ends. */
 export const EARN = {
   matchComplete: { cash: 100, xp: 200 },
@@ -272,7 +268,9 @@ export interface PassProgress {
 export function passProgress(passXp: number): PassProgress {
   const total = Math.max(0, Math.floor(Number.isFinite(passXp) ? passXp : 0));
   const tier = passTierFromXp(total);
-  const complete = total >= PASS_TIERS * PASS_XP_PER_TIER;
+  // Stop 30 is reached at 29,000 XP (tier n starts at (n - 1) * 1000), so reaching tier 30 also
+  // completes the Road to 270: the claim gate and the 270 EV total share one threshold.
+  const complete = tier >= PASS_TIERS;
   return {
     tier,
     into: complete ? PASS_XP_PER_TIER : total % PASS_XP_PER_TIER,
@@ -280,19 +278,6 @@ export function passProgress(passXp: number): PassProgress {
     complete,
     ev: complete ? PASS_EV_TOTAL : Math.min(PASS_EV_TOTAL, (tier - 1) * PASS_EV_PER_TIER + Math.floor(((total % PASS_XP_PER_TIER) / PASS_XP_PER_TIER) * PASS_EV_PER_TIER)),
   };
-}
-
-export function freeRewardLabel(reward: PassReward): string {
-  switch (reward.kind) {
-    case "cash":
-      return `${reward.amount} CC`;
-    case "dd":
-      return `${reward.amount} DD`;
-    case "item":
-      return reward.itemId;
-    case "preview":
-      return reward.label;
-  }
 }
 
 // ---------------------------------------------------------------------------

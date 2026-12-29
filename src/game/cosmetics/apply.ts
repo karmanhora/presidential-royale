@@ -91,9 +91,3 @@ export function resolveAppliedCosmetics(
     bannerId: equipped.banner,
   };
 }
-
-/** Small helper for tests and debug output: is any cosmetic equipped? */
-export function hasCosmetics(cosmetics: AppliedCosmetics | null | undefined): boolean {
-  if (!cosmetics) return false;
-  return Boolean(cosmetics.weaponSkin || cosmetics.suit || cosmetics.tie || cosmetics.tieBase || cosmetics.bannerId);
-}

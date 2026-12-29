@@ -2438,14 +2438,16 @@
   .tie-strip { grid-template-columns: 1fr; }
   .banner-row { flex-wrap: wrap; }
   .banner-row .item-preview--banners { flex: 1 1 100%; width: 100%; }
-  .pass-column-tag--premium b { display: none; }
+  .pass-column-tag { font-size: 8px; letter-spacing: 0.08em; }
   .pass-columns, .pass-stop { grid-template-columns: 66px minmax(84px, 0.8fr) minmax(0, 1.2fr) minmax(0, 1.2fr); gap: 5px; padding-left: 6px; padding-right: 6px; }
   .stop-shield { width: 38px; height: 34px; }
   .stop-shield strong { font-size: 14px; }
   .stop-city { font-size: 13px; }
   .pass-reward-name { font-size: 10.5px; }
   .pass-reward-icon { width: 18px; height: 18px; }
-  .premium-lock { display: none; }
+  /* Keep the premium lock mark and its SOON tag at 800×450: the cell still has room for both. */
+  .premium-lock { font-size: 8px; padding: 0 3px; gap: 3px; }
+  .premium-lock svg { width: 10px; height: 12px; }
   .modal-card { padding: 16px 16px 14px; }
   .receipt-title { font-size: 22px; }
   .receipt-stamp { top: 74px; font-size: 26px; right: 14px; }
