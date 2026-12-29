@@ -3,6 +3,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { CANOPY_COLUMNS, CANOPY_HEIGHT, DECK, RAMPS, ZONES, type DistrictZone } from "../map";
 import { SIGN_ATLAS_COLS, SIGN_ATLAS_ROWS, type ArenaTextureKey } from "./arenaTextures";
 import { SUN_AZIMUTH } from "./sun";
+import { MAPLE_BUSHES, MAPLE_LAMPS, MAPLE_TOWN_HALL_HEDGES, MAPLE_TREES, MAPLE_YARD_SIGNS } from "../maps/mapleDecor";
 
 type ColorInput = THREE.ColorRepresentation;
 type Bucket = THREE.BufferGeometry[];
@@ -1176,7 +1177,7 @@ function buildLibrary(): void {
     box("glow", 0.13, 0.19, 0.13, cx + side * 1.5, 3.16, 7.8, "#ffd28c");
   }
   // Low hedges along the front corners.
-  for (const x of [-24.4, -15.6]) {
+  for (const [x] of MAPLE_TOWN_HALL_HEDGES) {
     box("opaque", 2.6, 0.52, 0.78, x, 0.42, 7.5, C.hedge);
     for (const dx of [-0.8, 0, 0.8]) {
       const g = new THREE.IcosahedronGeometry(0.56, 1);
@@ -1757,33 +1758,8 @@ function redactedCrate(x: number, z: number, ry: number): void {
 }
 
 function buildProps(): void {
-  // Yard signs across lawns and HQ greens (fictional parody slogans only).
-  const signs: Array<[number, number, number, number]> = [
-    [2, -12.6, 9.2, 0],
-    [3, -8.1, 9.6, 0],
-    [0, 8.2, 9.2, 0],
-    [1, 12.9, 9.6, 0],
-    [1, -9.3, 7.0, 0],
-    [0, 9.5, 6.9, 0],
-    [3, -36.6, 10.1, 0],
-    [2, -45.8, 15.0, 0],
-    [0, 36.0, 10.1, 0],
-    [1, 45.4, 15.1, 0],
-    [1, 13.4, -14.3, Math.PI],
-    [2, -13.4, -14.3, Math.PI],
-    [4, -7.6, 8.3, 0],
-    [4, 7.6, 8.3, 0],
-    [14, -33.0, 10.4, 0],
-    [14, 33.0, 10.4, 0],
-    // Meme-format signs (original text only).
-    [18, -2.9, 9.0, 0],
-    [17, 26.6, 15.5, 0],
-    [16, -22.8, 15.5, 0],
-    [17, -30.6, 14.3, 0],
-    [16, 30.6, 14.3, 0],
-    [18, 7.4, -14.6, Math.PI],
-  ];
-  for (const [cell, x, z, ry] of signs) yardSign(cell, x, z, ry);
+  // Yard signs across lawns and HQ greens (fictional parody slogans only; shared with pickupSpawns).
+  for (const [cell, x, z, ry] of MAPLE_YARD_SIGNS) yardSign(cell, x, z, ry);
 
   // Meme set dressing: debate table at Town Hall, redacted files crate at the Library.
   debateTable(-5.1, 7.25, 0.14);
@@ -2056,66 +2032,18 @@ function buildPerimeter(): void {
     }
   }
 
-  // Trees around the perimeter and in the gaps between houses.
-  const trees: Array<[number, number, number, "pine" | "round"]> = [
-    [-47, -28.5, 7.2, "pine"],
-    [-42, 28.7, 6.4, "round"],
-    [-20.5, -29.1, 7.8, "pine"],
-    [-15.5, 29.2, 6.8, "pine"],
-    [-1.5, -29.4, 7.0, "round"],
-    [1.5, 29.3, 7.6, "pine"],
-    [15.5, -29.2, 6.9, "round"],
-    [20.5, 29.0, 7.5, "pine"],
-    [42, -28.6, 6.4, "round"],
-    [47, 28.7, 7.3, "pine"],
-    [-49.2, -14, 7.0, "pine"],
-    [-49.3, 15, 6.2, "round"],
-    [49.2, -15, 6.8, "pine"],
-    [49.2, 14, 7.2, "pine"],
-    [-49.2, 25.5, 6.6, "pine"],
-    [49.2, -25.5, 7.0, "round"],
-    [-44.2, -26.6, 6.2, "round"],
-    [43.8, 26.6, 6.6, "round"],
-  ];
-  trees.forEach(([x, z, h, type], i) => {
+  // Trees around the perimeter and in the gaps between houses (shared with pickupSpawns).
+  MAPLE_TREES.forEach(([x, z, h, type], i) => {
     contactShadow(x, z, h * 0.66, h * 0.66);
     if (type === "pine") treePine(x, z, h, i * 1.7 + 0.4);
     else treeRound(x, z, h, i * 1.3 + 0.8);
   });
 
-  // Street lamps along the lanes.
-  const lampPositions: Array<[number, number]> = [
-    [-25, -4.9],
-    [-9, 4.9],
-    [9, -4.9],
-    [25, 4.9],
-    [-34, -14.7],
-    [-14, -23.1],
-    [14, -14.8],
-    [34, -23.1],
-    [-10, 23.1],
-    [10, 14.9],
-    [34, 14.9],
-    [40, -23.1],
-  ];
-  for (const [x, z] of lampPositions) streetLamp(x, z);
+  // Street lamps along the lanes (shared with pickupSpawns).
+  for (const [x, z] of MAPLE_LAMPS) streetLamp(x, z);
 
-  // Bushes near the town hall and houses.
-  const bushes: Array<[number, number, number]> = [
-    [-9.5, 7.6, 1.0],
-    [9.5, 7.6, 1.0],
-    [-9.8, -7.5, 0.9],
-    [9.8, -7.5, 0.9],
-    [-29.5, 21.8, 1.15],
-    [29.5, 21.8, 1.15],
-    [-29.5, -22.1, 1.05],
-    [29.5, -22.1, 1.05],
-    [-4.2, -29.4, 1.1],
-    [4.2, -29.4, 1.1],
-    [-41.5, -29.0, 1.0],
-    [41.5, -29.0, 1.0],
-  ];
-  for (const [x, z, s] of bushes) {
+  // Bushes near the town hall and houses (shared with pickupSpawns).
+  for (const [x, z, s] of MAPLE_BUSHES) {
     contactShadow(x, z, 2.1 * s, 1.7 * s);
     const g = new THREE.IcosahedronGeometry(0.62 * s, 1);
     g.scale(1.3, 0.8, 0.95);

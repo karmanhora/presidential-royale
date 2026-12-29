@@ -37,6 +37,7 @@ import {
 } from "../state/emoteWheel";
 import { pushLevelUp } from "../state/levelUp";
 import type { GameMap } from "./maps/types";
+import { getPickupPool } from "./pickupSpawns";
 import type { BannerKind, MemeItemId, TauntId } from "./meme";
 import type { BotEquipped, BotMode, BotState, FeedEntry, SimulationInput } from "./types";
 import { specialForPolitician } from "./specials";
@@ -715,6 +716,8 @@ export class GameEngine {
     this.sim.playerFlair = bannerFlair(getProfile().equipped.banner);
     this.sim.aimFromEye = this.renderer.isFirstPerson();
     this.renderer.syncBots(this.sim);
+    // Run 2.10: the new match has fresh random pickup kinds and spots, so rebuild their visuals.
+    this.renderer.syncPickups(this.sim);
     this.wasMatchOver = false;
     this.accumulator = 0;
     this.hudAccumulator = HUD_INTERVAL;
@@ -920,9 +923,14 @@ export class GameEngine {
     };
   }
 
-  /** QA hook: live pickup visuals (GLB ready, spin/bob, glow pulse) and the pickup GLB load log. */
+  /** QA hook: live pickup visuals (GLB ready, spin/bob, glow pulse), random spawn layout and the pickup GLB load log. */
   debugPickupProbe() {
-    return { models: pickupLoadLog.map((r) => ({ ...r })), ...this.renderer.getPickupProbe() };
+    return {
+      models: pickupLoadLog.map((r) => ({ ...r })),
+      poolSize: getPickupPool(this.map).length,
+      spawns: this.sim.pickups.map((pk) => ({ id: pk.id, kind: pk.kind, x: pk.x, y: pk.y, z: pk.z, active: pk.active })),
+      ...this.renderer.getPickupProbe(),
+    };
   }
 
   /** QA hook: apply damage to the player (checks that damage never cancels an emote). */

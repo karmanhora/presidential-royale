@@ -134,8 +134,10 @@ export interface GameMap {
   spawnSafeZones: Record<Team, DistrictZone>;
   zones: readonly DistrictZone[];
   pads: readonly MapPadSpot[];
-  /** Health, shield, ammo and Campaign Cash pickup spots (Run 2.8); respawn timers run in the sim. */
+  /** Health, shield, ammo and Campaign Cash pickup seeds (Run 2.8); since Run 2.10 they are pool candidates and the fallback layout. */
   pickups: readonly MapPickupSpot[];
+  /** Visual-only set dressing (not solids) that random pickup spots keep clear of (Run 2.10). */
+  pickupDecor?: readonly { x: number; z: number; r: number }[];
   powerPad: MapPowerPad;
   rampHeightAt(x: number, z: number): number | null;
   supportHeightAt(x: number, z: number, feetY: number): number;

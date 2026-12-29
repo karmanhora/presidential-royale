@@ -44,6 +44,7 @@ import {
 } from "./math";
 import { OPINION, SPECIAL_TUNING, specialForPolitician, type SpecialDef } from "./specials";
 import { CTF, PICKUPS, botNeedsPickup, type PickupKind } from "./pickups";
+import { relocatePickup, rollPickupSpawns } from "./pickupSpawns";
 import type { PickupToastKind } from "./types";
 import { cameraPivotBlocked, resolveCameraCollision } from "./camera";
 import type {
@@ -309,7 +310,8 @@ export function createSimulation(
     matchTimer: MATCH_START_SECONDS,
     map,
     mode,
-    pickups: map.pickups.map((spot, index) => ({
+    // Run 2.10: every match rolls a fresh random layout of the eight pickups from the open-ground pool.
+    pickups: rollPickupSpawns(map).map((spot, index) => ({
       id: index,
       kind: spot.kind,
       x: spot.x,
@@ -1925,6 +1927,8 @@ function updatePickups(sim: SimulationState, dt: number): void {
     if (!pk.active) {
       pk.respawnTimer -= dt;
       if (pk.respawnTimer <= 0) {
+        // Run 2.10: a respawned pickup moves to a new free spot before it comes back.
+        relocatePickup(sim, pk);
         pk.active = true;
         pk.respawnTimer = 0;
         cue(sim, "padSpawn", pk.x, pk.z);

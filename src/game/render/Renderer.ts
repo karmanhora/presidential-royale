@@ -1289,6 +1289,8 @@ export class Renderer {
         continue;
       }
       fx.group.visible = pk.active;
+      // Run 2.10: a pickup that respawns moves to a new random spot.
+      fx.group.position.set(pk.x, pk.y, pk.z);
       if (!pk.active) continue;
       if (fx.model) {
         fx.fallback.visible = false;
@@ -1419,7 +1421,7 @@ export class Renderer {
       flags[team] = { glb: !!fx.model, glow: d?.glowVisible ?? false, rotY: d?.rotY ?? 0, bobM: d?.bobY ?? 0, fallback: fx.fallback.visible };
     }
     return {
-      mapPickups: this.pickupFx.map((fx) => ({ kind: fx.kind, glb: !!fx.model, fallback: fx.fallback.visible, model: fx.model?.getDebug() ?? null })),
+      mapPickups: this.pickupFx.map((fx) => ({ kind: fx.kind, glb: !!fx.model, fallback: fx.fallback.visible, x: Number(fx.group.position.x.toFixed(2)), z: Number(fx.group.position.z.toFixed(2)), model: fx.model?.getDebug() ?? null })),
       flags,
       meme: this.memeFx.getProbe(),
       loaded: pickupLoadLog.filter((r) => r.ok).map((r) => r.name),
@@ -1989,6 +1991,16 @@ export class Renderer {
   private botRigFor(botId: number | undefined): BotRigEntry | null {
     if (botId === undefined) return null;
     return this.botRigs.find((entry) => entry.id === botId) ?? null;
+  }
+
+  /**
+   * Run 2.10: Play Again rolls fresh pickup kinds and spots for the new simulation, so the
+   * pickup visuals are rebuilt from the new sim. Templates are cached, so the GLBs re-attach at once.
+   */
+  syncPickups(sim: SimulationState): void {
+    for (const fx of this.pickupFx) this.scene.remove(fx.group);
+    this.pickupFx.length = 0;
+    this.buildPickupFx(sim);
   }
 
   /**

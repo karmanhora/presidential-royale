@@ -10,6 +10,7 @@ import {
   supportHeightAt,
 } from "../map";
 import { PAD_SPOTS } from "../meme";
+import { MAPLE_PICKUP_DECOR } from "./mapleDecor";
 import { SUN_DIR, SUN_LIGHT_POS } from "../render/sun";
 import { POWER_PAD } from "../weapons";
 import type { GameMap, ImpactSurface, NavGraph, NavWaypoint } from "./types";
@@ -242,7 +243,10 @@ export const MAPLE_MAP: GameMap = {
   spawnSafeZones: { blue: ZONES[0], red: ZONES[4] },
   zones: ZONES,
   pads: PAD_SPOTS.map((spot) => ({ ...spot, y: 0 })),
-  // Run 2.8 pickups: two of each kind, all on open ground along the main lanes.
+  // Run 2.10: visual-only lamps, trees, bushes, yard signs and hedges pickups keep clear of.
+  pickupDecor: MAPLE_PICKUP_DECOR,
+  // Run 2.8 pickups: two of each kind, all on open ground along the main lanes. Since Run 2.10
+  // these are pool candidates and the last-resort fallback; every match rolls its own layout.
   pickups: [
     { kind: "health", x: -12.5, z: 6.8 },
     { kind: "health", x: 12.5, z: 6.8 },
