@@ -43,6 +43,13 @@ function quietSim(primary: WeaponId = "rifle"): SimulationState {
   p.yaw = Math.PI / 2;
   p.pitch = 0;
   p.grounded = true;
+  // The random pickup layout (rollPickupSpawns uses Math.random) could refill a target's
+  // shield or ammo in the middle of a test; deactivate every pickup and keep the respawn
+  // timer out of reach so the tests stay deterministic.
+  for (const pk of sim.pickups) {
+    pk.active = false;
+    pk.respawnTimer = 1e9;
+  }
   stepSimulation(sim, padInput(), DT);
   return sim;
 }
@@ -70,6 +77,9 @@ function placeRival(sim: SimulationState, dist: number, hp = 100, shield = 100, 
   bot.slowTimer = 0;
   bot.markTimer = 0;
   bot.spawnTimer = 0;
+  // A sleeping bot holds still and never shoots back, so the target cannot knock the player
+  // out (or patrol away from a lob) while a test sets up its shot.
+  bot.sleepTimer = 1e9;
   bot.recoilX = 0;
   bot.recoilZ = 0;
   bot.recoilVX = 0;
