@@ -2020,7 +2020,7 @@ export class Renderer {
     this.cineCrown = crown;
 
     const cfg = ultimateForPolitician(this.politicianId);
-    const initialKind = this.cinematic ?? cfg.kind;
+    const initialKind = this.cinematic ?? specialForPolitician(this.politicianId).kind;
     const hugeMat = new THREE.SpriteMaterial({
       map: this.billboardTexture(initialKind, cfg.billboard, cfg.accent),
       transparent: true,

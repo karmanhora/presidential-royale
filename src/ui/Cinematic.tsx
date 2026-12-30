@@ -1,7 +1,7 @@
 import { useSyncExternalStore, type CSSProperties } from "react";
 import { getPolitician } from "../data/roster";
 import { shopItem } from "../data/shop";
-import { FEEL, politicianForUltimateKind, ultimateForPolitician } from "../game/feel";
+import { FEEL, politicianForUltimateKind, ultimateForKind } from "../game/feel";
 import type { SpecialKind } from "../game/specials";
 import { getIntroCast, subscribeIntroCast } from "../state/introCast";
 import { BannerChip } from "./BannerChip";
@@ -32,7 +32,7 @@ interface CinematicProps {
 
 export function Cinematic({ seconds, total, kind = "rally", onSkip }: CinematicProps) {
   const presidentId = politicianForUltimateKind(kind);
-  const c = ultimateForPolitician(presidentId);
+  const c = ultimateForKind(kind);
   const cast = useSyncExternalStore(subscribeIntroCast, getIntroCast);
   const player = cast?.members.find((m) => m.isPlayer) ?? null;
   const politician = getPolitician(player?.politicianId ?? "ronald-grump");
@@ -44,11 +44,11 @@ export function Cinematic({ seconds, total, kind = "rally", onSkip }: CinematicP
   } as CSSProperties;
   return (
     <section
-      className={`cinematic cinematic--${c.kind}`}
+      className={`cinematic cinematic--${kind}`}
       role="dialog"
       aria-label={`Ultimate cinematic: ${c.title}`}
       data-testid="cinematic"
-      data-kind={c.kind}
+      data-kind={kind}
       data-president={presidentId}
       style={style}
     >

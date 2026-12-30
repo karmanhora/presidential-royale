@@ -1,13 +1,8 @@
-import { specialForPolitician, type SpecialKind } from "./specials";
+import { SPECIAL_BY_POLITICIAN, specialForPolitician, type SpecialKind } from "./specials";
 import type { GunModelId } from "./weapons";
 
-/** Every president that owns an ultimate cinematic, in roster order. */
-export const ULTIMATE_PRESIDENT_IDS = ["ronald-grump", "george-shrub", "joel-byden", "barry-obama"] as const;
-export type UltimatePresidentId = (typeof ULTIMATE_PRESIDENT_IDS)[number];
-
 /** One ultimate cinematic: clip, title card, billboard, sting and camera move. */
-export interface UltimateConfig {
-  kind: SpecialKind;
+interface UltimateConfig {
   clip: string;
   sting: "ultGrump" | "ultShrub" | "ultByden" | "ultObama";
   kicker: string;
@@ -109,11 +104,11 @@ export const FEEL = {
       height: 1.98,
       width: 1.2,
     },
-    byPolitician: {
-      "ronald-grump": {
-        kind: specialForPolitician("ronald-grump").kind,
+    /** Ultimate presentation per special kind; the president→kind relation lives in specials.ts. */
+    byKind: {
+      rally: {
         clip: "ult_grump_rally",
-        sting: "ultGrump" as const,
+        sting: "ultGrump",
         kicker: "Public Opinion Special · Ronald Grump",
         title: "The Rally King",
         subtitle: "A huge rally is about to begin.",
@@ -121,10 +116,9 @@ export const FEEL = {
         accent: "#ffcf3f",
         camera: { fovStart: 44, fovEnd: 30, orbitStart: -0.55, orbitEnd: 0.42, distanceStart: 5.3, distanceEnd: 3.2, heightStart: 1.25, heightEnd: 1.62, lookAtY: 1.46 },
       },
-      "george-shrub": {
-        kind: specialForPolitician("george-shrub").kind,
+      banner: {
         clip: "ult_shrub_banner",
-        sting: "ultShrub" as const,
+        sting: "ultShrub",
         kicker: "Public Opinion Special · George Shrub",
         title: "Mission Accomplished",
         subtitle: "The banner goes up. The crowd goes wild.",
@@ -132,10 +126,9 @@ export const FEEL = {
         accent: "#d9b13b",
         camera: { fovStart: 44, fovEnd: 31, orbitStart: 0.72, orbitEnd: -0.32, distanceStart: 5.0, distanceEnd: 3.45, heightStart: 1.12, heightEnd: 1.4, lookAtY: 1.52 },
       },
-      "joel-byden": {
-        kind: specialForPolitician("joel-byden").kind,
+      train: {
         clip: "ult_byden_train",
-        sting: "ultByden" as const,
+        sting: "ultByden",
         kicker: "Public Opinion Special · Joel Byden",
         title: "Amtrak Joel",
         subtitle: "All aboard. Next stop: the other guy's HQ.",
@@ -143,10 +136,9 @@ export const FEEL = {
         accent: "#4f8dff",
         camera: { fovStart: 45, fovEnd: 31, orbitStart: 0.38, orbitEnd: -0.5, distanceStart: 5.3, distanceEnd: 3.3, heightStart: 1.15, heightEnd: 1.42, lookAtY: 1.38 },
       },
-      "barry-obama": {
-        kind: specialForPolitician("barry-obama").kind,
+      orator: {
         clip: "ult_obama_orator",
-        sting: "ultObama" as const,
+        sting: "ultObama",
         kicker: "Public Opinion Special · Barry O'Bama",
         title: "The Orator",
         subtitle: "The mic drops. The room stands.",
@@ -154,7 +146,7 @@ export const FEEL = {
         accent: "#7fb2ff",
         camera: { fovStart: 45, fovEnd: 29, orbitStart: -0.14, orbitEnd: 0.16, distanceStart: 5.1, distanceEnd: 3.0, heightStart: 1.28, heightEnd: 1.52, lookAtY: 1.44 },
       },
-    } satisfies Record<UltimatePresidentId, UltimateConfig>,
+    } satisfies Record<SpecialKind, UltimateConfig>,
   },
   /** Run 2.13 explosive knockouts: world flash, extra confetti, tiny camera shake and comic word. */
   knockout: {
@@ -260,16 +252,24 @@ export const FEEL = {
   matchSeconds: 300,
 } as const;
 
-const DEFAULT_ULTIMATE_PRESIDENT: UltimatePresidentId = "ronald-grump";
+const DEFAULT_ULTIMATE_PRESIDENT = "ronald-grump";
 
-/** The one lookup from a president id to its ultimate config (unknown ids fall back to Grump). */
-export function ultimateForPolitician(politicianId: string): UltimateConfig {
-  return FEEL.ultimate.byPolitician[politicianId as UltimatePresidentId] ?? FEEL.ultimate.byPolitician[DEFAULT_ULTIMATE_PRESIDENT];
+/** The ultimate config for one special kind. */
+export function ultimateForKind(kind: SpecialKind): UltimateConfig {
+  return FEEL.ultimate.byKind[kind];
 }
 
-/** The reverse lookup from a special kind to the president that owns it. */
-export function politicianForUltimateKind(kind: SpecialKind): UltimatePresidentId {
-  return ULTIMATE_PRESIDENT_IDS.find((id) => FEEL.ultimate.byPolitician[id].kind === kind) ?? DEFAULT_ULTIMATE_PRESIDENT;
+/** The one lookup from a president id to its ultimate config (unknown ids fall back like specialForPolitician). */
+export function ultimateForPolitician(politicianId: string): UltimateConfig {
+  return ultimateForKind(specialForPolitician(politicianId).kind);
+}
+
+/** The president that owns a special kind (for labels and data attributes). */
+export function politicianForUltimateKind(kind: SpecialKind): string {
+  return (
+    Object.keys(SPECIAL_BY_POLITICIAN).find((id) => SPECIAL_BY_POLITICIAN[id].kind === kind) ??
+    DEFAULT_ULTIMATE_PRESIDENT
+  );
 }
 
 export const VOTES_PER_KNOCKOUT = FEEL.votesPerKnockout;

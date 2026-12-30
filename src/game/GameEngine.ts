@@ -61,7 +61,7 @@ import {
   stepSimulation,
 } from "./simulation";
 import type { PoliticianLoadout, SimulationState } from "./types";
-import { FEEL, KNOCKOUT_VOTES, ultimateForPolitician } from "./feel";
+import { FEEL, KNOCKOUT_VOTES, ultimateForKind } from "./feel";
 import { clamp } from "./math";
 import { cameraClearanceAt } from "./camera";
 import type { CtfState, MatchMode, PlayerStats } from "./types";
@@ -586,9 +586,10 @@ export class GameEngine {
   }
 
   private startCinematic(): void {
-    const cfg = ultimateForPolitician(this.sim.politicianId);
+    const kind = specialForPolitician(this.sim.politicianId).kind;
+    const cfg = ultimateForKind(kind);
     this.cinematicRemaining = FEEL.ultimate.seconds;
-    this.cinematicKind = cfg.kind;
+    this.cinematicKind = kind;
     this.pendingSpecial = false;
     // The simulation is frozen for the shot, so drop crouch, slide, emote and aim posture here:
     // the ult clip and the punch-in framing assume the standing pose. A held crouch key
@@ -606,7 +607,7 @@ export class GameEngine {
     p.speed = 0;
     p.vx = 0;
     p.vz = 0;
-    this.renderer.setCinematic(cfg.kind);
+    this.renderer.setCinematic(kind);
     playSfx(cfg.sting);
     // Free the cursor for the shot so the Skip button is clickable with a mouse.
     if (document.pointerLockElement === this.canvas) {

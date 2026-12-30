@@ -7,6 +7,7 @@ import {
   subscribeIntroCast,
   type IntroCast,
 } from "../state/introCast";
+import type { IntroSceneHandle } from "../game/render/introScene";
 import { BannerChip } from "./BannerChip";
 
 /**
@@ -43,15 +44,14 @@ interface IntroCanvasProps {
 
 function IntroCanvas({ cast, elapsed, holding, paused }: IntroCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const handleRef = useRef<{ setPaused(p: boolean): void; syncTo(e: number): void; dispose(): void } | null>(null);
+  const handleRef = useRef<IntroSceneHandle | null>(null);
   const [failed, setFailed] = useState(false);
 
-  // setIntroCast publishes a fresh cast object on every match start and Play Again, so the
-  // cast prop itself is the exact dependency: any roster, look, title or spawn change rebuilds
-  // the 3D scene.
+  // setIntroCast publishes a new cast object on every match start and Play Again, so depending
+  // on `cast` rebuilds the scene whenever the roster, looks, title or spawns change.
   useEffect(() => {
     let cancelled = false;
-    let handle: { setPaused(p: boolean): void; syncTo(e: number): void; dispose(): void } | null = null;
+    let handle: IntroSceneHandle | null = null;
     if (!cast) return;
     const boot = async (): Promise<void> => {
       try {
