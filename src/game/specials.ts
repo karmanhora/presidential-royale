@@ -8,7 +8,10 @@
  * (2 hits + knockout = 18 each), 5 blindside knockouts (12 + 10 = 22 each) or 4 meme items.
  */
 
+import { getPolitician } from "../data/roster";
+
 export type SpecialKind = "rally" | "banner" | "train" | "orator";
+export type UltimateSting = "ultGrump" | "ultShrub" | "ultByden" | "ultObama";
 
 type SpecialSfx = "specialRally" | "specialBanner" | "specialTrain" | "specialOrator";
 
@@ -27,6 +30,12 @@ export interface SpecialDef {
   /** Follow-up loop cue and interval while active (rally cheer / rail clatter). */
   loopSfx?: "rallyCheer" | "railClatter";
   loopInterval?: number;
+  /**
+   * Ultimate identity: the story clip played on the live rig and the synth sting of the
+   * president's ultimate cinematic. This table (president id → special) is the one owner of
+   * the president↔ultimate mapping; feel.ts adds only the numeric and art tuning per kind.
+   */
+  ultimate: { clip: string; sting: UltimateSting };
 }
 
 const RALLY: SpecialDef = {
@@ -39,6 +48,7 @@ const RALLY: SpecialDef = {
   sfx: "specialRally",
   loopSfx: "rallyCheer",
   loopInterval: 0.72,
+  ultimate: { clip: "ult_grump_rally", sting: "ultGrump" },
 };
 
 const BANNER: SpecialDef = {
@@ -49,6 +59,7 @@ const BANNER: SpecialDef = {
   duration: 8,
   key: "X",
   sfx: "specialBanner",
+  ultimate: { clip: "ult_shrub_banner", sting: "ultShrub" },
 };
 
 const TRAIN: SpecialDef = {
@@ -61,6 +72,7 @@ const TRAIN: SpecialDef = {
   sfx: "specialTrain",
   loopSfx: "railClatter",
   loopInterval: 0.34,
+  ultimate: { clip: "ult_byden_train", sting: "ultByden" },
 };
 
 const ORATOR: SpecialDef = {
@@ -71,6 +83,7 @@ const ORATOR: SpecialDef = {
   duration: 4,
   key: "X",
   sfx: "specialOrator",
+  ultimate: { clip: "ult_obama_orator", sting: "ultObama" },
 };
 
 const SPECIAL_BY_POLITICIAN: Record<string, SpecialDef> = {
@@ -87,6 +100,35 @@ export function specialForPolitician(politicianId: string): SpecialDef {
 /** The president that owns a special kind (unknown kinds fall back like specialForPolitician). */
 export function politicianForSpecialKind(kind: SpecialKind): string {
   return Object.keys(SPECIAL_BY_POLITICIAN).find((id) => SPECIAL_BY_POLITICIAN[id].kind === kind) ?? "ronald-grump";
+}
+
+/** One president's ultimate identity: who owns it, its story clip, synth sting, kicker and title. */
+export interface UltimateIdentity {
+  politicianId: string;
+  kind: SpecialKind;
+  clip: string;
+  sting: UltimateSting;
+  kicker: string;
+  title: string;
+}
+
+/** The ultimate identity of a president; unknown ids fall back to the rally owner. */
+export function ultimateIdentityForPolitician(politicianId: string): UltimateIdentity {
+  const def = specialForPolitician(politicianId);
+  const owner = Object.keys(SPECIAL_BY_POLITICIAN).find((id) => SPECIAL_BY_POLITICIAN[id] === def) ?? "ronald-grump";
+  return {
+    politicianId: owner,
+    kind: def.kind,
+    clip: def.ultimate.clip,
+    sting: def.ultimate.sting,
+    kicker: `Public Opinion Special · ${getPolitician(owner).name}`,
+    title: def.name,
+  };
+}
+
+/** The ultimate identity of a special kind (the kind's owning president). */
+export function ultimateIdentityForKind(kind: SpecialKind): UltimateIdentity {
+  return ultimateIdentityForPolitician(politicianForSpecialKind(kind));
 }
 
 export const OPINION = {

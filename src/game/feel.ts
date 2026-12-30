@@ -1,12 +1,12 @@
-import { specialForPolitician, type SpecialKind } from "./specials";
+import { specialForPolitician, ultimateIdentityForKind, type SpecialKind, type UltimateIdentity } from "./specials";
 import type { GunModelId } from "./weapons";
 
-/** One ultimate cinematic: clip, title card, billboard, sting and camera move. */
-interface UltimateConfig {
-  clip: string;
-  sting: "ultGrump" | "ultShrub" | "ultByden" | "ultObama";
-  kicker: string;
-  title: string;
+/**
+ * One ultimate cinematic: the president identity (clip, sting, kicker, title) comes from the
+ * single mapping in specials.ts; this adds the tuning below (title card copy, billboard, accent
+ * and camera move).
+ */
+interface UltimateConfig extends UltimateIdentity {
   subtitle: string;
   billboard: string;
   accent: string;
@@ -105,49 +105,33 @@ export const FEEL = {
       height: 1.98,
       width: 1.2,
     },
-    /** Ultimate presentation per special kind; the president→kind relation lives in specials.ts. */
+    /** Presentation tuning per special kind; the president→ultimate mapping lives in specials.ts. */
     byKind: {
       rally: {
-        clip: "ult_grump_rally",
-        sting: "ultGrump",
-        kicker: "Public Opinion Special · Ronald Grump",
-        title: "The Rally King",
         subtitle: "A huge rally is about to begin.",
         billboard: "HUGE!",
         accent: "#ffcf3f",
         camera: { fovStart: 44, fovEnd: 30, orbitStart: -0.55, orbitEnd: 0.42, distanceStart: 5.3, distanceEnd: 3.2, heightStart: 1.25, heightEnd: 1.62, lookAtY: 1.46 },
       },
       banner: {
-        clip: "ult_shrub_banner",
-        sting: "ultShrub",
-        kicker: "Public Opinion Special · George Shrub",
-        title: "Mission Accomplished",
         subtitle: "The banner goes up. The crowd goes wild.",
         billboard: "MISSION ACCOMPLISHED",
         accent: "#d9b13b",
         camera: { fovStart: 44, fovEnd: 31, orbitStart: 0.72, orbitEnd: -0.32, distanceStart: 5.0, distanceEnd: 3.45, heightStart: 1.12, heightEnd: 1.4, lookAtY: 1.52 },
       },
       train: {
-        clip: "ult_byden_train",
-        sting: "ultByden",
-        kicker: "Public Opinion Special · Joel Byden",
-        title: "Amtrak Joel",
         subtitle: "All aboard. Next stop: the other guy's HQ.",
         billboard: "ALL ABOARD!",
         accent: "#4f8dff",
         camera: { fovStart: 45, fovEnd: 31, orbitStart: 0.38, orbitEnd: -0.5, distanceStart: 5.3, distanceEnd: 3.3, heightStart: 1.15, heightEnd: 1.42, lookAtY: 1.38 },
       },
       orator: {
-        clip: "ult_obama_orator",
-        sting: "ultObama",
-        kicker: "Public Opinion Special · Barry O'Bama",
-        title: "The Orator",
         subtitle: "The mic drops. The room stands.",
         billboard: "THE ORATOR",
         accent: "#7fb2ff",
         camera: { fovStart: 45, fovEnd: 29, orbitStart: -0.14, orbitEnd: 0.16, distanceStart: 5.1, distanceEnd: 3.0, heightStart: 1.28, heightEnd: 1.52, lookAtY: 1.44 },
       },
-    } satisfies Record<SpecialKind, UltimateConfig>,
+    } satisfies Record<SpecialKind, Omit<UltimateConfig, keyof UltimateIdentity>>,
   },
   /** Run 2.13 explosive knockouts: world flash, extra confetti, tiny camera shake and comic word. */
   knockout: {
@@ -253,9 +237,9 @@ export const FEEL = {
   matchSeconds: 300,
 } as const;
 
-/** The ultimate config for one special kind. */
+/** The ultimate config for one special kind: identity from specials.ts plus the feel tuning. */
 export function ultimateForKind(kind: SpecialKind): UltimateConfig {
-  return FEEL.ultimate.byKind[kind];
+  return { ...ultimateIdentityForKind(kind), ...FEEL.ultimate.byKind[kind] };
 }
 
 /** The one lookup from a president id to its ultimate config (unknown ids fall back like specialForPolitician). */
