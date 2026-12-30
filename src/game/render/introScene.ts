@@ -65,14 +65,15 @@ interface OpEntry {
 const SKY = FEEL.intro.sky;
 const CAM = FEEL.intro.suiteCamera;
 
-// Jump-door choreography: each operative crouches at the door, hands IK-locked to the frame
-// corners, for DOOR_WINDOW seconds, then launches. The stream is spaced by DOOR_GAP.
+// Jump-door choreography: each operative crouches at the door, hands IK-braced on the upper
+// corners of the door panel, for DOOR_WINDOW seconds, then launches. The stream is spaced by
+// DOOR_GAP.
 const DOOR_WINDOW = 0.17;
 const DOOR_FIRST_LAUNCH = 0.2;
 const DOOR_GAP = 0.055;
 const DOOR_ROOT = new THREE.Vector3(-3.42, 1.03, 2.9); // plane-local, body just outside the sill
-const DOOR_GRIP_LEFT = new THREE.Vector3(-3.07, 1.88, 2.58); // plane-local, wrists over the hatch corners
-const DOOR_GRIP_RIGHT = new THREE.Vector3(-3.07, 1.88, 3.22);
+const DOOR_GRIP_LEFT = new THREE.Vector3(-3.07, 1.98, 2.54); // plane-local, wrists on the door's upper corners
+const DOOR_GRIP_RIGHT = new THREE.Vector3(-3.07, 1.98, 3.26);
 // The touchdown roll (story_land_roll, 1.8 s) plays at 1.4x so roll, rise and settle finish
 // inside the 1.25 s land shot, before the live match takes over on the same spot.
 const LAND_SPEED = 1.4;
@@ -80,7 +81,12 @@ const LAND_CLIP_END = 1.8;
 // When the roll clip has the operative back on its feet, hand off to the live-game idle clip so
 // the spring settle blends into the exact pose gameplay starts from.
 const LAND_HANDOFF = 1.18;
-// Camera inertialization: critically damped-ish spring that decays the carried pose after a cut.
+// The land shot has two beats: a close insert on the player's squad at its real spawn ring
+// (touchdown, roll, boot plants and rise read at 200-300 px) and, from LAND_INSERT_END, the
+// wide both-squads crane frame that hands off to the live match.
+const LAND_INSERT_END = 0.84;
+// Camera inertialization: slightly under-damped spring that decays the carried pose after the
+// skyfall -> parachute cut (the only inertialized cut; the others are hard scene cuts).
 const CAM_OMEGA = 8.5;
 
 const _doorPos = new THREE.Vector3();
@@ -90,6 +96,12 @@ const _upAxis = new THREE.Vector3(0, 1, 0);
 const _qYaw = new THREE.Quaternion();
 const _qAlign = new THREE.Quaternion();
 const _proj = new THREE.Vector3();
+const _rayOrigin = new THREE.Vector3();
+const _rayDir = new THREE.Vector3();
+const _ray = new THREE.Raycaster();
+// Azimuth offsets (rad from outward) tried for the touchdown insert camera; the first one whose
+// sightlines (ring centre and both flanks of the squad) are clear of the map's buildings wins.
+const INSERT_ANGLES: ReadonlyArray<number> = [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6, 2.0, -2.0, 2.4, -2.4, 2.8, -2.8, 3.14];
 
 // Wide sky/land shots are composed for 16:9. On narrower viewports (4:3, 16:10) widen the
 // vertical lens by the same factor, so the horizontal framing and both squads stay in frame.
@@ -528,16 +540,15 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
   const camRotVel = new THREE.Vector3();
   let camFovOff = 0;
   let camFovVel = 0;
-  let camOmega = CAM_OMEGA;
   let camCut = false;
+  let camBlendNext = false;
   let camHasPose = false;
-  let camPrevPhase: IntroPhase = "suite";
+  let landWide = false;
+  let landInsertAngle = 0;
+  let landInsertPicked = false;
   const camLastPos = new THREE.Vector3();
   const camLastQuat = new THREE.Quaternion();
   let camLastFov = 38;
-  const camFinalPos = new THREE.Vector3();
-  const camFinalQuat = new THREE.Quaternion();
-  let camFinalFov = 38;
   const camVelEst = new THREE.Vector3();
   const camAngEst = new THREE.Vector3();
   let camFovEst = 0;
@@ -585,11 +596,13 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
   };
 
   const resolveCamera = (dt: number): void => {
-    const stepDt = dt > 0 ? dt : 1 / 60;
+    // Paused (dt = 0): hold the resolved pose, do not advance the springs.
+    const stepDt = dt > 0 ? dt : 0;
     if (camCut) {
       camCut = false;
-      // Hard scene cuts (suite -> plane, plane -> aerial map) snap; the sky cuts carry momentum.
-      if (reduced || !camHasPose || camPrevPhase === "suite" || camPrevPhase === "jump") {
+      // Only the skyfall -> parachute cut carries momentum; the other cuts (suite -> plane,
+      // plane -> map, canopy -> touchdown insert, insert -> wide) are hard scene cuts.
+      if (reduced || !camHasPose || !camBlendNext) {
         camPosOff.set(0, 0, 0);
         camPosVel.set(0, 0, 0);
         camRotVec.set(0, 0, 0);
@@ -606,14 +619,15 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
         camRotVel.copy(camAngEst).clampLength(0, 14);
         camFovVel = Math.min(30, Math.max(-30, camFovEst));
       }
+      camBlendNext = false;
     }
-    springVec(camPosOff, camPosVel, camOmega, 0.9, stepDt);
-    springVec(camRotVec, camRotVel, camOmega * 1.15, 0.9, stepDt);
-    {
+    springVec(camPosOff, camPosVel, CAM_OMEGA, 0.9, stepDt);
+    springVec(camRotVec, camRotVel, CAM_OMEGA * 1.15, 0.9, stepDt);
+    if (stepDt > 0) {
       const steps = stepDt > 0.02 ? 2 : 1;
       const h = stepDt / steps;
       for (let s = 0; s < steps; s++) {
-        const a = -camOmega * camOmega * camFovOff - 2 * 0.9 * camOmega * camFovVel;
+        const a = -CAM_OMEGA * CAM_OMEGA * camFovOff - 2 * 0.9 * CAM_OMEGA * camFovVel;
         camFovVel += a * h;
         camFovOff += camFovVel * h;
       }
@@ -627,15 +641,12 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
     camera.updateProjectionMatrix();
     // Keep the camera's real velocity so the next cut can carry it across.
     if (camHasPose && stepDt > 0) {
-      camVelEst.copy(camera.position).sub(camFinalPos).multiplyScalar(1 / stepDt);
-      _qInv.copy(camFinalQuat).invert();
+      camVelEst.copy(camera.position).sub(camLastPos).multiplyScalar(1 / stepDt);
+      _qInv.copy(camLastQuat).invert();
       _qOff.copy(camera.quaternion).multiply(_qInv);
       quatToRotVec(_qOff, camAngEst).multiplyScalar(1 / stepDt);
-      camFovEst = (camera.fov - camFinalFov) / stepDt;
+      camFovEst = (camera.fov - camLastFov) / stepDt;
     }
-    camFinalPos.copy(camera.position);
-    camFinalQuat.copy(camera.quaternion);
-    camFinalFov = camera.fov;
     camLastPos.copy(camera.position);
     camLastQuat.copy(camera.quaternion);
     camLastFov = camera.fov;
@@ -773,8 +784,18 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
       plane.position.set(0, 30 + bob, planeZ);
       plane.rotation.set(Math.sin(jt * 2.2) * 0.012, 0, -0.035);
       plane.updateMatrixWorld(true);
-      // Camera rides behind and above the tail on the jump-door side, with the map below.
-      setCamBase(-6.6 + jt * 0.6, 37.5 + jt * 0.2, planeZ + 18.5 - jt * 2.2, -1.2, 30.6, planeZ + 3.2, 46);
+      // Camera opens close on the jump door so the crouch and the hand grip read, then pulls
+      // back to the high tail shot (behind and above the plane, map below) as the stream leaps.
+      const pull = smooth01(0.24, 0.68, jt);
+      setCamBase(
+        -9.2 + 2.6 * pull + jt * 0.6 * pull,
+        32.5 + 5.0 * pull + jt * 0.2 * pull,
+        planeZ + 8.6 + (9.9 - jt * 2.2) * pull,
+        -3.6 + 2.4 * pull,
+        32.9 - 2.3 * pull,
+        planeZ + 1.6 + 1.6 * pull,
+        42 + 4 * pull,
+      );
       entries.forEach((entry, index) => {
         const op = entry.op;
         const craft = entry.craft;
@@ -810,8 +831,10 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
           op.update(dt);
           const grip = smooth01(0, 0.28, u) * (1 - smooth01(0.9, 1.0, u));
           _gripL.copy(DOOR_GRIP_LEFT);
+          _gripL.z += zWobble;
           plane.localToWorld(_gripL);
           _gripR.copy(DOOR_GRIP_RIGHT);
+          _gripR.z += zWobble;
           plane.localToWorld(_gripR);
           craft?.doorGrip(grip, _gripL, _gripR);
           return;
@@ -949,20 +972,81 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
 
     // ---------- touchdown
     const lt = t - FEEL.intro.landStart;
-    const lk = Math.min(1, Math.max(0, lt / (FEEL.intro.seconds - FEEL.intro.landStart)));
-    const le = 1 - Math.pow(1 - lk, 3);
-    // Touchdown: both squads land on their real spawn points on the live map below the title.
-    // The base camera cranes up from the canopy height to the high landing frame; the
-    // inertialized cut from the parachute shot glides into it without a snap.
-    setCamBase(
-      midSpawnX + 1.4 - le * 1.0,
-      16.6 + le * 6.0,
-      midSpawnZ + spawnGap * 0.55 + 15.4 - le * 3.2,
-      midSpawnX,
-      8.5 - le * 0.8,
-      midSpawnZ - 6,
-      wideFov(64 - le * 1.5, camera.aspect),
-    );
+    if (!landWide && lt >= LAND_INSERT_END) {
+      // Insert -> wide: a hard cut to the both-squads crane frame for the handoff.
+      landWide = true;
+      camCut = true;
+      camBlendNext = false;
+    }
+    const home = spawnOf(cast.playerTeam);
+    const homeGround = spawnGround.get(cast.playerTeam);
+    const hgy = homeGround ? homeGround.y : home.y;
+    if (!landWide) {
+      // Beat 1, touchdown insert: close on the player's squad at its real spawn ring. The
+      // azimuth starts outside the spawn looking back across the squad onto the map; if the
+      // map's buildings block that sightline (Redacted Island's villas, the Maple street wall),
+      // the next clear azimuth around the ring is used. A slow push-in keeps the touchdown,
+      // the roll, the boot plants and the rise large in frame.
+      if (!landInsertPicked) {
+        landInsertPicked = true;
+        landInsertAngle = 0;
+        if (arena) {
+          let bestScore = 6;
+          for (const a of INSERT_ANGLES) {
+            const ang = home.yaw + a;
+            const sx = Math.cos(ang);
+            const sz = -Math.sin(ang);
+            const px = home.x + Math.sin(ang) * 4.9 + sx * 1.2;
+            const pz = home.z + Math.cos(ang) * 4.9 + sz * 1.2;
+            let score = 0;
+            for (const off of [-2.0, -1.0, 0, 1.0, 2.0]) {
+              _rayOrigin.set(home.x + sx * off, hgy + 1.0, home.z + sz * off);
+              _rayDir.set(px - _rayOrigin.x, hgy + 1.35 - (hgy + 1.0), pz - _rayOrigin.z);
+              const len = _rayDir.length();
+              _rayDir.multiplyScalar(1 / len);
+              _ray.set(_rayOrigin, _rayDir);
+              _ray.near = 0.1;
+              _ray.far = len - 0.6;
+              if (_ray.intersectObject(arena.group, true).length > 0) score++;
+            }
+            if (score < bestScore) {
+              bestScore = score;
+              landInsertAngle = a;
+              if (score === 0) break;
+            }
+          }
+        }
+      }
+      const u = Math.min(1, Math.max(0, lt / LAND_INSERT_END));
+      const ang = home.yaw + landInsertAngle;
+      const dirX = Math.sin(ang);
+      const dirZ = Math.cos(ang);
+      const dist = 4.9 - 1.0 * u;
+      const lat = 1.2 - 0.3 * u;
+      setCamBase(
+        home.x + dirX * dist + Math.cos(ang) * lat,
+        hgy + 1.35 - 0.3 * u,
+        home.z + dirZ * dist - Math.sin(ang) * lat,
+        home.x - dirX * 0.4,
+        hgy + 1.45 - 0.15 * u,
+        home.z - dirZ * 0.4,
+        wideFov(44, camera.aspect),
+      );
+    } else {
+      // Beat 2, wide touchdown: both squads stand on their real spawn points on the live map
+      // below the title, craning up to the high frame that hands off to gameplay.
+      const lk = Math.min(1, Math.max(0, lt / (FEEL.intro.seconds - FEEL.intro.landStart)));
+      const le = 1 - Math.pow(1 - lk, 3);
+      setCamBase(
+        midSpawnX + 1.4 - le * 1.0,
+        16.6 + le * 6.0,
+        midSpawnZ + spawnGap * 0.55 + 15.4 - le * 3.2,
+        midSpawnX,
+        8.5 - le * 0.8,
+        midSpawnZ - 6,
+        wideFov(64 - le * 1.5, camera.aspect),
+      );
+    }
     entries.forEach((entry, index) => {
       const op = entry.op;
       if (!op || entry.fallback) return;
@@ -1012,7 +1096,12 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
               ? "parachute"
               : "land";
     if (nextPhase !== phase) {
-      camPrevPhase = phase;
+      // Blend across the skyfall -> parachute cut only; every other phase cut snaps.
+      camBlendNext = nextPhase === "parachute" && phase === "skyfall";
+      if (nextPhase === "land") {
+        landWide = false;
+        landInsertPicked = false;
+      }
       enterPhase(nextPhase);
       camCut = true;
     }

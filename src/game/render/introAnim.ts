@@ -5,7 +5,7 @@ import type { CinematicOperative } from "./cinematicOperative";
  * Run 2.14 intro motion layer ("animation words"). The delivered story clips give the base
  * poses; this layer runs after the mixer every frame and adds the craft that makes the jump and
  * the landing read as motion instead of pose-to-pose:
- *   - anticipation crouch at the plane door with both hands IK-locked to the door frame;
+ *   - anticipation crouch at the plane door with both hands IK-braced on the door's upper corners;
  *   - hang time in skyfall (the fall eases in, then accelerates) and additive lean into the wind;
  *   - overlapping action: torso, head and arms lag the fall or the canopy sway on springs, which
  *     reads as the suit and tie dragging behind the body;
@@ -77,6 +77,20 @@ class Spring {
 
 const CHAIN_JOINTS = 6; // hips, spine, chest, neck, head, arms
 const FOOT_REST_Y = 0.095; // Foot bone height above the sole in the rest pose
+// Touchdown kicks in clip seconds: [clip time, channel, velocity]. Channel 0 is the hip squash,
+// 1..6 the chain (hips, spine, chest, neck, head, arms) and 7 the rise.
+const LAND_KICKS: ReadonlyArray<readonly [number, number, number]> = [
+  [0.08, 0, -4.5],
+  [0.08, 1, -3.0],
+  [0.11, 2, -3.2],
+  [0.14, 3, -3.0],
+  [0.17, 4, -2.6],
+  [0.2, 5, -2.8],
+  [0.23, 6, -2.2],
+  [0.85, 0, -1.8],
+  [1.02, 7, 3.4],
+  [1.02, 2, 1.2],
+];
 
 export class OperativeCraft {
   readonly debug: CraftDebug = {
@@ -260,7 +274,7 @@ export class OperativeCraft {
 
   /* ------------------------------------------------------------------ jump door */
 
-  /** Both hands IK-locked to the plane's jump-door frame corners (called after op.update). */
+  /** Both hands IK-braced on the upper corners of the plane's jump door (called after op.update). */
   doorGrip(weight: number, gripLeft: THREE.Vector3, gripRight: THREE.Vector3): void {
     this.debug.grip = weight;
     this.debug.gripErr = 0;
@@ -279,6 +293,8 @@ export class OperativeCraft {
 
   /** Launch and free-fall out of the door: wind layers build up as the operative tips into skyfall. */
   jumpFlight(dt: number, et: number, reduced: boolean): void {
+    this.debug.grip = 0;
+    this.debug.gripErr = 0;
     this.skyfall(dt, et + 0.6, Math.min(1, et / 0.65), reduced);
   }
 
@@ -358,7 +374,6 @@ export class OperativeCraft {
       smooth01(0.1, 0.125, clipT) * (1 - smooth01(0.2, 0.26, clipT)) +
       0.8 * smooth01(1.22, 1.3, clipT) * (1 - smooth01(1.46, 1.62, clipT));
     const locking = lockW > 0.04;
-    const feet = [_vL, _vR] as const;
     let cx = 0;
     let cy = 0;
     let cz = 0;
@@ -366,7 +381,7 @@ export class OperativeCraft {
     let drift = 0;
     let groundedCount = 0;
     for (let i = 0; i < 2; i++) {
-      const p = feet[i];
+      const p = i === 0 ? _vL : _vR;
       const grounded = p.y <= groundY + 0.16;
       if (grounded) groundedCount++;
       const wTarget = grounded && locking ? 1 : 0;
@@ -414,23 +429,15 @@ export class OperativeCraft {
    * replant at 0.85, the body rises at 1.02 and settles by 1.72.
    */
   land(dt: number, clipT: number, lt: number, groundY: number, reduced: boolean): void {
-    const kick = (at: number, fn: () => void): void => {
-      if (this.lastClipT < at && clipT >= at) fn();
-    };
-    kick(0.08, () => {
-      this.squash.kick(-4.5);
-      this.chain[0].kick(-3.0);
-    });
-    kick(0.11, () => this.chain[1].kick(-3.2));
-    kick(0.14, () => this.chain[2].kick(-3.0));
-    kick(0.17, () => this.chain[3].kick(-2.6));
-    kick(0.2, () => this.chain[4].kick(-2.8));
-    kick(0.23, () => this.chain[5].kick(-2.2));
-    kick(0.85, () => this.squash.kick(-1.8));
-    kick(1.02, () => {
-      this.rise.kick(3.4);
-      this.chain[1].kick(1.2);
-    });
+    if (clipT > this.lastClipT) {
+      for (const k of LAND_KICKS) {
+        if (this.lastClipT < k[0] && clipT >= k[0]) {
+          if (k[1] === 0) this.squash.kick(k[2]);
+          else if (k[1] === 7) this.rise.kick(k[2]);
+          else this.chain[k[1] - 1].kick(k[2]);
+        }
+      }
+    }
     this.lastClipT = clipT;
     this.squash.step(0, 10.5, 0.55, dt);
     for (const spring of this.chain) spring.step(0, 11, 0.6, dt);
