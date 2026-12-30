@@ -45,6 +45,20 @@ const _pole = new THREE.Vector3();
 const _vL = new THREE.Vector3();
 const _vR = new THREE.Vector3();
 const _corr = new THREE.Vector3();
+// Scratch for solveArm (two-bone arm IK).
+const _aS = new THREE.Vector3();
+const _aE = new THREE.Vector3();
+const _aW = new THREE.Vector3();
+const _aT = new THREE.Vector3();
+const _aDir = new THREE.Vector3();
+const _aPerp = new THREE.Vector3();
+const _aP = new THREE.Vector3();
+const _aCur = new THREE.Vector3();
+const _aWant = new THREE.Vector3();
+const _aQ = new THREE.Quaternion();
+const _aQp = new THREE.Quaternion();
+const _aQd = new THREE.Quaternion();
+const _aLocal = new THREE.Quaternion();
 
 export function smooth01(a: number, b: number, x: number): number {
   if (a === b) return x < a ? 0 : 1;
@@ -192,19 +206,21 @@ export class OperativeCraft {
     if (!upper || !lower || !hand) return 0;
     this.op.root.updateMatrixWorld(true);
 
-    const S = new THREE.Vector3();
-    const E = new THREE.Vector3();
-    const W = new THREE.Vector3();
-    const T = new THREE.Vector3();
-    const dir = new THREE.Vector3();
-    const perp = new THREE.Vector3();
-    const P = new THREE.Vector3();
-    const cur = new THREE.Vector3();
-    const want = new THREE.Vector3();
-    const q = new THREE.Quaternion();
-    const qp = new THREE.Quaternion();
-    const qd = new THREE.Quaternion();
-    const local = new THREE.Quaternion();
+    // Module scratch (solveArm runs once per arm in sequence, never re-enters): no per-frame
+    // Vector3 / Quaternion allocation while the hands are on the jambs.
+    const S = _aS;
+    const E = _aE;
+    const W = _aW;
+    const T = _aT;
+    const dir = _aDir;
+    const perp = _aPerp;
+    const P = _aP;
+    const cur = _aCur;
+    const want = _aWant;
+    const q = _aQ;
+    const qp = _aQp;
+    const qd = _aQd;
+    const local = _aLocal;
 
     upper.getWorldPosition(S);
     lower.getWorldPosition(E);

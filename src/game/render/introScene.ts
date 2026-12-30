@@ -10,6 +10,7 @@ import { mapFogDensity, resolveMapLook } from "./mapLook";
 import { buildSky } from "./sky";
 import { CinematicOperative } from "./cinematicOperative";
 import { OperativeCraft, smooth01 } from "./introAnim";
+import { IntroCameraRig } from "./introCamera";
 import {
   loadParachuteProp,
   loadPlaneExterior,
@@ -189,10 +190,6 @@ const LAND_HANDOFF = 1.18;
 // (touchdown, roll, boot plants and rise read at 200-300 px) and, from LAND_INSERT_END, the
 // wide both-squads crane frame that hands off to the live match.
 const LAND_INSERT_END = 0.84;
-// Camera inertialization: slightly under-damped spring that decays the carried pose after the
-// skyfall -> parachute cut (the only inertialized cut; the others are hard scene cuts).
-const CAM_OMEGA = 8.5;
-
 const _doorPos = new THREE.Vector3();
 const _gripL = new THREE.Vector3();
 const _gripR = new THREE.Vector3();
@@ -218,6 +215,11 @@ function wideFov(fov: number, aspect: number): number {
   if (widen === 1) return fov;
   return THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(fov) * 0.5) * widen));
 }
+
+/** Round to 2 / 3 / 4 decimals without allocating a toFixed() string every frame. */
+const r2 = (v: number): number => Math.round(v * 100) / 100;
+const r3 = (v: number): number => Math.round(v * 1000) / 1000;
+const r4 = (v: number): number => Math.round(v * 10000) / 10000;
 
 function seeded(seed: number): () => number {
   let s = seed >>> 0;
@@ -629,148 +631,27 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
   ];
   // Each operative lands on its team's real spawn point: the leader stands on the spawn itself
   // and the squad fans out across the spawn's facing, all turned to the map's spawn yaw.
-  const landSpot = (entry: OpEntry): { x: number; z: number; yaw: number } => {
+  const _landSpot = { x: 0, z: 0, yaw: 0 };
+  const landSpot = (entry: OpEntry, out: { x: number; z: number; yaw: number }): void => {
     const [ox, oz] = FORMATION[Math.min(entry.teamSlot, 4)];
     const spawn = spawnOf(entry.team);
     const fx = -Math.sin(spawn.yaw);
     const fz = -Math.cos(spawn.yaw);
     const rx = Math.cos(spawn.yaw);
     const rz = -Math.sin(spawn.yaw);
-    return {
-      x: spawn.x + rx * ox * 1.15 - fx * oz * 1.05,
-      z: spawn.z + rz * ox * 1.15 - fz * oz * 1.05,
-      yaw: spawn.yaw,
-    };
+    out.x = spawn.x + rx * ox * 1.15 - fx * oz * 1.05;
+    out.z = spawn.z + rz * ox * 1.15 - fz * oz * 1.05;
+    out.yaw = spawn.yaw;
   };
 
-  // ---------------------------------------------------------------- camera inertialization
-  // Each phase sets a base lens pose. After a phase cut, the previous camera pose is kept as
-  // an offset over the new base (plus the camera velocity it had at the cut) and decayed by a
-  // spring, so the camera carries momentum through the cut instead of snapping.
-  const camBasePos = new THREE.Vector3();
-  const camBaseQuat = new THREE.Quaternion();
-  let camBaseFov = 38;
-  const camLookTarget = new THREE.Vector3();
-  const camLookMat = new THREE.Matrix4();
-  const camUp = new THREE.Vector3(0, 1, 0);
-  const camPosOff = new THREE.Vector3();
-  const camPosVel = new THREE.Vector3();
-  const camRotVec = new THREE.Vector3();
-  const camRotVel = new THREE.Vector3();
-  let camFovOff = 0;
-  let camFovVel = 0;
-  let camCut = false;
-  let camBlendNext = false;
-  let camHasPose = false;
+  // Camera inertialization lives in introCamera.ts: each phase sets a base lens pose and the
+  // rig decays any carried pose (and velocity) across the skyfall -> parachute cut.
+  const cam = new IntroCameraRig(camera);
+  cam.setReduced(reduced);
+  // Touchdown camera beats: close insert on the player's squad, then the wide crane frame.
   let landWide = false;
   let landInsertAngle = 0;
   let landInsertPicked = false;
-  const camLastPos = new THREE.Vector3();
-  const camLastQuat = new THREE.Quaternion();
-  let camLastFov = 38;
-  const camVelEst = new THREE.Vector3();
-  const camAngEst = new THREE.Vector3();
-  let camFovEst = 0;
-  const _qOff = new THREE.Quaternion();
-  const _qInv = new THREE.Quaternion();
-  const _axis = new THREE.Vector3();
-
-  const setCamBase = (px: number, py: number, pz: number, tx: number, ty: number, tz: number, fov: number): void => {
-    camBasePos.set(px, py, pz);
-    camLookTarget.set(tx, ty, tz);
-    camLookMat.lookAt(camBasePos, camLookTarget, camUp);
-    camBaseQuat.setFromRotationMatrix(camLookMat);
-    camBaseFov = fov;
-  };
-
-  const quatToRotVec = (q: THREE.Quaternion, out: THREE.Vector3): THREE.Vector3 => {
-    let w = q.w;
-    let x = q.x;
-    let y = q.y;
-    let z = q.z;
-    if (w < 0) {
-      w = -w;
-      x = -x;
-      y = -y;
-      z = -z;
-    }
-    const s = Math.sqrt(Math.max(0, 1 - w * w));
-    const angle = 2 * Math.acos(Math.min(1, Math.max(-1, w)));
-    if (s < 1e-5) return out.set(x * 2, y * 2, z * 2);
-    return out.set((x / s) * angle, (y / s) * angle, (z / s) * angle);
-  };
-
-  const springVec = (pos: THREE.Vector3, vel: THREE.Vector3, omega: number, zeta: number, dt: number): void => {
-    if (dt <= 0) return;
-    const steps = dt > 0.02 ? Math.ceil(dt / 0.01) : 1;
-    const h = dt / steps;
-    const k = omega * omega;
-    const c = 2 * zeta * omega;
-    for (let s = 0; s < steps; s++) {
-      vel.x += (-k * pos.x - c * vel.x) * h;
-      vel.y += (-k * pos.y - c * vel.y) * h;
-      vel.z += (-k * pos.z - c * vel.z) * h;
-      pos.addScaledVector(vel, h);
-    }
-  };
-
-  const resolveCamera = (dt: number): void => {
-    // Paused (dt = 0): hold the resolved pose, do not advance the springs.
-    const stepDt = dt > 0 ? dt : 0;
-    if (camCut) {
-      camCut = false;
-      // Only the skyfall -> parachute cut carries momentum; the other cuts (suite -> plane,
-      // plane -> map, canopy -> touchdown insert, insert -> wide) are hard scene cuts.
-      if (reduced || !camHasPose || !camBlendNext) {
-        camPosOff.set(0, 0, 0);
-        camPosVel.set(0, 0, 0);
-        camRotVec.set(0, 0, 0);
-        camRotVel.set(0, 0, 0);
-        camFovOff = 0;
-        camFovVel = 0;
-      } else {
-        camPosOff.copy(camLastPos).sub(camBasePos);
-        _qOff.copy(camLastQuat).multiply(_qInv.copy(camBaseQuat).invert());
-        quatToRotVec(_qOff, camRotVec);
-        camFovOff = camLastFov - camBaseFov;
-        // Carry the velocity the camera had before the cut into the decay.
-        camPosVel.copy(camVelEst).clampLength(0, 24);
-        camRotVel.copy(camAngEst).clampLength(0, 14);
-        camFovVel = Math.min(30, Math.max(-30, camFovEst));
-      }
-      camBlendNext = false;
-    }
-    springVec(camPosOff, camPosVel, CAM_OMEGA, 0.9, stepDt);
-    springVec(camRotVec, camRotVel, CAM_OMEGA * 1.15, 0.9, stepDt);
-    if (stepDt > 0) {
-      const steps = stepDt > 0.02 ? 2 : 1;
-      const h = stepDt / steps;
-      for (let s = 0; s < steps; s++) {
-        const a = -CAM_OMEGA * CAM_OMEGA * camFovOff - 2 * 0.9 * CAM_OMEGA * camFovVel;
-        camFovVel += a * h;
-        camFovOff += camFovVel * h;
-      }
-    }
-    const angle = camRotVec.length();
-    if (angle > 1e-6) _qOff.setFromAxisAngle(_axis.copy(camRotVec).multiplyScalar(1 / angle), angle);
-    else _qOff.identity();
-    camera.position.copy(camBasePos).add(camPosOff);
-    camera.quaternion.copy(_qOff).multiply(camBaseQuat);
-    camera.fov = camBaseFov + camFovOff;
-    camera.updateProjectionMatrix();
-    // Keep the camera's real velocity so the next cut can carry it across.
-    if (camHasPose && stepDt > 0) {
-      camVelEst.copy(camera.position).sub(camLastPos).multiplyScalar(1 / stepDt);
-      _qInv.copy(camLastQuat).invert();
-      _qOff.copy(camera.quaternion).multiply(_qInv);
-      quatToRotVec(_qOff, camAngEst).multiplyScalar(1 / stepDt);
-      camFovEst = (camera.fov - camLastFov) / stepDt;
-    }
-    camLastPos.copy(camera.position);
-    camLastQuat.copy(camera.quaternion);
-    camLastFov = camera.fov;
-    camHasPose = true;
-  };
 
   const setPresenter = (index: number): void => {
     const entry = presenters[index] ?? presenters[0];
@@ -865,7 +746,7 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
       const dist = pre ? 0.42 : 0.34 - CAM.punchIn * ease;
       const fov = pre ? 42 : 39.5 - 4.5 * ease;
       const shake = reduced ? 0 : CAM.shake * Math.sin(t * 17 + idx) * (1 - ease * 0.6);
-      setCamBase(
+      cam.setBase(
         CAM.base.x + xShift * (pre ? 0.4 : 1) + shake,
         CAM.base.y + yShift + CAM.shake * Math.cos(t * 13.7),
         CAM.base.z + dist,
@@ -913,7 +794,7 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
       plane.localToWorld(_camPos);
       _camLook.copy(door.camLook).lerp(_camWideLook.set(-1.2, 0.6, 3.2), pull);
       plane.localToWorld(_camLook);
-      setCamBase(_camPos.x, _camPos.y, _camPos.z, _camLook.x, _camLook.y, _camLook.z, 42 + 4 * pull);
+      cam.setBase(_camPos.x, _camPos.y, _camPos.z, _camLook.x, _camLook.y, _camLook.z, 42 + 4 * pull);
       entries.forEach((entry, index) => {
         const op = entry.op;
         const craft = entry.craft;
@@ -998,7 +879,7 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
       // Aerial shot: both squads fall in two clusters over their real spawn points while the
       // selected map (streets, houses, steps, pool, vault) fills the view below.
       const bobT = reduced ? 0 : st;
-      setCamBase(
+      cam.setBase(
         midSpawnX + Math.sin(bobT * 0.9) * 0.9,
         26 + Math.cos(bobT * 1.3) * 0.12 - k * 1.2,
         midSpawnZ + spawnGap * 0.55 + 11 - k * 1.8,
@@ -1051,7 +932,7 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
       // points while the map's landmarks stay in view beneath the teams.
       streakMat.opacity = 0.16;
       const camX = midSpawnX + (reduced ? 0 : Math.sin(pt * 0.75) * 1.4) + 0.4;
-      setCamBase(
+      cam.setBase(
         camX,
         baseY + 9 + k * 5.5,
         midSpawnZ + spawnGap * 0.55 + 15 - k * 2.0,
@@ -1099,8 +980,7 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
     if (!landWide && lt >= LAND_INSERT_END) {
       // Insert -> wide: a hard cut to the both-squads crane frame for the handoff.
       landWide = true;
-      camCut = true;
-      camBlendNext = false;
+      cam.cut(false);
     }
     const home = spawnOf(cast.playerTeam);
     const homeGround = spawnGround.get(cast.playerTeam);
@@ -1147,7 +1027,7 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
       const dirZ = Math.cos(ang);
       const dist = 4.9 - 1.0 * u;
       const lat = 1.2 - 0.3 * u;
-      setCamBase(
+      cam.setBase(
         home.x + dirX * dist + Math.cos(ang) * lat,
         hgy + 1.35 - 0.3 * u,
         home.z + dirZ * dist - Math.sin(ang) * lat,
@@ -1161,7 +1041,7 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
       // below the title, craning up to the high frame that hands off to gameplay.
       const lk = Math.min(1, Math.max(0, lt / (FEEL.intro.seconds - FEEL.intro.landStart)));
       const le = 1 - Math.pow(1 - lk, 3);
-      setCamBase(
+      cam.setBase(
         midSpawnX + 1.4 - le * 1.0,
         16.6 + le * 6.0,
         midSpawnZ + spawnGap * 0.55 + 15.4 - le * 3.2,
@@ -1174,7 +1054,8 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
     entries.forEach((entry, index) => {
       const op = entry.op;
       if (!op || entry.fallback) return;
-      const spot = landSpot(entry);
+      landSpot(entry, _landSpot);
+      const spot = _landSpot;
       const spawn = spawnOf(entry.team);
       const ground = spawnGround.get(entry.team);
       const gy = ground ? ground.y : spawn.y;
@@ -1221,21 +1102,21 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
               : "land";
     if (nextPhase !== phase) {
       // Blend across the skyfall -> parachute cut only; every other phase cut snaps.
-      camBlendNext = nextPhase === "parachute" && phase === "skyfall";
+      const blend = nextPhase === "parachute" && phase === "skyfall";
       if (nextPhase === "land") {
         landWide = false;
         landInsertPicked = false;
       }
       enterPhase(nextPhase);
-      camCut = true;
+      cam.cut(blend);
     }
     updateScene(dt, time);
-    resolveCamera(dt);
+    cam.resolve(dt);
   };
 
   const render = (): void => {
     // Publish live debug state for QA probes.
-    debug.time = Number(time.toFixed(3));
+    debug.time = r3(time);
     debug.presenterId = presenterShown?.memberId ?? null;
     debug.interiorReady = interiorReady;
     debug.ready = interiorReady && entries.every((e) => e.fallback || e.op?.hasClip("story_parachute"));
@@ -1268,25 +1149,25 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
       }
       slot.normalY = Number((entry ? (spawnGround.get(entry.team)?.normal.y ?? 1) : 1).toFixed(3));
     });
-    debug.camera.x = Number(camera.position.x.toFixed(2));
-    debug.camera.y = Number(camera.position.y.toFixed(2));
-    debug.camera.z = Number(camera.position.z.toFixed(2));
-    debug.camera.blend = Number(camPosOff.length().toFixed(3));
-    debug.camera.rot = Number(camRotVec.length().toFixed(4));
-    debug.camera.fov = Number(camera.fov.toFixed(2));
+    debug.camera.x = r2(camera.position.x);
+    debug.camera.y = r2(camera.position.y);
+    debug.camera.z = r2(camera.position.z);
+    debug.camera.blend = r3(cam.blend);
+    debug.camera.rot = r4(cam.rot);
+    debug.camera.fov = r2(camera.fov);
     debug.door.source = doorFrame.source;
-    debug.door.jp[0] = Number(doorFrame.center.x.toFixed(2));
-    debug.door.jp[1] = Number(doorFrame.center.y.toFixed(2));
-    debug.door.jp[2] = Number(doorFrame.center.z.toFixed(2));
-    debug.door.root[0] = Number(doorFrame.root.x.toFixed(2));
-    debug.door.root[1] = Number(doorFrame.root.y.toFixed(2));
-    debug.door.root[2] = Number(doorFrame.root.z.toFixed(2));
-    debug.door.gripLeft[0] = Number(doorFrame.gripLeft.x.toFixed(2));
-    debug.door.gripLeft[1] = Number(doorFrame.gripLeft.y.toFixed(2));
-    debug.door.gripLeft[2] = Number(doorFrame.gripLeft.z.toFixed(2));
-    debug.door.gripRight[0] = Number(doorFrame.gripRight.x.toFixed(2));
-    debug.door.gripRight[1] = Number(doorFrame.gripRight.y.toFixed(2));
-    debug.door.gripRight[2] = Number(doorFrame.gripRight.z.toFixed(2));
+    debug.door.jp[0] = r2(doorFrame.center.x);
+    debug.door.jp[1] = r2(doorFrame.center.y);
+    debug.door.jp[2] = r2(doorFrame.center.z);
+    debug.door.root[0] = r2(doorFrame.root.x);
+    debug.door.root[1] = r2(doorFrame.root.y);
+    debug.door.root[2] = r2(doorFrame.root.z);
+    debug.door.gripLeft[0] = r2(doorFrame.gripLeft.x);
+    debug.door.gripLeft[1] = r2(doorFrame.gripLeft.y);
+    debug.door.gripLeft[2] = r2(doorFrame.gripLeft.z);
+    debug.door.gripRight[0] = r2(doorFrame.gripRight.x);
+    debug.door.gripRight[1] = r2(doorFrame.gripRight.y);
+    debug.door.gripRight[2] = r2(doorFrame.gripRight.z);
     renderer.render(scene, camera);
   };
 
