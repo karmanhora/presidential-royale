@@ -12,11 +12,11 @@ import { getProfile } from "../../state/profile";
 import { levelFromXp } from "../../data/economy";
 import { eyeY } from "../aim";
 import { clampRenderCamera } from "../camera";
-import type { GameMap, MapPickupKind } from "../maps/types";
+import type { GameMap, MapLighting, MapPickupKind } from "../maps/types";
 import type { DistrictZone } from "../map";
 import { clamp, lerp } from "../math";
 import { specialForPolitician, type SpecialKind } from "../specials";
-import { mapleLightingFor, resolveMapleLightingPreset, type MapleLightingPreset } from "../maps/maple";
+import type { MapleLightingPreset } from "../maps/maple";
 import type {
   BotState,
   BurstEvent,
@@ -34,8 +34,9 @@ import { BOBBLEHEAD_POLITICIAN_ID, isBobbleheadTestActive } from "./bobbleheadGr
 import { RIFLE } from "../weapons";
 import { ArsenalWorldFx } from "./arsenalFx";
 import { loadBannerProp } from "./cinematicAssets";
-import { buildMapleArenaVisual } from "./mapleArenaVisual";
+import { buildMapleArenaVisual } from "./arenaVisual";
 import { createArenaTextures, type ArenaTextures } from "./arenaTextures";
+import { mapFogDensity, resolveMapLook } from "./mapLook";
 import { buildSky } from "./sky";
 import { MemeWorldFx } from "./memeFx";
 import { OperativeRig, type CharacterDebugStats } from "./operative";
@@ -634,9 +635,9 @@ export class Renderer {
   private readonly scene = new THREE.Scene();
   private readonly camera: THREE.PerspectiveCamera;
   private readonly dirLight: THREE.DirectionalLight;
-  /** Run 2.13: active Maple Heights lighting preset and fog density multiplier. */
+  /** Run 2.13: resolved map lighting and the active Maple Heights preset (null on GLB arenas). */
+  private readonly lighting: MapLighting;
   private readonly lightingPreset: MapleLightingPreset | null;
-  private readonly fogScale: number;
   private readonly rimLight: THREE.DirectionalLight;
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly fog: THREE.FogExp2;
@@ -787,10 +788,10 @@ export class Renderer {
     this.map = map;
     const applied: AppliedCosmetics | null = cosmetics ? resolveAppliedCosmetics(cosmetics.equipped, this.team) : null;
     // Run 2.13: Maple Heights can swap between the day and dusk presets (config switch in feel.ts).
-    const lightingPreset: MapleLightingPreset | null = map.id === "maple-heights" ? resolveMapleLightingPreset() : null;
-    const lighting = lightingPreset ? mapleLightingFor(lightingPreset) : map.lighting;
-    this.lightingPreset = lightingPreset;
-    this.fogScale = lighting.fogDensityScale ?? 1;
+    const look = resolveMapLook(map);
+    const lighting = look.lighting;
+    this.lighting = lighting;
+    this.lightingPreset = look.lightingPreset;
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
@@ -815,7 +816,7 @@ export class Renderer {
     void preloadWeaponModels();
 
     this.scene.background = new THREE.Color(lighting.background);
-    this.fog = new THREE.FogExp2(lighting.fogColor, 0.0062 * this.fogScale);
+    this.fog = new THREE.FogExp2(lighting.fogColor, mapFogDensity(lighting, quality));
     this.scene.fog = null;
 
     this.camera = new THREE.PerspectiveCamera(78, 16 / 9, 0.08, 520);
@@ -1233,7 +1234,7 @@ export class Renderer {
     // Exponential dusk fog on Medium and High (denser on High); street mist sheets are High only.
     const fogOn = spec.fogDensity !== null && this.fxOverride.fog !== false;
     this.fogActive = fogOn;
-    this.fog.density = (spec.fogDensity ?? 0.0062) * this.fogScale;
+    this.fog.density = mapFogDensity(this.lighting, this.quality);
     this.scene.fog = fogOn ? this.fog : null;
     if (this.mistMesh) this.mistMesh.visible = fogOn && spec.mist;
     // Half-res bloom runs on Medium and High only.

@@ -3,11 +3,10 @@ import { getPolitician, type Team } from "../../data/roster";
 import { FEEL } from "../feel";
 import { resolveAppliedCosmetics } from "../cosmetics/apply";
 import { pickFeatured, type IntroCast, type IntroCastMember } from "../../state/introCast";
-import { loadSettings, QUALITY_SPEC } from "../../state/settings";
-import { mapleLightingFor, resolveMapleLightingPreset } from "../maps/maple";
-import type { GameMap, MapLighting } from "../maps/types";
-import { createArenaTextures, type ArenaTextures } from "./arenaTextures";
-import { buildMapleArenaVisual } from "./mapleArenaVisual";
+import { loadSettings } from "../../state/settings";
+import type { GameMap } from "../maps/types";
+import { createArenaVisual, type ArenaVisual } from "./arenaVisual";
+import { mapFogDensity, resolveMapLook } from "./mapLook";
 import { buildSky } from "./sky";
 import { CinematicOperative } from "./cinematicOperative";
 import {
@@ -136,9 +135,8 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
 
   // The sky and landing shots use the selected map's own arena, sky, light and fog, so the
   // aerial view is the real battlefield and gameplay takes over on the same picture.
-  const lighting: MapLighting =
-    map.id === "maple-heights" ? mapleLightingFor(resolveMapleLightingPreset()) : map.lighting;
-  const fogDensity = (QUALITY_SPEC[loadSettings().quality].fogDensity ?? 0) * (lighting.fogDensityScale ?? 1);
+  const lighting = resolveMapLook(map).lighting;
+  const fogDensity = mapFogDensity(lighting, loadSettings().quality);
   const mapBackdrop = new THREE.Color(lighting.background);
   const mapFog = fogDensity > 0 ? new THREE.FogExp2(lighting.fogColor, fogDensity) : null;
   const skyDome = buildSky(lighting.sky, lighting.sunDir);
@@ -286,7 +284,7 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
     })
     .catch((error) => console.warn("Intro: plane interior failed to load.", error));
 
-  // ---------------------------------------------------------------- plane exterior + clouds + wind + ground
+  // ---------------------------------------------------------------- plane exterior + wind streaks + landing markers
   const plane = new THREE.Group();
   plane.name = "IntroPlane";
   skyGroup.add(plane);
@@ -393,10 +391,9 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
   let last = performance.now();
   let raf = 0;
 
-  // The map arena is assembled just after the first suite frame so the intro opens without a
-  // hitch; it then sits under the jump, skyfall, parachute and touchdown shots.
-  let arenaTextures: ArenaTextures | null = null;
-  let arenaOwned = false;
+  // The map arena is assembled just after the first suite frame and warmed offscreen, so the
+  // jump cut reveals it without a shader compile; it then stays under the sky and landing shots.
+  let arena: ArenaVisual | null = null;
   let arenaTimer = 0;
 
   const debug = {
@@ -785,14 +782,40 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
   const loadArena = (): void => {
     arenaTimer = 0;
     if (disposed) return;
-    if (map.world.kind === "gltf") {
-      // The clone shares geometry and materials with the live arena, so the intro does not own them.
-      mapGroup.add(map.world.scene.clone(true));
-      return;
-    }
-    arenaTextures = createArenaTextures();
-    arenaOwned = true;
-    mapGroup.add(buildMapleArenaVisual(arenaTextures).group);
+    arena = createArenaVisual(map);
+    mapGroup.add(arena.group);
+    // Warm the map now, during the suite: compile its shaders and upload its textures in a tiny
+    // offscreen pass so the jump cut reveals the arena without a dropped frame.
+    const warmTarget = new THREE.WebGLRenderTarget(32, 32);
+    const warmCamera = new THREE.PerspectiveCamera(60, 1, 0.05, 420);
+    warmCamera.position.set(midSpawnX, 26, midSpawnZ + spawnGap * 0.55 + 11);
+    warmCamera.lookAt(midSpawnX, 9.5, midSpawnZ - 6);
+    scene.background = mapBackdrop;
+    scene.fog = mapFog;
+    renderer.toneMappingExposure = lighting.exposure ?? 1.0;
+    skyGroup.visible = true;
+    plane.visible = true;
+    streaks.visible = true;
+    groundGroup.visible = true;
+    skyDome.visible = true;
+    mapGroup.visible = true;
+    for (const chute of chutes) if (chute) chute.visible = true;
+    renderer.setRenderTarget(warmTarget);
+    renderer.render(scene, warmCamera);
+    renderer.setRenderTarget(null);
+    warmTarget.dispose();
+    // enterPhase owns visibility and the update loop re-applies background, fog, exposure and
+    // lights every frame, so only the phase visibility is restored here.
+    const skyPhase = phase !== "suite";
+    skyGroup.visible = skyPhase;
+    skyDome.visible = skyPhase;
+    mapGroup.visible = skyPhase;
+    groundGroup.visible = skyPhase;
+    plane.visible = phase === "jump";
+    streaks.visible = phase === "skyfall" || phase === "parachute";
+    chutes.forEach((chute, index) => {
+      if (chute) chute.visible = phase === "parachute" && !entries[index].fallback;
+    });
   };
 
   enterPhase("suite");
@@ -861,18 +884,8 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
         if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
         else mat?.dispose();
       });
-      // The cloned GLB arena borrows geometry and materials from the live arena; only the
-      // Maple Heights visual owns its geometry, materials and textures.
-      if (arenaOwned) {
-        mapGroup.traverse((obj) => {
-          const mesh = obj as THREE.Mesh;
-          if (!mesh.isMesh) return;
-          mesh.geometry?.dispose();
-          if (Array.isArray(mesh.material)) mesh.material.forEach((m) => m.dispose());
-          else mesh.material?.dispose();
-        });
-      }
-      arenaTextures?.dispose();
+      arena?.dispose();
+      arena = null;
       renderer.dispose();
     },
   };

@@ -1,6 +1,7 @@
 import * as THREE from "three";
+import type { GameMap } from "../maps/types";
 import { buildArenaGeometries } from "./buildArena";
-import type { ArenaTextureKey, ArenaTextures } from "./arenaTextures";
+import { createArenaTextures, type ArenaTextureKey, type ArenaTextures } from "./arenaTextures";
 
 /**
  * Maple Heights static arena visual: one group of merged meshes (opaque, gloss, textured,
@@ -11,6 +12,43 @@ export interface MapleArenaVisual {
   group: THREE.Group;
   tvMaterial: THREE.MeshBasicMaterial;
   mistMesh: THREE.Mesh | null;
+}
+
+/** A detached arena visual for the match intro's sky and landing shots. */
+export interface ArenaVisual {
+  group: THREE.Group;
+  /** Free what this visual owns. A cloned GLB world borrows everything from the live map. */
+  dispose(): void;
+}
+
+/**
+ * Build the selected map's static arena for the intro. A GLB world (Capitol Hill Plaza,
+ * Redacted Island) is cloned from the loaded map and shares its geometry and materials, which
+ * the live arena keeps using; a Maple Heights arena is built fresh and owns its resources.
+ */
+export function createArenaVisual(map: GameMap): ArenaVisual {
+  const group = new THREE.Group();
+  group.name = "IntroArena";
+  if (map.world.kind === "gltf") {
+    group.add(map.world.scene.clone(true));
+    return { group, dispose: () => undefined };
+  }
+  const textures = createArenaTextures();
+  const maple = buildMapleArenaVisual(textures);
+  group.add(maple.group);
+  return {
+    group,
+    dispose: () => {
+      maple.group.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh) return;
+        mesh.geometry?.dispose();
+        if (Array.isArray(mesh.material)) mesh.material.forEach((m) => m.dispose());
+        else mesh.material?.dispose();
+      });
+      textures.dispose();
+    },
+  };
 }
 
 export function buildMapleArenaVisual(textures: ArenaTextures): MapleArenaVisual {
