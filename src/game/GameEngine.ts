@@ -50,7 +50,6 @@ import {
   ALLY_BOT_COUNT,
   EMPTY_INPUT,
   FIXED_DT,
-  KNOCKOUT_VOTES,
   createSimulation,
   currentWeapon,
   debugDamageBot,
@@ -59,6 +58,7 @@ import {
   stepSimulation,
 } from "./simulation";
 import type { PoliticianLoadout, SimulationState } from "./types";
+import { FEEL, KNOCKOUT_VOTES } from "./feel";
 import { clamp } from "./math";
 import { cameraClearanceAt } from "./camera";
 import type { CtfState, MatchMode, PlayerStats } from "./types";
@@ -499,7 +499,10 @@ export class GameEngine {
         if (event.type === "hitmarker") {
           this.hitCount++;
           pulseHit(event.kind, event.headshot === true);
-          playSfx("hitTick", { gain: event.kind === "knockout" ? 1.3 : 1 });
+          // Run 2.12: crisp body tick, higher headshot tick, distinct knockout confirm.
+          if (event.kind === "knockout") playSfx("hitKill", { gain: FEEL.effects.hitGain.knockout });
+          else if (event.headshot) playSfx("hitHeadshot", { gain: FEEL.effects.hitGain.headshot });
+          else playSfx("hitTick", { gain: FEEL.effects.hitGain.body });
           this.callbacks.onHit?.(event.kind);
         } else if (event.type === "damage") {
           // Run 2.8 damage feedback: split shield / health floating numbers (the vignette and

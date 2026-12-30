@@ -196,6 +196,8 @@ export interface PlayerState {
   crackSerial: number;
   /** Seconds until the next low-health heartbeat cue. */
   heartbeatTimer: number;
+  /** Run 2.12: transient damage-flash timer copied onto bot rig views (unused on the player). */
+  flashTimer?: number;
   weaponSlot: 0 | 1;
   /** Loadout primary; slot 1 carries slot1Weapon (the primary, or the power weapon on pickup). */
   primaryWeapon: WeaponId;
@@ -219,6 +221,8 @@ export interface PlayerState {
   specialTimer: number;
   specialLoop: number;
   specialSerial: number;
+  /** Run 2.12: seconds left on the one-shot "Special Ready" HUD flash. */
+  readyFlash: number;
   fireCooldown: number;
   muzzleKick: number;
   reloading: boolean;
@@ -253,6 +257,15 @@ export interface PlayerState {
   hurtTimer: number;
   hurtDirX: number;
   hurtDirZ: number;
+}
+
+/** Run 2.12: the hit that knocked the player out (respawn card "who / with what / arrow"). */
+export interface LastHit {
+  name: string;
+  weapon: string;
+  x: number;
+  z: number;
+  team: Team;
 }
 
 export interface DummyState {
@@ -588,6 +601,8 @@ export interface SimulationState {
   rng: number;
   events: SimEvent[];
   steps: number;
+  /** Run 2.12: latest hit that knocked the player out, or null before the first knockout. */
+  lastHit: LastHit | null;
   /** Meme layer. */
   pads: MemePadState[];
   feed: FeedEntry[];

@@ -3,10 +3,7 @@
 /* ---------------------------------------------------------------- capture flash */
 
 .hud-capture {
-  position: absolute;
-  left: 50%;
-  top: 118px;
-  transform: translateX(-50%);
+  position: relative;
   z-index: 7;
   display: flex;
   align-items: baseline;
@@ -38,8 +35,8 @@
 }
 
 @keyframes capture-pop {
-  0% { transform: translateX(-50%) translateY(-10px) scale(0.86); opacity: 0; }
-  100% { transform: translateX(-50%) translateY(0) scale(1); opacity: 1; }
+  0% { transform: translateY(-10px) scale(0.86); opacity: 0; }
+  100% { transform: none; opacity: 1; }
 }
 
 /* ---------------------------------------------------------------- emote wheel */
@@ -534,7 +531,7 @@
   }
   .match-over-lines li,
   .match-payout-lines li { font-size: 10px; }
-  .hud-capture { top: 78px; padding: 4px 10px 3px; font-size: 9.5px; }
+  .hud-capture { padding: 4px 10px 3px; font-size: 9.5px; }
   .hud-capture strong { font-size: 15px; }
   .emote-wheel-disc { width: min(400px, 88vh, 92vw); }
   .emote-slot { min-height: 14%; padding: 3px 3px 3px; }

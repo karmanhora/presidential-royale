@@ -7,6 +7,8 @@
  * and in an OfflineAudioContext (used by probeSounds to check levels and durations).
  */
 
+import { FEEL } from "../feel";
+
 export type SfxName =
   // Weapons and combat.
   | "rifle"
@@ -14,6 +16,9 @@ export type SfxName =
   | "dryFire"
   | "swap"
   | "hitTick"
+  // Run 2.12: higher crisp tick for headshots, distinct low + bell confirm for knockouts.
+  | "hitHeadshot"
+  | "hitKill"
   | "confettiPop"
   | "knockoutPop"
   | "respawnBlip"
@@ -128,6 +133,8 @@ export const SOUND_NAMES: readonly SfxName[] = [
   "dryFire",
   "swap",
   "hitTick",
+  "hitHeadshot",
+  "hitKill",
   "confettiPop",
   "knockoutPop",
   "respawnBlip",
@@ -494,16 +501,47 @@ interface GunLayers {
   tail: { dur: number; gain: number; f0: number; f1: number; q: number; taps: readonly number[] };
 }
 
-function gunShot(ctx: Ctx, dest: AudioNode, at: number, g: number, p: number, l: GunLayers): void {
-  noise(ctx, dest, at, { dur: l.crack.dur, gain: l.crack.gain * g, attack: 0.0015, filter: { type: "highpass", f0: l.crack.hp * p, q: 0.7 } });
-  tone(ctx, dest, at, { type: "square", f0: l.crack.clickF * p, f1: l.crack.clickF * 0.45 * p, dur: 0.015, gain: l.crack.clickGain * g, attack: 0.0015, filter: { type: "lowpass", f0: 5200, q: 0.7 } });
-  tone(ctx, dest, at, { f0: l.body.f0 * p, f1: l.body.f1 * p, dur: l.body.dur, gain: l.body.gain * g, attack: 0.003 });
-  noise(ctx, dest, at, { kind: "brown", dur: l.body.noiseDur, gain: l.body.noiseGain * g, filter: { type: "lowpass", f0: 820 * p, f1: 170 * p, q: 0.8 } });
-  noise(ctx, dest, at, { dur: l.tail.dur, gain: l.tail.gain * g, attack: 0.012, hold: l.tail.dur * 0.1, filter: { type: "bandpass", f0: l.tail.f0 * p, f1: l.tail.f1 * p, q: l.tail.q } });
-  for (let i = 0; i < l.tail.taps.length; i++) {
-    noise(ctx, dest, at + l.tail.taps[i], { dur: l.tail.dur * 0.4, gain: l.tail.gain * g * (0.6 / (i + 1)), attack: 0.01, filter: { type: "bandpass", f0: l.tail.f0 * p * 0.8, f1: l.tail.f1 * p * 0.72, q: l.tail.q } });
+let gunPunchCurve: Float32Array<ArrayBuffer> | null = null;
+
+/** Soft-knee saturator curve shared by every gun shot: linear up to 0.7, then rounds off to 0.98. */
+function getGunPunchCurve(): Float32Array<ArrayBuffer> {
+  if (gunPunchCurve) return gunPunchCurve;
+  const n = 1024;
+  const curve = new Float32Array(n);
+  const knee = 0.7;
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 2 - 1;
+    const ax = Math.abs(x);
+    const y = ax <= knee ? ax : knee + (0.98 - knee) * Math.tanh((ax - knee) / (0.98 - knee));
+    curve[i] = Math.sign(x) * y;
   }
-  noise(ctx, dest, at, { dur: 0.035, gain: 0.055 * g, attack: 0.004, filter: { type: "highpass", f0: 5400, q: 0.6 } });
+  gunPunchCurve = curve;
+  return curve;
+}
+
+function gunShot(ctx: Ctx, dest: AudioNode, at: number, g: number, p: number, l: GunLayers): void {
+  // Run 2.12 gun punch: drive every layer harder, then round off the top of the transient with
+  // a soft-knee saturator. Quiet and mid layers pass untouched (full gain lift); peaks stay
+  // under the probe limit (<= 1.05) and never hard-clip in the live mix.
+  const punch = FEEL.effects.gunPunch;
+  let out: AudioNode = dest;
+  if (punch > 1.001) {
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = getGunPunchCurve();
+    shaper.oversample = "2x";
+    shaper.connect(dest);
+    out = shaper;
+  }
+  g *= punch;
+  noise(ctx, out, at, { dur: l.crack.dur, gain: l.crack.gain * g, attack: 0.0015, filter: { type: "highpass", f0: l.crack.hp * p, q: 0.7 } });
+  tone(ctx, out, at, { type: "square", f0: l.crack.clickF * p, f1: l.crack.clickF * 0.45 * p, dur: 0.015, gain: l.crack.clickGain * g, attack: 0.0015, filter: { type: "lowpass", f0: 5200, q: 0.7 } });
+  tone(ctx, out, at, { f0: l.body.f0 * p, f1: l.body.f1 * p, dur: l.body.dur, gain: l.body.gain * g, attack: 0.003 });
+  noise(ctx, out, at, { kind: "brown", dur: l.body.noiseDur, gain: l.body.noiseGain * g, filter: { type: "lowpass", f0: 820 * p, f1: 170 * p, q: 0.8 } });
+  noise(ctx, out, at, { dur: l.tail.dur, gain: l.tail.gain * g, attack: 0.012, hold: l.tail.dur * 0.1, filter: { type: "bandpass", f0: l.tail.f0 * p, f1: l.tail.f1 * p, q: l.tail.q } });
+  for (let i = 0; i < l.tail.taps.length; i++) {
+    noise(ctx, out, at + l.tail.taps[i], { dur: l.tail.dur * 0.4, gain: l.tail.gain * g * (0.6 / (i + 1)), attack: 0.01, filter: { type: "bandpass", f0: l.tail.f0 * p * 0.8, f1: l.tail.f1 * p * 0.72, q: l.tail.q } });
+  }
+  noise(ctx, out, at, { dur: 0.035, gain: 0.055 * g, attack: 0.004, filter: { type: "highpass", f0: 5400, q: 0.6 } });
 }
 
 /** Small brass tick: a two-partial click used by bolts, latches and magazines. */
@@ -583,6 +621,31 @@ export const SOUND_DEFS: Record<SfxName, SoundDef> = {
       const g = opts.gain ?? 1;
       tone(ctx, dest, at, { f0: 1500, f1: 1280, dur: 0.038, gain: 0.12 * g, attack: 0.002 });
       noise(ctx, dest, at, { dur: 0.016, gain: 0.045 * g, filter: { type: "highpass", f0: 3000, q: 0.7 } });
+    },
+  },
+
+  hitHeadshot: {
+    throttleMs: 32,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      // Run 2.12 headshot tick: clearly higher and brighter than the body tick, with a tiny ping.
+      tone(ctx, dest, at, { type: "triangle", f0: 2450, f1: 2120, dur: 0.036, gain: 0.15 * g, attack: 0.0015 });
+      tone(ctx, dest, at, { f0: 3720, dur: 0.075, gain: 0.065 * g, attack: 0.0015 });
+      noise(ctx, dest, at, { dur: 0.014, gain: 0.055 * g, filter: { type: "highpass", f0: 5200, q: 0.7 } });
+    },
+  },
+
+  hitKill: {
+    throttleMs: 60,
+    dur: 0.5,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      // Run 2.12 knockout confirm: low thump, short air slap, then a tight rising two-note bell.
+      tone(ctx, dest, at, { f0: 185, f1: 54, dur: 0.17, gain: 0.44 * g, attack: 0.003 });
+      noise(ctx, dest, at, { kind: "brown", dur: 0.12, gain: 0.2 * g, filter: { type: "lowpass", f0: 720, f1: 180, q: 0.8 } });
+      noise(ctx, dest, at, { dur: 0.024, gain: 0.1 * g, filter: { type: "highpass", f0: 4200, q: 0.7 } });
+      bell(ctx, dest, at + 0.015, 988, 0.17 * g, 0.24, 1.3);
+      bell(ctx, dest, at + 0.085, 1480, 0.16 * g, 0.3, 1.4);
     },
   },
 
@@ -1195,7 +1258,7 @@ export const SOUND_DEFS: Record<SfxName, SoundDef> = {
     dur: 0.5,
     hear: 72,
     play(ctx, dest, at, opts) {
-      const g = opts.gain ?? 1;
+      const g = (opts.gain ?? 1) * FEEL.effects.gunPunch;
       // Red Tape Launcher: the tube thunks, then the sticky glob whooshes out of the barrel.
       tone(ctx, dest, at, { f0: 165, f1: 58, dur: 0.17, gain: 0.55 * g, attack: 0.004 });
       noise(ctx, dest, at, { kind: "brown", dur: 0.13, gain: 0.32 * g, filter: { type: "lowpass", f0: 620, f1: 190, q: 0.8 } });
@@ -1235,7 +1298,7 @@ export const SOUND_DEFS: Record<SfxName, SoundDef> = {
     dur: 0.62,
     hear: 98,
     play(ctx, dest, at, opts) {
-      const g = opts.gain ?? 1;
+      const g = (opts.gain ?? 1) * FEEL.effects.gunPunch;
       // Pork Barrel Launcher: mortar thunk and latch clank, then the barrel's air whoosh.
       tone(ctx, dest, at, { f0: 112, f1: 34, dur: 0.38, gain: 0.72 * g, attack: 0.004 });
       noise(ctx, dest, at, { kind: "brown", dur: 0.34, gain: 0.46 * g, filter: { type: "lowpass", f0: 420, f1: 110, q: 0.8 } });

@@ -45,9 +45,19 @@
 .hud-topcenter {
   top: 12px;
   left: 50%;
-  justify-content: center;
-  max-width: 58vw;
+  z-index: 4;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: 94vw;
   transform: translateX(-50%);
+  pointer-events: none;
+}
+
+/* Every top message stacks below the scoreboard, so none can overlap the score / district strip. */
+.hud-topcenter > * {
+  flex: none;
 }
 
 .hud-topright {
@@ -374,7 +384,7 @@
 }
 
 .hitmarker--knockout {
-  animation-duration: 360ms;
+  animation-duration: 460ms;
 }
 
 .hitmarker-tick {
@@ -405,13 +415,18 @@
   transform: rotate(315deg);
 }
 
+/* Run 2.12 knockout marker: a much bigger crosshair with a red glow so the finish reads at once. */
 .hitmarker--knockout .hitmarker-tick {
-  top: -21px;
-  left: -2px;
-  width: 4px;
-  height: 14px;
-  transform-origin: 50% 21px;
+  top: -34px;
+  left: -3px;
+  width: 6px;
+  height: 24px;
+  border-width: 1.5px;
+  transform-origin: 50% 34px;
   background: var(--red);
+  box-shadow:
+    0 0 0 1px rgba(255, 246, 230, 0.8),
+    0 0 12px rgba(255, 84, 64, 0.95);
 }
 
 /* Approval, bottom left */
@@ -643,6 +658,14 @@
   color: var(--ink);
 }
 
+/* Run 2.12: "Special Ready" sits small in the bottom bar after its one-shot flash. */
+.event-pip--special {
+  border-color: var(--ink);
+  background: #ffd23f;
+  color: var(--ink);
+  box-shadow: 0 0 0 2px rgba(255, 210, 63, 0.35);
+}
+
 /* Click-to-capture prompt */
 
 .arena-lock {
@@ -785,19 +808,32 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Knockout banners, under the district pills and above the crosshair. */
+/* Knockout banners: Run 2.12 keeps one gag on screen at a time, small and docked to the right
+   edge while alive, and large in the top flow (below the score strip) only while knocked out. */
 
 .hud-banner-slot {
-  position: absolute;
-  top: 112px;
-  left: 50%;
-  z-index: 1;
   display: flex;
-  justify-content: center;
   width: max-content;
-  max-width: min(600px, 64vw);
-  transform: translateX(-50%);
   pointer-events: none;
+}
+
+.hud-banner-slot--small {
+  position: fixed;
+  top: 128px;
+  right: 16px;
+  z-index: 3;
+  justify-content: flex-end;
+  max-width: min(520px, 46vw);
+  transform: scale(0.58);
+  transform-origin: top right;
+}
+
+.hud-banner-slot--large {
+  position: static;
+  z-index: 2;
+  justify-content: center;
+  max-width: min(600px, 84vw);
+  transform-origin: 50% 0;
 }
 
 .hud-banner {
@@ -1158,7 +1194,40 @@
   }
 
   .hud-topcenter {
-    max-width: 66vw;
+    max-width: 94vw;
+  }
+
+  .hud-banner-slot--small {
+    top: 104px;
+    right: 10px;
+    transform: scale(0.5);
+  }
+}
+
+@media (max-height: 520px) {
+  .hud-topcenter {
+    top: 8px;
+    gap: 4px;
+  }
+
+  .hud-banner-slot--small {
+    top: 82px;
+    right: 8px;
+    transform: scale(0.44);
+  }
+
+  .special-banner {
+    padding: 6px 18px 8px;
+  }
+
+  .hud-ctf-event {
+    padding: 4px 12px;
+    font-size: 15px;
+  }
+
+  .special-ready {
+    padding: 4px 12px 4px 9px;
+    font-size: 10.5px;
   }
 }
 
@@ -1254,10 +1323,10 @@
 
 /* SPECIAL READY broadcast flag */
 
+/* Run 2.12: one-shot flash in the top flow (below the score strip); never a persistent overlay. */
+
 .special-ready {
-  position: absolute;
-  top: clamp(88px, 12vh, 122px);
-  left: 50%;
+  position: relative;
   z-index: 5;
   display: flex;
   align-items: center;
@@ -1275,8 +1344,7 @@
   text-transform: uppercase;
   white-space: nowrap;
   pointer-events: none;
-  transform: translateX(-50%);
-  animation: ready-pulse 1.15s ease-in-out infinite;
+  animation: ready-flash 1.6s var(--ease-out) both;
 }
 
 .special-ready-dot {
@@ -1285,7 +1353,6 @@
   border-radius: 50%;
   background: #ff5a4a;
   box-shadow: 0 0 8px rgba(255, 90, 74, 0.9);
-  animation: ready-blink 0.72s steps(2, start) infinite;
 }
 
 .special-ready-sub {
@@ -1307,13 +1374,11 @@
 /* Character special banner (broadcast lower-third style plate) */
 
 .special-banner {
-  position: absolute;
-  top: clamp(88px, 12vh, 122px);
-  left: 50%;
+  position: relative;
   z-index: 6;
-  min-width: min(460px, 80vw);
+  min-width: min(420px, 74vw);
   max-width: 86vw;
-  padding: 10px 26px 12px;
+  padding: 8px 24px 10px;
   border: 3px solid #f2b632;
   border-radius: 6px;
   background: #1b1424;
@@ -1322,7 +1387,6 @@
     0 0 0 1px rgba(246, 238, 224, 0.25);
   text-align: center;
   pointer-events: none;
-  transform: translateX(-50%);
   animation: special-in 420ms var(--ease-out) both;
 }
 
@@ -1424,44 +1488,57 @@
 @keyframes special-in {
   0% {
     opacity: 0;
-    transform: translateX(-50%) scale(0.84);
+    transform: scale(0.84);
   }
   62% {
     opacity: 1;
-    transform: translateX(-50%) scale(1.035);
+    transform: scale(1.035);
   }
   100% {
     opacity: 1;
-    transform: translateX(-50%) scale(1);
+    transform: scale(1);
   }
 }
 
-@keyframes ready-pulse {
-  0%,
+/* One-shot: pops bright, flashes a ring, then fades out and unmounts. */
+@keyframes ready-flash {
+  0% {
+    opacity: 0;
+    transform: scale(0.7);
+    box-shadow: 0 0 0 0 rgba(242, 182, 50, 0.85), 3px 3px 0 var(--hud-shadow);
+  }
+  10% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+  18% {
+    transform: scale(1);
+  }
+  38% {
+    box-shadow: 0 0 0 12px rgba(242, 182, 50, 0), 3px 3px 0 var(--hud-shadow);
+  }
+  72% {
+    opacity: 1;
+    box-shadow: 0 0 0 0 rgba(242, 182, 50, 0), 3px 3px 0 var(--hud-shadow);
+  }
   100% {
-    box-shadow:
-      0 0 0 0 rgba(242, 182, 50, 0.55),
-      3px 3px 0 var(--hud-shadow);
-  }
-  50% {
-    box-shadow:
-      0 0 0 5px rgba(242, 182, 50, 0),
-      3px 3px 0 var(--hud-shadow);
-  }
-}
-
-@keyframes ready-blink {
-  to {
-    opacity: 0.25;
+    opacity: 0;
+    transform: scale(0.96);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .special-ready,
-  .special-ready-dot,
+  .special-ready {
+    animation: ready-flash-reduced 1.6s linear both;
+  }
   .special-banner {
     animation: none;
   }
+}
+
+@keyframes ready-flash-reduced {
+  0%, 70% { opacity: 1; }
+  100% { opacity: 0; }
 }
 
 /* ---------- First-person view: dynamic crosshair, Exit Poll scope, redaction bars, laser glow ---------- */
@@ -1715,7 +1792,8 @@
   left: 50%;
   top: 62%;
   z-index: 12;
-  min-width: 250px;
+  min-width: 290px;
+  max-width: min(430px, 88vw);
   padding: 12px 22px 14px;
   border: 1px solid var(--ink);
   border-radius: 8px;
@@ -1737,13 +1815,59 @@
 }
 
 .respawn-sub {
-  margin: 4px 0 0;
+  margin: 5px 0 0;
   font-family: var(--font-sans);
   font-size: 12.5px;
   font-weight: 650;
   letter-spacing: 0.02em;
   color: var(--label-ink);
   font-variant-numeric: tabular-nums;
+}
+
+/* Run 2.12: who knocked the player out, with what, and an arrow toward them. */
+.respawn-killer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 7px;
+  padding: 4px 12px 4px 7px;
+  border: 1px solid var(--ink);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.respawn-killer-text strong {
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.respawn-arrow {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 25px;
+  height: 25px;
+  border-radius: 50%;
+  background: var(--red);
+  color: #fff3d6;
+  box-shadow: 0 0 0 2px rgba(255, 90, 74, 0.3);
+  transform-origin: 50% 50%;
+  transition: transform 120ms linear;
+}
+
+.respawn-arrow svg {
+  display: block;
+  width: 14px;
+  height: 14px;
 }
 
 @keyframes respawn-in {
@@ -2170,11 +2294,8 @@
 }
 
 .hud-ctf-event {
-  position: absolute;
-  left: 50%;
-  top: 21%;
+  position: relative;
   z-index: 13;
-  transform: translateX(-50%);
   padding: 6px 18px;
   border-radius: 8px;
   border: 2px solid var(--ink);
@@ -2200,11 +2321,11 @@
 @keyframes ctf-event-in {
   from {
     opacity: 0;
-    transform: translate(-50%, -8px) scale(0.94);
+    transform: translateY(-8px) scale(0.94);
   }
   to {
     opacity: 1;
-    transform: translate(-50%, 0) scale(1);
+    transform: none;
   }
 }
 

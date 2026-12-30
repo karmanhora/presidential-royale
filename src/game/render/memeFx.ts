@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { Team } from "../../data/roster";
 import { ITEM_TIMERS, MEME_ITEMS, PAD_ROTATION, type MemeItemId } from "../meme";
+import { FEEL } from "../feel";
 import { clamp } from "../math";
 import type { SimulationState } from "../types";
 import {
@@ -392,6 +393,8 @@ export class MemeWorldFx {
   private bubbleAccum = 0;
   private readonly bubbleMatrix = new THREE.Matrix4();
   private readonly bubblePos = new THREE.Vector3();
+  private readonly bubbleProj = new THREE.Vector3();
+  private readonly bubbleEdge = new THREE.Vector3();
   private readonly bubbleScale = new THREE.Vector3();
   private bubbleLive = 0;
 
@@ -791,9 +794,7 @@ export class MemeWorldFx {
       const fz = -Math.cos(yaw);
       const rx = Math.cos(yaw);
       const rz = -Math.sin(yaw);
-      const ox = px + fx * 0.8 + rx * 0.38;
-      const oy = py + 1.28 - 0.46 * p.crouchBlend + 0.05;
-      const oz = pz + fz * 0.8 + rz * 0.38;
+      const bubbleCfg = FEEL.effects.bubble;
       this.bubbleAccum += dt * BUBBLE_SPAWN_RATE;
       let spawns = Math.min(6, Math.floor(this.bubbleAccum));
       if (spawns < 1 && this.bubbleAccum >= 1) spawns = 1;
@@ -802,8 +803,14 @@ export class MemeWorldFx {
         if (!slot) break;
         this.bubbleAccum -= 1;
         const speed = 6.8 + Math.random() * 4.4;
-        const side = (Math.random() - 0.5) * 3.4;
+        // Run 2.12: bubbles leave from either side of the weapon and drift outwards, so the
+        // swarm frames the view instead of covering the crosshair.
+        const sideSign = Math.random() < 0.5 ? -1 : 1;
+        const side = sideSign * bubbleCfg.sideSpread * (0.35 + Math.random() * 0.9);
         const up = 0.05 + Math.random() * 1.3;
+        const ox = px + fx * 0.8 + rx * 0.38 + rx * sideSign * 0.5;
+        const oy = py + 1.28 - 0.46 * p.crouchBlend + 0.05;
+        const oz = pz + fz * 0.8 + rz * 0.38 + rz * sideSign * 0.5;
         slot.active = true;
         slot.x = ox + (Math.random() - 0.5) * 0.12;
         slot.y = oy + (Math.random() - 0.5) * 0.1;
@@ -840,7 +847,25 @@ export class MemeWorldFx {
       b.z += b.vz * dt;
       const tail = clamp(b.life / 0.2, 0, 1);
       const wobble = 0.86 + 0.14 * Math.sin(b.phase + time * 16);
-      const s = b.size * 0.68 * wobble * tail;
+      let s = b.size * 0.68 * wobble * tail;
+      // Screen-space keep-out: test the bubble's whole camera-facing quad (half-size 0.28 x
+      // 0.2275 times s, matching PlaneGeometry(0.56, 0.455)), not only its centre. Any overlap
+      // with the keep-out box collapses it to zero size (it keeps flying and pops back out
+      // once the quad leaves the box).
+      this.bubbleProj.set(b.x, b.y, b.z).project(camera);
+      const inFront = this.bubbleProj.z > -1 && this.bubbleProj.z < 1;
+      let blocked = !inFront;
+      if (inFront && s > 0) {
+        const m = camera.matrixWorld.elements;
+        this.bubbleEdge.set(b.x + m[0] * 0.28 * s, b.y + m[1] * 0.28 * s, b.z + m[2] * 0.28 * s).project(camera);
+        const halfX = Math.abs(this.bubbleEdge.x - this.bubbleProj.x);
+        this.bubbleEdge.set(b.x + m[4] * 0.2275 * s, b.y + m[5] * 0.2275 * s, b.z + m[6] * 0.2275 * s).project(camera);
+        const halfY = Math.abs(this.bubbleEdge.y - this.bubbleProj.y);
+        const kx = FEEL.effects.bubble.keepOutX;
+        const ky = FEEL.effects.bubble.keepOutY;
+        blocked = Math.abs(this.bubbleProj.x) - halfX < kx && Math.abs(this.bubbleProj.y) - halfY < ky;
+      }
+      if (blocked) s = 0;
       this.bubblePos.set(b.x, b.y, b.z);
       this.bubbleScale.set(s, s, s);
       this.bubbleMatrix.compose(this.bubblePos, camera.quaternion, this.bubbleScale);

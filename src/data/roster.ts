@@ -18,7 +18,7 @@ export interface Politician {
   team: Team;
   teamName: string;
   slogan: string;
-  /** Flavor text only in M0. */
+  /** Short trait line. */
   trait: string;
   stageNote: string;
   defaultClass: ClassId;
@@ -35,19 +35,19 @@ export const CAMPAIGN_CLASSES: readonly CampaignClass[] = [
     id: "hype",
     name: "Hype Machine",
     line: "Runs on rallies and a playlist nobody can unhear.",
-    stageNote: "Crowd-pleaser. Flavor pick only in M0.",
+    stageNote: "Crowd-pleaser.",
   },
   {
     id: "union",
     name: "Union Boss",
     line: "Knows every back room and every diner booth.",
-    stageNote: "Backroom organizer. Flavor pick only in M0.",
+    stageNote: "Backroom organizer.",
   },
   {
     id: "attack",
     name: "Attack Dog",
     line: "Never lets a talking point go unanswered.",
-    stageNote: "Relentless closer. Flavor pick only in M0.",
+    stageNote: "Relentless closer.",
   },
 ];
 

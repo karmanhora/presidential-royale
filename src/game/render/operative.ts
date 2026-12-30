@@ -5,7 +5,7 @@ import type { SimulationState } from "../types";
 import type { MeleeSkinId, WeaponId } from "../weapons";
 import { GlbOperative } from "./glbOperative";
 import { loadOperativeTemplate } from "./glbLoader";
-import { createNameplate, type NameplateHandle } from "./nameplate";
+import { createNameplate, type NameplateHandle, type NameplateRole } from "./nameplate";
 import { PrimitiveOperative } from "./operativePrimitive";
 import type { CharacterDebugStats } from "./operativeTypes";
 
@@ -19,6 +19,10 @@ export interface OperativeOptions {
   fallback?: boolean;
   /** Equipped suit, tie and weapon skin applied when the GLB rig is built. */
   cosmetics?: AppliedCosmetics | null;
+  /** Run 2.12: how the nameplate reads (player, ally with ALLY tag, enemy with bright edge). */
+  role?: NameplateRole;
+  /** Run 2.12: bright team-colour inverted-hull outline on rivals only. */
+  outline?: boolean;
 }
 
 export type OperativeReadyState = "glb" | "fallback" | "failed";
@@ -81,7 +85,7 @@ export class OperativeRig {
   private fade = 1;
 
   constructor(politician: Politician, options: OperativeOptions = {}) {
-    this.plate = createNameplate(politician);
+    this.plate = createNameplate(politician, options.role ?? "player");
     this.nameplate = this.plate.sprite;
     this.root.name = "Operative";
 
@@ -97,7 +101,7 @@ export class OperativeRig {
           }
           let rig: GlbOperative;
           try {
-            rig = new GlbOperative(politician, template, this.plate, options.cosmetics ?? null);
+            rig = new GlbOperative(politician, template, this.plate, options.cosmetics ?? null, options.outline === true);
           } catch (error) {
             console.warn("Operative GLB rig could not start; keeping the fallback.", error);
             resolve(this.fallback ? "fallback" : "failed");
@@ -174,6 +178,16 @@ export class OperativeRig {
   flashMuzzle(weapon: WeaponId): void {
     if (this.glb) this.glb.flashMuzzle(weapon);
     else if (this.fallback) this.fallback.flashMuzzle(weapon);
+  }
+
+  /** Run 2.12: grow the enemy outline with camera distance (no-op without an outline). */
+  setOutlineDistance(distance: number): void {
+    this.glb?.setOutlineDistance(distance);
+  }
+
+  /** Run 2.12: white hit flash pulse (0..1) and quick flinch on a damaged rig. */
+  setHitFlash(value: number): void {
+    this.glb?.setHitFlash(value);
   }
 
   /**

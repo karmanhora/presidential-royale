@@ -19,7 +19,8 @@ import {
 } from "../game/weapons";
 import { crosshairGapForSpread, shotSpread } from "../game/aim";
 import { currentWeapon } from "../game/simulation";
-import type { FeedEntry, MatchMode, PickupToastKind, PlayerStats, SimulationState } from "../game/types";
+import { MATCH_START_SECONDS, SCORE_TARGET } from "../game/feel";
+import type { FeedEntry, LastHit, MatchMode, PickupToastKind, PlayerState, PlayerStats, SimulationState } from "../game/types";
 
 export interface HudSnapshot {
   hp: number;
@@ -93,6 +94,8 @@ export interface HudSnapshot {
   opinion: number;
   opinionMax: number;
   specialReady: boolean;
+  /** Run 2.12: seconds left on the one-shot "Special Ready" flash (0 = no flash). */
+  specialReadyFlash: number;
   specialActive: boolean;
   specialTimer: number;
   specialDuration: number;
@@ -114,6 +117,10 @@ export interface HudSnapshot {
   hurtTimer: number;
   /** Screen-relative direction toward the attacker in degrees, 0 = ahead, +90 = right. */
   hurtAngle: number;
+  /** Run 2.12 respawn card: who knocked the player out, with what, and the screen angle to them. */
+  killedBy: string;
+  killedWith: string;
+  killerAngle: number;
   /** Emote wheel layer: active emote, district capture flash and the bot's reaction bubble. */
   emote: EmoteId | null;
   emoteName: string;
@@ -189,8 +196,8 @@ const INITIAL_HUD: HudSnapshot = {
   location: "Blue HQ",
   mapName: "Maple Heights",
   zones: [],
-  timer: "3:42",
-  timerSeconds: 222,
+  timer: `${Math.floor(MATCH_START_SECONDS / 60)}:${String(MATCH_START_SECONDS % 60).padStart(2, "0")}`,
+  timerSeconds: MATCH_START_SECONDS,
   aiming: false,
   sliding: false,
   abilityActive: false,
@@ -217,6 +224,7 @@ const INITIAL_HUD: HudSnapshot = {
   opinion: 0,
   opinionMax: OPINION.max,
   specialReady: false,
+  specialReadyFlash: 0,
   specialActive: false,
   specialTimer: 0,
   specialDuration: 6,
@@ -227,7 +235,7 @@ const INITIAL_HUD: HudSnapshot = {
   specialRule: "",
   redScore: 0,
   blueScore: 0,
-  targetScore: 270,
+  targetScore: SCORE_TARGET,
   winner: null,
   matchOver: false,
   suddenDeath: false,
@@ -235,6 +243,9 @@ const INITIAL_HUD: HudSnapshot = {
   respawnTimer: 0,
   hurtTimer: 0,
   hurtAngle: 0,
+  killedBy: "",
+  killedWith: "",
+  killerAngle: 0,
   emote: null,
   emoteName: "",
   emoteTimer: 0,
@@ -282,6 +293,25 @@ export interface ViewSnapshot {
  */
 function crosshairGapFor(sim: SimulationState, weapon = currentWeapon(sim)): number {
   return crosshairGapForSpread(shotSpread(sim.player, weapon));
+}
+
+/** Run 2.12 respawn card fields: filled only while the player is dead, from the fatal hit. */
+function killerFields(p: PlayerState, lastHit: LastHit | null): { killedBy: string; killedWith: string; killerAngle: number } {
+  if (!p.dead || !lastHit) return { killedBy: "", killedWith: "", killerAngle: 90 };
+  const fx = -Math.sin(p.yaw);
+  const fz = -Math.cos(p.yaw);
+  const rx = Math.cos(p.yaw);
+  const rz = -Math.sin(p.yaw);
+  const dx = lastHit.x - p.x;
+  const dz = lastHit.z - p.z;
+  const len = Math.hypot(dx, dz) || 1;
+  const relRight = (dx / len) * rx + (dz / len) * rz;
+  const relFwd = (dx / len) * fx + (dz / len) * fz;
+  return {
+    killedBy: lastHit.name,
+    killedWith: lastHit.weapon,
+    killerAngle: Math.round((Math.atan2(relRight, relFwd) * 180) / Math.PI),
+  };
 }
 
 export function snapshotFromSimulation(sim: SimulationState, view?: ViewSnapshot): HudSnapshot {
@@ -374,6 +404,7 @@ export function snapshotFromSimulation(sim: SimulationState, view?: ViewSnapshot
     opinion: Math.round(p.opinion * 10) / 10,
     opinionMax: OPINION.max,
     specialReady: p.opinion >= OPINION.max && p.specialTimer <= 0,
+    specialReadyFlash: p.specialTimer <= 0 ? tenths(p.readyFlash ?? 0) : 0,
     specialActive: p.specialTimer > 0,
     specialTimer: tenths(p.specialTimer),
     specialDuration: special.duration,
@@ -392,6 +423,7 @@ export function snapshotFromSimulation(sim: SimulationState, view?: ViewSnapshot
     respawnTimer: p.dead ? tenths(p.respawnTimer) : 0,
     hurtTimer: p.dead || sim.matchOver ? 0 : Math.round(p.hurtTimer * 20) / 20,
     hurtAngle,
+    ...killerFields(p, sim.lastHit),
     emote: p.emote,
     emoteName: p.emote ? emoteById(p.emote)?.name ?? "" : "",
     emoteTimer: p.emote ? tenths(p.emoteTimer) : 0,
@@ -485,6 +517,7 @@ function hudEqual(a: HudSnapshot, b: HudSnapshot): boolean {
     a.meleeSkin === b.meleeSkin &&
     Math.abs(a.opinion - b.opinion) < 0.05 &&
     a.specialReady === b.specialReady &&
+    a.specialReadyFlash === b.specialReadyFlash &&
     a.specialActive === b.specialActive &&
     a.specialTimer === b.specialTimer &&
     a.specialSerial === b.specialSerial &&
@@ -498,6 +531,9 @@ function hudEqual(a: HudSnapshot, b: HudSnapshot): boolean {
     a.respawnTimer === b.respawnTimer &&
     a.hurtTimer === b.hurtTimer &&
     a.hurtAngle === b.hurtAngle &&
+    a.killedBy === b.killedBy &&
+    a.killedWith === b.killedWith &&
+    a.killerAngle === b.killerAngle &&
     a.emote === b.emote &&
     a.emoteName === b.emoteName &&
     a.emoteTimer === b.emoteTimer &&

@@ -42,6 +42,7 @@ import {
   rayCylinder,
   resolveCircleAgainstSolids,
 } from "./math";
+import { FEEL, KNOCKOUT_VOTES, MATCH_START_SECONDS, SCORE_TARGET } from "./feel";
 import { OPINION, SPECIAL_TUNING, specialForPolitician, type SpecialDef } from "./specials";
 import { CTF, PICKUPS, botNeedsPickup, type PickupKind } from "./pickups";
 import { relocatePickup, rollPickupSpawns } from "./pickupSpawns";
@@ -68,6 +69,7 @@ import {
   reloadCuesFor,
   secondaryWeaponFor,
   weaponById,
+  weaponDisplayName,
   type WeaponDef,
   type WeaponId,
 } from "./weapons";
@@ -77,7 +79,6 @@ export const PLAYER_RADIUS = 0.38;
 export const PLAYER_HEIGHT_STAND = 1.8;
 export const PLAYER_HEIGHT_CROUCH = 1.12;
 export const STEP_UP = 0.55;
-export const MATCH_START_SECONDS = 222;
 /** Run 2.8 health model: 100 shield over 100 health. */
 export const HEALTH_MAX = 100;
 export const SHIELD_MAX = 100;
@@ -118,10 +119,6 @@ export const RESPAWN_TIME = 3;
 export const SQUAD_SIZE = 5;
 export const ALLY_BOT_COUNT = SQUAD_SIZE - 1;
 export const RIVAL_BOT_COUNT = SQUAD_SIZE;
-/** Electoral votes per knockout: 10 knockouts reach the 270 needed to win. */
-export const KNOCKOUT_VOTES = 27;
-/** Electoral votes needed to win the match (the first to 270 rule). */
-export const SCORE_TARGET = 270;
 const SLIDE_DURATION = 0.78;
 /** Neutral district hold time (s) before the campaign captures it: one capture per district per match. */
 const CAPTURE_HOLD_TIME = 2;
@@ -275,6 +272,7 @@ export function createSimulation(
     specialTimer: 0,
     specialLoop: 0,
     specialSerial: 0,
+    readyFlash: 0,
     fireCooldown: 0,
     muzzleKick: 0,
     reloading: false,
@@ -324,6 +322,7 @@ export function createSimulation(
     toast: null,
     toastSerial: 0,
     stats: { shotsFired: 0, shotsHit: 0, headshots: 0, damageDealt: 0, deaths: 0, cashPickups: 0 },
+    lastHit: null,
     team,
     politicianId: loadout.politician.id,
     classId: loadout.classId,
@@ -534,6 +533,7 @@ export function stepSimulation(
 
   // Knocked-out player: the camera holds at HQ while the respawn timer runs and the squads play on.
   if (p.dead) {
+    if (p.readyFlash > 0) p.readyFlash = Math.max(0, p.readyFlash - dt);
     if (p.hurtTimer > 0) p.hurtTimer = Math.max(0, p.hurtTimer - dt);
     if (p.shieldCrackTimer > 0) p.shieldCrackTimer = Math.max(0, p.shieldCrackTimer - dt);
     p.respawnTimer -= dt;
@@ -554,6 +554,7 @@ export function stepSimulation(
     return;
   }
   if (p.spawnProtect > 0) p.spawnProtect = Math.max(0, p.spawnProtect - dt);
+  if (p.readyFlash > 0) p.readyFlash = Math.max(0, p.readyFlash - dt);
   if (p.hurtTimer > 0) p.hurtTimer = Math.max(0, p.hurtTimer - dt);
   if (p.shieldCrackTimer > 0) p.shieldCrackTimer = Math.max(0, p.shieldCrackTimer - dt);
 
@@ -1165,7 +1166,11 @@ function addOpinion(sim: SimulationState, amount: number): void {
   const before = sim.player.opinion;
   const after = Math.min(OPINION.max, before + amount);
   sim.player.opinion = after;
-  if (before < OPINION.max && after >= OPINION.max) cue(sim, "specialReady");
+  if (before < OPINION.max && after >= OPINION.max) {
+    // Run 2.12: one-shot HUD flash; the persistent state becomes a small bottom-bar chip.
+    sim.player.readyFlash = FEEL.effects.specialReadyFlashSeconds;
+    cue(sim, "specialReady");
+  }
 }
 
 /** True while The Orator's 4 s fact-check window is running. */
@@ -1388,14 +1393,15 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
   if (hitAny) {
     sim.stats.shotsHit += 1;
     if (headshotAny) sim.stats.headshots += 1;
+    // Run 2.12: the hitmarker event drives the crisp hit / headshot / knockout sound instead of a pop.
     sim.events.push({ type: "hitmarker", kind: knockoutAny ? "knockout" : "hit", headshot: headshotAny });
-    cue(sim, "confettiPop", undefined, undefined, knockoutAny ? 1.5 : 1);
   }
 }
 
 function applyRecoil(sim: SimulationState, weapon: WeaponDef): void {
   const p = sim.player;
-  const aimDamp = p.aiming ? 0.72 : 1;
+  // Run 2.12: per-gun camera recoil multiplier (sharper kick; recovery lives in the viewmodel).
+  const aimDamp = (p.aiming ? 0.72 : 1) * FEEL.recoil[weapon.model].cameraMult;
   p.pitch = clamp(p.pitch + weapon.recoilPitch * aimDamp, -1.05, 1.02);
   p.yaw += (rand(sim) * 2 - 1) * weapon.recoilYaw * aimDamp;
 }
@@ -1425,6 +1431,7 @@ function registerKnockout(
   line: string,
   flair: string | null = null,
   headshot = false,
+  skipPop = false,
 ): void {
   sim.knockoutCount++;
   sim.feed.unshift({ id: sim.knockoutCount, line, team, flair, ...(headshot ? { headshot: true } : {}) });
@@ -1437,7 +1444,8 @@ function registerKnockout(
     timer: ITEM_TIMERS.banner,
     maxTimer: ITEM_TIMERS.banner,
   };
-  cue(sim, "knockoutPop");
+  // Run 2.12: player knockouts already play the distinct hitKill tick from the hitmarker event.
+  if (!skipPop) cue(sim, "knockoutPop");
   cue(sim, "feedPop");
   cue(sim, kind === "phone" ? "gagPhone" : kind === "split" ? "gagSplit" : "gagCards");
 }
@@ -1520,7 +1528,7 @@ function creditKnockout(
   headshot = false,
 ): void {
   sim.score[credit.team] += KNOCKOUT_VOTES;
-  registerKnockout(sim, credit.team, lineOverride ?? `${credit.name} \u25b8 ${victim}`, credit.flair, headshot);
+  registerKnockout(sim, credit.team, lineOverride ?? `${credit.name} \u25b8 ${victim}`, credit.flair, headshot, credit.byPlayer);
   if (credit.byPlayer) sim.playerKos += 1;
   // Bots occasionally emote after a knockout: the scorer if a bot, else one allied bot.
   if (credit.bot) tryBotEmote(sim, credit.bot, BOT_KO_EMOTE_CHANCE);
@@ -1611,9 +1619,32 @@ function damagePlayer(
   p.heartbeatTimer = 0;
   sim.stats.deaths += 1;
   if (opts.headshot) cue(sim, "headshotDing");
-  const credit: KnockoutCredit = shooter
-    ? botCredit(shooter)
+  // Run 2.12 knockout clarity: remember who got the player, with which weapon and from where.
+  // Without a credited shooter (debug hook or stray effect) use the rival nearest the hit
+  // source, so name and weapon always come from the same bot.
+  let killerBot: BotState | null = shooter;
+  if (!killerBot) {
+    let best = Infinity;
+    for (const b of sim.bots) {
+      if (b.team !== sim.botTeam) continue;
+      const d2 = (b.x - fromX) * (b.x - fromX) + (b.z - fromZ) * (b.z - fromZ);
+      if (d2 < best) {
+        best = d2;
+        killerBot = b;
+      }
+    }
+  }
+  const credit: KnockoutCredit = killerBot
+    ? botCredit(killerBot)
     : { team: sim.botTeam, name: botLastName(sim), flair: null, byPlayer: false, bot: null };
+  const killerWeapon = killerBot ? weaponById(killerBot.weaponId) : RIFLE;
+  sim.lastHit = {
+    name: credit.name,
+    weapon: weaponDisplayName(killerWeapon, sim.botTeam),
+    x: fromX,
+    z: fromZ,
+    team: sim.botTeam,
+  };
   creditKnockout(sim, credit, playerLastName(sim), undefined, opts.headshot === true);
 }
 
@@ -1680,6 +1711,7 @@ function respawnPlayer(sim: SimulationState): void {
   p.emoteCooldown = 0;
   p.specialTimer = 0;
   p.specialLoop = 0;
+  p.readyFlash = 0;
   p.abilityTimer = 0;
   p.hurtTimer = 0;
   p.hurtDirX = 0;
@@ -1759,7 +1791,7 @@ function damageDummy(
   if (remaining > 0) d.hp -= remaining;
   d.shieldRegenTimer = SHIELD_REGEN_DELAY;
   if (!opts.credit) sim.stats.damageDealt += effective;
-  d.flashTimer = 0.1;
+  d.flashTimer = FEEL.effects.hit.flashSeconds;
   // A bot taking a hit drops any celebration emote at once.
   const victim = d;
   if (victim.emote) {
@@ -1824,7 +1856,7 @@ function updateDummies(sim: SimulationState, dt: number): void {
       if (d.respawnTimer <= 0) {
         // Bot respawn: back at its own HQ with full approval, ammo and a fresh patrol.
         resetBot(sim, d);
-        d.flashTimer = 0.09;
+        d.flashTimer = FEEL.effects.hit.flashSeconds * 0.9;
         d.spawnTimer = 0.28;
         d.recoilX = 0;
         d.recoilZ = 0;
@@ -2398,7 +2430,7 @@ function updateMeme(sim: SimulationState, input: SimulationInput, dt: number): v
           if (coneBlocked(sim, micBot.x, micBot.y + 1.15, micBot.z)) continue;
           shoveBot(sim, micBot, dx / dist, dz / dist, MIC_BOT_KNOCK);
           micBot.stunTimer = Math.max(micBot.stunTimer, MIC_BOT_STUN);
-          micBot.flashTimer = Math.max(micBot.flashTimer, 0.12);
+          micBot.flashTimer = Math.max(micBot.flashTimer, FEEL.effects.hit.flashSeconds * 1.2);
           micBot.sleepTimer = Math.max(0, micBot.sleepTimer - 0.6);
         }
         cue(sim, "micDrop");
@@ -2602,7 +2634,6 @@ function impactProjectile(
       mark: true,
     });
     sim.events.push({ type: "hitmarker", kind: ko ? "knockout" : "hit" });
-    cue(sim, "confettiPop", undefined, undefined, ko ? 1.5 : 1);
   }
 }
 
@@ -2828,7 +2859,6 @@ function resolveMelee(sim: SimulationState): void {
     knockout: ko,
   });
   sim.events.push({ type: "hitmarker", kind: ko ? "knockout" : "hit" });
-  cue(sim, "confettiPop", undefined, undefined, ko ? 1.5 : 1);
 }
 
 // ---------------------------------------------------------------------------
@@ -2912,7 +2942,6 @@ function updateSpecials(sim: SimulationState, input: SimulationInput, dt: number
           mark: true,
         });
         sim.events.push({ type: "hitmarker", kind: ko ? "knockout" : "hit" });
-        cue(sim, "confettiPop", undefined, undefined, ko ? 1.5 : 1);
       }
     } else if (def.kind === "banner") {
       if (Math.hypot(p.x - sim.specialX, p.z - sim.specialZ) <= SPECIAL_TUNING.bannerRadius) {
@@ -2936,6 +2965,7 @@ function updateSpecials(sim: SimulationState, input: SimulationInput, dt: number
   // Activate with X at a full meter.
   if (input.specialPressed && p.specialTimer <= 0 && p.opinion >= OPINION.max) {
     p.opinion = 0;
+    p.readyFlash = 0;
     p.specialTimer = def.duration;
     p.specialLoop = 0.02;
     p.specialSerial++;

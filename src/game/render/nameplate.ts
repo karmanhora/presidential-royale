@@ -1,7 +1,16 @@
 import * as THREE from "three";
 import type { Politician, Team } from "../../data/roster";
+import { FEEL } from "../feel";
 
 const TEAM_HEX: Record<Team, number> = { red: 0xb3232a, blue: 0x1d4e9e };
+
+/** Run 2.12: how the plate reads at a glance. Allies carry an ALLY tag, enemies a bright edge. */
+export type NameplateRole = "player" | "ally" | "enemy";
+
+function brightTeamColor(team: Team): string {
+  const c = new THREE.Color(FEEL.outline.colors[team]);
+  return `#${c.getHexString()}`;
+}
 
 function hex(n: number): string {
   return `#${n.toString(16).padStart(6, "0")}`;
@@ -29,6 +38,23 @@ function roundedRectPath(
   ctx.closePath();
 }
 
+/** Small ink "ALLY" pill so friendly plates read differently from rival plates at a glance. */
+function drawRoleTag(ctx: CanvasRenderingContext2D, x: number, y: number): void {
+  const label = "ALLY";
+  ctx.save();
+  ctx.font = '800 26px "Instrument Sans", Arial, sans-serif';
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const w = Math.max(68, ctx.measureText(label).width + 26);
+  const cx = Math.min(468, Math.max(100 + w / 2, x));
+  roundedRectPath(ctx, cx - w / 2, y - 19, w, 38, 19);
+  ctx.fillStyle = "#241423";
+  ctx.fill();
+  ctx.fillStyle = "#f6eee0";
+  ctx.fillText(label, cx, y + 1);
+  ctx.restore();
+}
+
 export interface NameplateHandle {
   readonly sprite: THREE.Sprite;
   readonly canvas: HTMLCanvasElement;
@@ -47,7 +73,7 @@ export interface NameplateHandle {
  * banner (item shop) replaces the pill with the delivered SVG artwork, drawn with the player
  * name and level title filled in.
  */
-export function createNameplate(politician: Politician): NameplateHandle {
+export function createNameplate(politician: Politician, role: NameplateRole = "player"): NameplateHandle {
   const canvas = document.createElement("canvas");
   canvas.width = 512;
   canvas.height = 128;
@@ -80,11 +106,23 @@ export function createNameplate(politician: Politician): NameplateHandle {
     const h = (w * bannerImage.height) / Math.max(1, bannerImage.width);
     const y = (128 - h) / 2;
     ctx.drawImage(bannerImage, 0, y, w, h);
-    // Thin ink keyline so a pale banner still reads on bright backdrops.
+    // Thin ink keyline so a pale banner still reads on bright backdrops; role edges sit outside it.
     roundedRectPath(ctx, 2, y + 2, w - 4, h - 4, 12);
     ctx.lineWidth = 3;
     ctx.strokeStyle = "rgba(36, 20, 35, 0.35)";
     ctx.stroke();
+    if (role === "ally") {
+      roundedRectPath(ctx, 4, y + 4, w - 8, h - 8, 12);
+      ctx.lineWidth = 8;
+      ctx.strokeStyle = teamColor;
+      ctx.stroke();
+      drawRoleTag(ctx, 466, y + h / 2);
+    } else if (role === "enemy") {
+      roundedRectPath(ctx, 4, y + 4, w - 8, h - 8, 12);
+      ctx.lineWidth = 10;
+      ctx.strokeStyle = brightTeamColor(politician.team);
+      ctx.stroke();
+    }
     texture.needsUpdate = true;
   };
 
@@ -97,10 +135,10 @@ export function createNameplate(politician: Politician): NameplateHandle {
     if (!ctx) return;
     ctx.clearRect(0, 0, 512, 128);
     roundedRectPath(ctx, 8, 14, 496, 100, 50);
-    ctx.fillStyle = "rgba(246, 238, 224, 0.94)";
+    ctx.fillStyle = role === "ally" ? "rgba(232, 242, 246, 0.95)" : "rgba(246, 238, 224, 0.94)";
     ctx.fill();
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = "rgba(36, 20, 35, 0.22)";
+    ctx.lineWidth = role === "player" ? 4 : 7;
+    ctx.strokeStyle = role === "ally" ? teamColor : role === "enemy" ? brightTeamColor(politician.team) : "rgba(36, 20, 35, 0.22)";
     ctx.stroke();
     ctx.fillStyle = teamColor;
     ctx.beginPath();
@@ -114,7 +152,12 @@ export function createNameplate(politician: Politician): NameplateHandle {
     ctx.fillStyle = "#241423";
     ctx.font = 'italic 700 52px "Playfair Display", Georgia, serif';
     ctx.textAlign = "left";
-    ctx.fillText(politician.lastName.toUpperCase(), 116, 69);
+    const name = politician.lastName.toUpperCase();
+    ctx.fillText(name, 116, 69);
+    if (role === "ally") {
+      const w = ctx.measureText(name).width;
+      drawRoleTag(ctx, Math.min(464, 132 + w + 46), 64);
+    }
     texture.needsUpdate = true;
   };
   draw();

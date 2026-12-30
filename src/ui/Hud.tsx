@@ -284,9 +284,10 @@ function SpecialBanner({ hud }: { hud: HudSnapshot }) {
       </div>
     );
   }
-  if (!hud.specialReady) return null;
+  // Run 2.12: the ready flag flashes once in the top flow, then the bottom-bar chip carries it.
+  if (!hud.specialReady || hud.specialReadyFlash <= 0) return null;
   return (
-    <div className="special-ready" role="status" aria-live="polite">
+    <div className="special-ready special-ready--flash" role="status" aria-live="polite" data-testid="special-ready-flash">
       <span className="special-ready-dot" aria-hidden="true" />
       <span className="special-ready-text">SPECIAL READY</span>
       <span className="special-ready-sub">
@@ -372,13 +373,20 @@ function MicDropGag() {
   );
 }
 
-/** Rotating knockout banner. Keyed by serial so each knockout replays its short gag. */
-function KnockoutBanner({ hud }: { hud: HudSnapshot }) {
+/**
+ * Rotating knockout banner. Keyed by serial so each knockout replays its short gag.
+ * Run 2.12: one at a time, small and docked at the right edge while alive; the large version
+ * sits in the top flow only while the player is knocked out.
+ */
+function KnockoutBanner({ hud, large }: { hud: HudSnapshot; large: boolean }) {
   if (!hud.bannerKind) return null;
   const kind = hud.bannerKind;
   const duration = `${Math.max(0.8, hud.bannerMax)}s`;
   return (
-    <div className="hud-banner-slot">
+    <div
+      className={`hud-banner-slot ${large ? "hud-banner-slot--large" : "hud-banner-slot--small"}`}
+      data-variant={large ? "large" : "small"}
+    >
       <div
         key={hud.bannerSerial}
         className="hud-banner"
@@ -462,13 +470,26 @@ export function Hud({ onPlayAgain, onReturnToLobby }: HudProps) {
             <DistrictPills zones={hud.zones} current={hud.location} />
           </div>
         </section>
+        {/* Run 2.12: every transient top message stacks below the score strip in this column,
+            so nothing can overlap the score or the district pills. */}
+        {ctf && hud.ctfEventTimer > 0 && hud.ctfEvent && (
+          <div className={`hud-ctf-event ctf-event--${hud.ctfEventTeam ?? "none"}`} key={`ctf-event-${hud.ctfEventSerial}`} role="status" aria-live="polite">
+            {hud.ctfEvent}
+          </div>
+        )}
+        {hud.dead && <KnockoutBanner hud={hud} large />}
+        <SpecialBanner hud={hud} />
+        {hud.captureTimer > 0 && hud.captureDistrict && (
+          <div className="hud-capture" key={`capture-${hud.captureSerial}`} role="status" aria-live="polite">
+            <span>District captured</span>
+            <strong>{hud.captureDistrict}</strong>
+            <span className="hud-capture-reward">+25 CC · +50 XP</span>
+          </div>
+        )}
       </div>
 
-      {ctf && hud.ctfEventTimer > 0 && hud.ctfEvent && (
-        <div className={`hud-ctf-event ctf-event--${hud.ctfEventTeam ?? "none"}`} key={`ctf-event-${hud.ctfEventSerial}`} role="status" aria-live="polite">
-          {hud.ctfEvent}
-        </div>
-      )}
+      {/* Small side dock for knockout gags while alive (large versions live in the top flow). */}
+      {!hud.dead && <KnockoutBanner hud={hud} large={false} />}
 
       {hud.toastTimer > 0 && hud.toastText && (
         <div
@@ -482,16 +503,6 @@ export function Hud({ onPlayAgain, onReturnToLobby }: HudProps) {
         >
           <span className="hud-toast-mark" aria-hidden="true" />
           <span className="hud-toast-text">{hud.toastText}</span>
-        </div>
-      )}
-
-      <KnockoutBanner hud={hud} />
-      <SpecialBanner hud={hud} />
-      {hud.captureTimer > 0 && hud.captureDistrict && (
-        <div className="hud-capture" key={`capture-${hud.captureSerial}`} role="status" aria-live="polite">
-          <span>District captured</span>
-          <strong>{hud.captureDistrict}</strong>
-          <span className="hud-capture-reward">+25 CC · +50 XP</span>
         </div>
       )}
 
@@ -613,6 +624,12 @@ export function Hud({ onPlayAgain, onReturnToLobby }: HudProps) {
 
       <div className="hud-bottomcenter">
         <MemeStatus hud={hud} />
+        {/* Run 2.12: after its one-shot top flash ends, Special Ready sits small in the bottom bar. */}
+        {hud.specialReady && !hud.specialActive && hud.specialReadyFlash <= 0 && (
+          <span className="event-pip event-pip--special" data-testid="special-ready-chip">
+            SPECIAL READY · X
+          </span>
+        )}
         <div
           className="hud-events"
           role="group"
@@ -662,8 +679,24 @@ export function Hud({ onPlayAgain, onReturnToLobby }: HudProps) {
       </div>
 
       {hud.dead && !hud.matchOver && (
-        <div className="respawn-card" role="status" aria-live="polite">
+        <div className="respawn-card" role="status" aria-live="polite" data-testid="respawn-card">
           <p className="respawn-title">Knocked out</p>
+          {hud.killedBy && (
+            <div className="respawn-killer" data-testid="respawn-killer" data-angle={hud.killerAngle}>
+              <span
+                className="respawn-arrow"
+                style={{ transform: `rotate(${hud.killerAngle}deg)` }}
+                aria-hidden="true"
+              >
+                <svg viewBox="0 0 24 24" focusable="false">
+                  <path d="M12 2.5 L20 21 L12 16.6 L4 21 Z" fill="currentColor" />
+                </svg>
+              </span>
+              <span className="respawn-killer-text">
+                by <strong>{hud.killedBy}</strong> · {hud.killedWith}
+              </span>
+            </div>
+          )}
           <p className="respawn-sub">
             Back at {hud.team === "red" ? "Red" : "Blue"} HQ in {hud.respawnTimer.toFixed(1)} s
           </p>

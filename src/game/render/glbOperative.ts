@@ -15,6 +15,7 @@ import {
   type WeaponId,
 } from "../weapons";
 import type { NameplateHandle } from "./nameplate";
+import { FEEL } from "../feel";
 import {
   GUN_IDS,
   MELEE_IDS,
@@ -199,7 +200,7 @@ const BOOK_POS = new THREE.Vector3(0.0, 1.34, -0.36);
 const NAMEPLATE_Y = 2.1;
 const REDACTED_PLATE_Y = 2.05;
 const BUBBLE_Y = 2.74;
-const FLASH_TIME = 0.06;
+const FLASH_TIME = FEEL.effects.muzzle.time;
 const RELOAD_TWIST = 0.62;
 // Reload readability: the support arm and the magazine it holds swing out to the left about the
 // shoulder by RELOAD_SWING radians while the clip carries the magazine to the hip and back, so
@@ -237,11 +238,24 @@ function maskClip(clip: THREE.AnimationClip, keep: ReadonlySet<string>): THREE.A
   return new THREE.AnimationClip(`${clip.name}#mask`, clip.duration, tracks);
 }
 
+/** Rim + hit-flash uniforms shared by every body material of one operative. */
+interface RimUniforms {
+  uRimColor: { value: THREE.Color };
+  uRimPower: { value: number };
+  uRimStrength: { value: number };
+  uRimFill: { value: number };
+  uHitFlash: { value: number };
+  uHitColor: { value: THREE.Color };
+  uHitStrength: { value: number };
+}
+
 /**
- * Presentation-only fresnel rim: adds a team-tinted edge glow in the fragment shader so the
- * president pops from dark backgrounds. Does not change geometry, rig or animation.
+ * Run 2.12 fresnel rim: adds a bright team-tinted edge glow plus a flat self-fill so every
+ * character stands out from the dusk backdrop, and a white hit flash driven by uHitFlash.
+ * Only character materials get this, so the map keeps its own lighting. Chains the previous
+ * onBeforeCompile (cosmetics hook these materials too).
  */
-function applyFresnelRim(material: THREE.Material, color: THREE.Color): void {
+function applyFresnelRim(material: THREE.Material, uniforms: RimUniforms): void {
   const standard = material as THREE.MeshStandardMaterial;
   if (!standard.isMeshStandardMaterial) return;
   // Chain, never replace: cosmetics (suit / tie / weapon) already hook onBeforeCompile on these
@@ -250,16 +264,59 @@ function applyFresnelRim(material: THREE.Material, color: THREE.Color): void {
   const previousKey = standard.customProgramCacheKey.call(standard);
   standard.onBeforeCompile = (shader, renderer) => {
     previousBefore.call(standard, shader, renderer);
-    shader.uniforms.uRimColor = { value: color };
+    shader.uniforms.uRimColor = uniforms.uRimColor;
+    shader.uniforms.uRimPower = uniforms.uRimPower;
+    shader.uniforms.uRimStrength = uniforms.uRimStrength;
+    shader.uniforms.uRimFill = uniforms.uRimFill;
+    shader.uniforms.uHitFlash = uniforms.uHitFlash;
+    shader.uniforms.uHitColor = uniforms.uHitColor;
+    shader.uniforms.uHitStrength = uniforms.uHitStrength;
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\nuniform vec3 uRimColor;")
+      .replace(
+        "#include <common>",
+        "#include <common>\nuniform vec3 uRimColor;\nuniform float uRimPower;\nuniform float uRimStrength;\nuniform float uRimFill;\nuniform float uHitFlash;\nuniform vec3 uHitColor;\nuniform float uHitStrength;",
+      )
       .replace(
         "#include <emissivemap_fragment>",
-        "#include <emissivemap_fragment>\n{\n  float rimF = 1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0);\n  totalEmissiveRadiance += uRimColor * pow(rimF, 2.6);\n}",
+        "#include <emissivemap_fragment>\n{\n  float rimF = 1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0);\n  totalEmissiveRadiance += uRimColor * pow(rimF, uRimPower) * uRimStrength;\n  totalEmissiveRadiance += diffuseColor.rgb * uRimFill;\n  totalEmissiveRadiance += uHitColor * (uHitFlash * uHitStrength);\n}",
       );
   };
-  standard.customProgramCacheKey = () => `${previousKey}|rim`;
+  standard.customProgramCacheKey = () => `${previousKey}|rim2`;
   standard.needsUpdate = true;
+}
+
+/** Inverted-hull outline material: bright unlit team colour, back faces, depth-tested.
+ *  Extruding along the model normal keeps the hull outside the body at any animation pose. */
+function makeOutlineMaterial(colorHex: number, thickness: { value: number }): THREE.MeshBasicMaterial {
+  const material = new THREE.MeshBasicMaterial({
+    color: new THREE.Color(colorHex).multiplyScalar(1.35),
+    side: THREE.BackSide,
+    toneMapped: false,
+    fog: false,
+    depthTest: true,
+    depthWrite: true,
+  });
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uThickness = thickness;
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nuniform float uThickness;")
+      .replace(
+        "#include <begin_vertex>",
+        "vec3 transformed = vec3( position ) + normalize( normal ) * uThickness;",
+      );
+  };
+  material.customProgramCacheKey = () => "outline-hull";
+  return material;
+}
+
+/** Source meshes that never get an outline hull (weapon parts, team trims, confetti bones). */
+function skipsOutline(name: string): boolean {
+  return (
+    name.startsWith("Confetti") ||
+    name.startsWith("Blaster") ||
+    name.startsWith("TeamAccent_") ||
+    name.includes("Stripe")
+  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -317,6 +374,21 @@ export class GlbOperative {
   private inspectWeapon: WeaponId = "rifle";
   private flashSlotScale = FLASH_SCALE_RIFLE;
   private disposed = false;
+
+  // Run 2.12: bright rim + hit flash uniforms shared by this operative's body materials, and
+  // the inverted-hull outline (rivals only) with its distance-scaled thickness.
+  private readonly rimUniforms: RimUniforms = {
+    uRimColor: { value: new THREE.Color(0xffffff) },
+    uRimPower: { value: FEEL.rim.power },
+    uRimStrength: { value: FEEL.rim.strength },
+    uRimFill: { value: FEEL.rim.fill },
+    uHitFlash: { value: 0 },
+    uHitColor: { value: new THREE.Color(FEEL.rim.hitColor) },
+    uHitStrength: { value: FEEL.rim.hitStrength },
+  };
+  private readonly outlineThickness: { value: number } = { value: FEEL.outline.thickness };
+  private hitFlashOverride = 0;
+  private readonly outlineOn: boolean;
 
   // Meme FX.
   private readonly fx = new THREE.Group();
@@ -417,9 +489,11 @@ export class GlbOperative {
     template: OperativeTemplate,
     nameplate: NameplateHandle,
     cosmetics: AppliedCosmetics | null = null,
+    outline = false,
   ) {
     this.politician = politician;
     this.cosmetics = cosmetics;
+    this.outlineOn = outline;
     this.teamWord = politician.team === "red" ? "Red" : "Blue";
     this.teamHex = TEAM_HEX[politician.team];
     this.nameplate = nameplate.sprite;
@@ -550,6 +624,7 @@ export class GlbOperative {
     // Meme layer props, then team colour and weapon-slot visibility.
     this.flashAnchor = this.rifleMuzzle;
     this.buildMemeFx();
+    if (this.outlineOn) this.buildOutlineHulls();
     this.applyWeaponVisibility();
 
     // Emote clips and hand props arrive from operative-emotes.glb (shared, cached fetch).
@@ -633,9 +708,16 @@ export class GlbOperative {
       else if (material) mats.add(material);
     });
     this.bodyMats.push(...mats);
-    // Fresnel rim in a warm team tint so the operative reads against dark lanes.
-    const rimColor = new THREE.Color(this.teamHex).lerp(new THREE.Color(0xffc89a), 0.55).multiplyScalar(0.5);
-    for (const material of mats) applyFresnelRim(material, rimColor);
+    // Run 2.12 rim: bright team-tinted edge, a small self-fill, and the white hit flash.
+    this.rimUniforms.uRimColor.value
+      .setHex(this.teamHex)
+      .lerp(new THREE.Color(FEEL.rim.warmColor), FEEL.rim.warmMix);
+    this.rimUniforms.uRimPower.value = FEEL.rim.power;
+    this.rimUniforms.uRimStrength.value = FEEL.rim.strength;
+    this.rimUniforms.uRimFill.value = FEEL.rim.fill;
+    this.rimUniforms.uHitColor.value.setHex(FEEL.rim.hitColor);
+    this.rimUniforms.uHitStrength.value = FEEL.rim.hitStrength;
+    for (const material of mats) applyFresnelRim(material, this.rimUniforms);
 
     const track = <T extends THREE.BufferGeometry>(geometry: T): T => {
       this.ownGeometries.push(geometry);
@@ -762,6 +844,52 @@ export class GlbOperative {
     this.fx.add(this.book);
   }
 
+  /** Run 2.12 enemy outline: inverted-hull skinned clones sharing each source mesh's skeleton. */
+  private buildOutlineHulls(): void {
+    const material = makeOutlineMaterial(FEEL.outline.colors[this.politician.team], this.outlineThickness);
+    this.ownMaterials.push(material);
+    const targets: THREE.Mesh[] = [];
+    this.model.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (!mesh.isMesh || skipsOutline(mesh.name)) return;
+      targets.push(mesh);
+    });
+    for (const source of targets) {
+      let hull: THREE.Mesh;
+      if ((source as THREE.SkinnedMesh).isSkinnedMesh) {
+        const skinned = source as THREE.SkinnedMesh;
+        const h = new THREE.SkinnedMesh(skinned.geometry, material);
+        h.bindMode = skinned.bindMode;
+        h.bind(skinned.skeleton, skinned.bindMatrix);
+        hull = h;
+      } else {
+        hull = new THREE.Mesh(source.geometry, material);
+      }
+      hull.name = `${source.name}_Outline`;
+      hull.position.copy(source.position);
+      hull.quaternion.copy(source.quaternion);
+      hull.scale.copy(source.scale);
+      hull.castShadow = false;
+      hull.receiveShadow = false;
+      hull.frustumCulled = false;
+      source.parent?.add(hull);
+    }
+    this.setOutlineDistance(8);
+  }
+
+  /** Grow the outline hull with camera distance so it stays readable at long range. */
+  setOutlineDistance(distance: number): void {
+    const o = FEEL.outline;
+    const d = Math.max(0, distance);
+    this.outlineThickness.value = Math.min(o.thicknessMax, o.thickness + d * o.thicknessPerMeter);
+  }
+
+  /** White KO/hit flash pulse (0..1) that decays on its own over a quarter second. */
+  setHitFlash(value: number): void {
+    this.hitFlashOverride = Math.max(0, Math.min(1, value));
+    this.rimUniforms.uHitFlash.value = Math.max(this.rimUniforms.uHitFlash.value, this.hitFlashOverride);
+  }
+
   /* ----------------------------- weapons ----------------------------- */
 
   /** New weapon rig materials join the Redacted Files ghost list (no fresnel rim on steel). */
@@ -835,7 +963,7 @@ export class GlbOperative {
     this.flashRot = Math.random() * Math.PI * 2;
     this.flashMesh.visible = true;
     this.flashMesh.rotation.set(0, 0, this.flashRot);
-    this.flashMesh.scale.setScalar(this.flashBase * this.flashSlotScale * 1.1);
+    this.flashMesh.scale.setScalar(this.flashBase * this.flashSlotScale * FEEL.effects.muzzle.scale);
   }
 
   /* --------------------------- pose machine -------------------------- */
@@ -1222,6 +1350,18 @@ export class GlbOperative {
     this.mixer.update(dt);
   }
 
+  /** Run 2.12 hit flinch: a quick backward snap of spine, chest and head while flashTimer runs. */
+  private applyHitFlinch(p: PlayerState): void {
+    if (this.knockout) return;
+    const timer = p.flashTimer ?? 0;
+    if (timer <= 0) return;
+    const k = clamp(timer / FEEL.effects.hit.flashSeconds, 0, 1);
+    const spine = FEEL.effects.hit.flinchSpine * k;
+    this.rotateBoneRoot(this.bones.Spine, AXIS_X, spine);
+    this.rotateBoneRoot(this.bones.Chest, AXIS_X, spine * 0.45);
+    this.rotateBoneRoot(this.bones.Head, AXIS_X, FEEL.effects.hit.flinchHead * k);
+  }
+
   private applyTauntPose(sim: SimulationState, tw: number, tk: number): void {
     if (tw <= 0.001 || this.knockout) return;
     const t = sim.time;
@@ -1269,6 +1409,11 @@ export class GlbOperative {
     const advancing = sim.time !== this.lastSimTime;
     this.lastSimTime = sim.time;
     this.lastPlayerY = py;
+    // Run 2.12 hit pulse: body emits white while the sim damage flash runs; the KO override decays.
+    const hitTimer = p.flashTimer ?? 0;
+    const hitPulse = clamp(hitTimer / FEEL.effects.hit.flashSeconds, 0, 1);
+    if (this.hitFlashOverride > 0) this.hitFlashOverride = Math.max(0, this.hitFlashOverride - frameDt * 4);
+    this.rimUniforms.uHitFlash.value = Math.max(hitPulse, this.hitFlashOverride);
     const speed = Math.hypot(p.vx, p.vz);
     const aiming = p.aiming;
     this.nameplate.visible = true;
@@ -1492,6 +1637,7 @@ export class GlbOperative {
       this.applyMeleePose(clamp(1 - p.meleeTimer / MELEE.duration, 0, 1), this.meleeSkinNow);
     }
     this.applyTauntPose(sim, this.tauntW, this.tauntW > 0.001 ? this.tauntKind : 0);
+    this.applyHitFlinch(p);
     this.updateWeaponRig(p, sim.time);
     this.root.updateMatrixWorld(true);
 
@@ -1502,7 +1648,8 @@ export class GlbOperative {
         this.flashTimer = 0;
         this.flashMesh.visible = false;
       } else {
-        this.flashMesh.scale.setScalar(this.flashBase * this.flashSlotScale * (0.7 + this.flashTimer * 7));
+        const flashLife = this.flashTimer / FLASH_TIME;
+        this.flashMesh.scale.setScalar(this.flashBase * this.flashSlotScale * FEEL.effects.muzzle.scale * (0.7 + flashLife * 0.5));
         this.flashMesh.rotation.z = this.flashRot;
       }
     }

@@ -25,6 +25,8 @@ import type {
   TracerEvent,
 } from "../types";
 import { RESPAWN_TIME } from "../simulation";
+import { hasLineOfSight } from "../bot";
+import { FEEL } from "../feel";
 import { RIFLE } from "../weapons";
 import { ArsenalWorldFx } from "./arsenalFx";
 import { buildArenaGeometries } from "./buildArena";
@@ -57,6 +59,34 @@ const EXPOSURE = 1.0;
 const BLOOM_STRENGTH = 0.36;
 const BLOOM_RADIUS = 0.55;
 const BLOOM_THRESHOLD = 0.95;
+
+/** Run 2.12: bright downward chevron drawn above visible rivals (never allies, never through walls). */
+function createEnemyMarkerTexture(colorHex: number): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d");
+  const color = `#${new THREE.Color(colorHex).getHexString()}`;
+  const chevron = (width: number, stroke: string): void => {
+    if (!ctx) return;
+    ctx.beginPath();
+    ctx.moveTo(24, 28);
+    ctx.lineTo(64, 82);
+    ctx.lineTo(104, 28);
+    ctx.lineWidth = width;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.strokeStyle = stroke;
+    ctx.stroke();
+  };
+  chevron(42, "rgba(24, 12, 26, 0.92)");
+  chevron(28, color);
+  chevron(9, "rgba(255, 255, 255, 0.9)");
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
 
 interface TracerSlot {
   active: boolean;
@@ -432,7 +462,7 @@ function createOperativeView(): PlayerState {
     savedPrimaryAmmo: RIFLE.magSize, savedPrimaryReserve: RIFLE.reserveStart,
     ammo: [RIFLE.magSize, 0], reserve: [0, 0],
     meleeSkin: "letter-opener", meleeTimer: 0, meleeCooldown: 0, meleeHitDone: false, meleeSerial: 0,
-    fireStreak: 0, opinion: 0, specialTimer: 0, specialLoop: 0, specialSerial: 0,
+    fireStreak: 0, opinion: 0, specialTimer: 0, specialLoop: 0, specialSerial: 0, readyFlash: 0,
     fireCooldown: 0, muzzleKick: 0, reloading: false, reloadTimer: 0, reloadCuesSent: 0,
     swapToSlot: null, swapTimer: 0, abilityTimer: 0, cameraDist: 6,
     heldItem: null, taunt: 0, tauntTimer: 0, redactedTimer: 0, shieldTimer: 0, shieldFlash: 0, laserTimer: 0, filibusterTimer: 0, micFlash: 0,
@@ -449,6 +479,8 @@ interface BotRigEntry {
   sim: SimulationState | null;
   wasActive: boolean;
   hidden: boolean;
+  /** Run 2.12: overlay chevron for rival bots (null for allies). */
+  marker: THREE.Sprite | null;
 }
 
 export class Renderer {
@@ -515,6 +547,10 @@ export class Renderer {
   // Run 2.4 5v5 squads: one rig per bot (4 allies + 5 rivals), each with its own president,
   // class, weapon and rarity-weighted cosmetics, synced from sim.bots.
   private readonly botRigs: BotRigEntry[] = [];
+  // Run 2.12: shared rival marker sprite material + scratch for its viewport projection.
+  private readonly enemyMarkerTex: THREE.CanvasTexture | null = null;
+  private readonly enemyMarkerMat: THREE.SpriteMaterial | null = null;
+  private readonly markerProj = new THREE.Vector3();
 
   // Ability ring.
   private readonly abilityRing: THREE.Mesh;
@@ -654,6 +690,18 @@ export class Renderer {
           .catch(() => undefined);
       }
     }
+
+    // Run 2.12: overhead enemy chevron shares one bright marker material in the rival team colour.
+    const rivalTeam: Team = this.team === "red" ? "blue" : "red";
+    this.enemyMarkerTex = createEnemyMarkerTexture(FEEL.outline.colors[rivalTeam]);
+    this.enemyMarkerMat = new THREE.SpriteMaterial({
+      map: this.enemyMarkerTex,
+      transparent: true,
+      depthTest: true,
+      depthWrite: false,
+      toneMapped: false,
+      fog: false,
+    });
 
     // Run 2.4 5v5 squads: build the nine bot rigs from the simulation's rolled loadouts.
     this.syncBots(sim);
@@ -2011,16 +2059,30 @@ export class Renderer {
     for (const entry of this.botRigs) {
       this.scene.remove(entry.rig.root);
       this.scene.remove(entry.rig.nameplate);
+      if (entry.marker) this.scene.remove(entry.marker);
       entry.rig.dispose();
     }
     this.botRigs.length = 0;
     for (const bot of sim.bots) {
       const politician = getPolitician(bot.politicianId);
+      const rival = bot.team !== this.team;
       // Team-correct cosmetics: camo, tie base, hat and back bling all follow the bot's team.
-      const rig = new OperativeRig(politician, { cosmetics: resolveAppliedCosmetics(bot.equipped, bot.team) });
+      // Run 2.12: rivals get the bright outline and enemy plate; allies get the ALLY plate.
+      const rig = new OperativeRig(politician, {
+        cosmetics: resolveAppliedCosmetics(bot.equipped, bot.team),
+        role: rival ? "enemy" : "ally",
+        outline: rival,
+      });
       this.scene.add(rig.root);
       this.scene.add(rig.nameplate);
-      this.botRigs.push({ id: bot.id, rig, view: createOperativeView(), sim: null, wasActive: true, hidden: false });
+      let marker: THREE.Sprite | null = null;
+      if (rival && this.enemyMarkerMat) {
+        marker = new THREE.Sprite(this.enemyMarkerMat);
+        marker.visible = false;
+        marker.renderOrder = 4;
+        this.scene.add(marker);
+      }
+      this.botRigs.push({ id: bot.id, rig, view: createOperativeView(), sim: null, wasActive: true, hidden: false, marker });
       // Nameplate banner: the bot's equipped banner SVG with its surname and class name.
       const banner = resolveBanner(bot.equipped.banner);
       if (banner) {
@@ -2036,6 +2098,8 @@ export class Renderer {
 
   /** Run 2.4: drive every bot rig from sim.bots, interpolated like the player. */
   private updateBots(sim: SimulationState, alpha: number, frameDt: number): void {
+    // Markers project with the gameplay camera set earlier in render().
+    this.camera.updateMatrixWorld();
     for (const entry of this.botRigs) {
       const bot: BotState | undefined = sim.bots[entry.id];
       if (!bot) continue;
@@ -2049,10 +2113,13 @@ export class Renderer {
       if (bot.active !== entry.wasActive) {
         entry.wasActive = bot.active;
         if (bot.active) {
+          rig.setHitFlash(0);
           rig.resetKnockout();
         } else {
           rig.setHidden(false);
           rig.playKnockout();
+          // Run 2.12: white KO flash on the falling rig so the knockout reads at once.
+          rig.setHitFlash(1);
         }
       }
       const wantHidden = !bot.active && bot.respawnTimer < RESPAWN_TIME - BOT_KNOCKOUT_HOLD;
@@ -2060,11 +2127,16 @@ export class Renderer {
         entry.hidden = wantHidden;
         rig.setHidden(wantHidden);
       }
-      if (wantHidden) continue;
+      if (wantHidden) {
+        if (entry.marker) entry.marker.visible = false;
+        continue;
+      }
 
       // The shove velocity is part of the bot's visible motion, so the rig runs while it slides.
       v.vx = bot.vx + bot.knockVX;
       v.vz = bot.vz + bot.knockVZ;
+      // Run 2.12: sim damage flash timer drives the hit pulse and flinch on the rig.
+      v.flashTimer = bot.flashTimer;
       v.aiming = bot.aiming;
       v.speed = bot.speed;
       v.reloading = bot.reloading;
@@ -2080,7 +2152,12 @@ export class Renderer {
       const bx = lerp(bot.prevX, bot.x, alpha);
       const by = lerp(bot.prevY, bot.y, alpha);
       const bz = lerp(bot.prevZ, bot.z, alpha);
+      // Outline thickness follows the camera distance so rivals stay readable far away.
+      const cam = this.camera.position;
+      const camDist = Math.hypot(bx - cam.x, by - cam.y, bz - cam.z);
+      rig.setOutlineDistance(camDist);
       rig.update(entry.sim, bx, by, bz, bot.yaw, frameDt);
+      if (entry.marker) this.updateEnemyMarker(entry.marker, bot, bx, by, bz);
       // Reaction bubble: only the rival that watches the player's emote (sim.botReact.botId).
       // While the bot emotes, the rig owns the callout (♪ NAME), so leave it alone.
       if (bot.emote === null) {
@@ -2088,6 +2165,34 @@ export class Renderer {
         rig.setCallout(react);
       }
     }
+  }
+
+  /**
+   * Run 2.12 enemy marker: shown above an active rival only while it is on screen, in front of
+   * the camera and in clear line of sight from the camera (never through walls).
+   */
+  private updateEnemyMarker(marker: THREE.Sprite, bot: BotState, bx: number, by: number, bz: number): void {
+    const cfg = FEEL.outline.marker;
+    const cam = this.camera.position;
+    const dx = bx - cam.x;
+    const dy = by + 1.3 - cam.y;
+    const dz = bz - cam.z;
+    const dist = Math.hypot(dx, dy, dz);
+    let show = bot.active && dist > 0.6 && dist <= cfg.maxDistance;
+    if (show) {
+      this.markerProj.set(bx, by + cfg.height, bz).project(this.camera);
+      show =
+        this.markerProj.z > -1 &&
+        this.markerProj.z < 1 &&
+        Math.abs(this.markerProj.x) < 0.97 &&
+        Math.abs(this.markerProj.y) < 0.92;
+    }
+    if (show) show = hasLineOfSight(this.map, cam.x, cam.y, cam.z, bx, by + 1.25, bz);
+    marker.visible = show;
+    if (!show) return;
+    marker.position.set(bx, by + cfg.height, bz);
+    const size = Math.min(cfg.maxSize, Math.max(cfg.minSize, dist * cfg.sizePerMeter));
+    marker.scale.set(size, size, 1);
   }
 
   /** QA: per-bot rig readiness and nameplate banner state for the 5v5 squads. */
@@ -2287,8 +2392,13 @@ export class Renderer {
       }
     });
     this.operative.dispose();
-    for (const entry of this.botRigs) entry.rig.dispose();
+    for (const entry of this.botRigs) {
+      if (entry.marker) this.scene.remove(entry.marker);
+      entry.rig.dispose();
+    }
     this.botRigs.length = 0;
+    this.enemyMarkerMat?.dispose();
+    this.enemyMarkerTex?.dispose();
     this.viewmodel.dispose();
     this.arsenalFx.dispose();
     setWeaponEnvironment(null);

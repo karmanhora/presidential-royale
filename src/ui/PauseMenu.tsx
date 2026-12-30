@@ -16,6 +16,7 @@ import { CONTROL_LEGEND } from "../data/controls";
 import type { Team } from "../data/roster";
 import { playSfx } from "../game/audio/audio";
 import { mapOption } from "../game/maps/options";
+import { KNOCKOUTS_TO_WIN, KNOCKOUT_VOTES, SCORE_TARGET } from "../game/feel";
 import {
   QUALITY_DETAIL,
   QUALITY_LABEL,
@@ -168,7 +169,7 @@ export function PauseMenu({
                   Quit to loadout
                 </button>
                 <p className="pause-note">
-                  5v5 match: you and 4 allied bots vs 5 rival bots. First to 270 electoral votes (10 knockouts) takes {mapName}.
+                  5v5 match: you and 4 allied bots vs 5 rival bots. First to {SCORE_TARGET} electoral votes ({KNOCKOUTS_TO_WIN} knockouts) takes {mapName}.
                 </p>
               </div>
 
@@ -321,7 +322,7 @@ export function PauseMenu({
                 </h2>
                 <p id="pause-desc" className="pause-desc">
                   {howtoIntro} You lead 4 allied bots against 5 rival candidates with random weapons.
-                  Each knockout is 27 electoral votes. First to 270 (10 knockouts) takes the match; if the clock runs out the leader wins, and a tie goes to sudden death.
+                  Each knockout is {KNOCKOUT_VOTES} electoral votes. First to {SCORE_TARGET} ({KNOCKOUTS_TO_WIN} knockouts) takes the match; if the clock runs out the leader wins, and a tie goes to sudden death.
                 </p>
               </div>
               <button

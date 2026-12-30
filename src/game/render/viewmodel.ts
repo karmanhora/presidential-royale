@@ -5,6 +5,7 @@ import type { WeaponSkinDef } from "../cosmetics/cosmetics";
 import { skinGunRig } from "../cosmetics/apply";
 import { clamp } from "../math";
 import { slotWeaponId } from "../simulation";
+import { FEEL } from "../feel";
 import type { SimulationState } from "../types";
 import {
   MELEE,
@@ -728,15 +729,16 @@ export class FirstPersonViewModel {
   /** Same cue as the third-person operative: recoil kick + muzzle confetti puff at the barrel tip. */
   flashMuzzle(weaponId: WeaponId): void {
     const def = weaponById(weaponId);
-    this.kick = 1;
+    // Run 2.12: sharper per-gun kick with fast exponential recovery; smaller, shorter muzzle puff.
+    this.kick = FEEL.recoil[def.model].kick;
     this.kickYaw = Math.random() * 2 - 1;
-    this.flashTimer = 0.06;
+    this.flashTimer = FEEL.effects.muzzle.time;
     this.flashBase = 0.86 + Math.random() * 0.34;
     this.flashRot = Math.random() * Math.PI * 2;
     this.flashMesh.visible = true;
     this.flashMesh.rotation.set(0, 0, this.flashRot);
     const scale = FLASH_SCALES[def.model] ?? 1;
-    this.flashMesh.scale.setScalar(this.flashBase * scale * 1.1);
+    this.flashMesh.scale.setScalar(this.flashBase * scale * FEEL.effects.muzzle.scale);
   }
 
   /**
@@ -859,8 +861,8 @@ export class FirstPersonViewModel {
     this.armMelee.group.visible = meleeOn;
     this.meleeRoot.visible = meleeOn;
 
-    // Fire kick decay.
-    this.kick *= Math.exp(-9.5 * d);
+    // Fire kick decay (Run 2.12: fast recovery tuned per gun).
+    this.kick *= Math.exp(-FEEL.recoil[gunId].recovery * d);
     if (this.kick < 0.001) this.kick = 0;
 
     // Mouse-look sway: the gun lags the view and settles back.
@@ -1073,7 +1075,8 @@ export class FirstPersonViewModel {
         this.flashMesh.visible = false;
       } else {
         const scale = FLASH_SCALES[def.model] ?? 1;
-        this.flashMesh.scale.setScalar(this.flashBase * scale * (0.7 + this.flashTimer * 9));
+        const life = this.flashTimer / FEEL.effects.muzzle.time;
+        this.flashMesh.scale.setScalar(this.flashBase * scale * FEEL.effects.muzzle.scale * (0.7 + life * 0.5));
         this.flashMesh.rotation.z = this.flashRot;
       }
     }

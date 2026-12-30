@@ -536,7 +536,7 @@ export function LoadoutScreen({
               })}
             </div>
             <p className="class-note">
-              {classDef.line} <span className="class-flavor">Flavor only in M0.</span>
+              {classDef.line}
             </p>
           </section>
 
