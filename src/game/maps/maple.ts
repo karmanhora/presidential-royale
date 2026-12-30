@@ -13,7 +13,8 @@ import { PAD_SPOTS } from "../meme";
 import { MAPLE_PICKUP_DECOR } from "./mapleDecor";
 import { SUN_DIR, SUN_LIGHT_POS } from "../render/sun";
 import { POWER_PAD } from "../weapons";
-import type { GameMap, ImpactSurface, NavGraph, NavWaypoint } from "./types";
+import type { GameMap, ImpactSurface, MapLighting, NavGraph, NavWaypoint } from "./types";
+import { FEEL } from "../feel";
 
 /* Maple Heights waypoint graph (moved unchanged from bot.ts). */
 
@@ -200,8 +201,8 @@ function buildNav(): NavGraph {
   };
 }
 
-/** Maple Heights lighting (unchanged from Run 2.1). */
-export const MAPLE_LIGHTING = {
+/** Maple Heights dusk lighting (unchanged from Run 2.1). */
+export const MAPLE_LIGHTING: MapLighting = {
   background: 0x6b586d,
   fogColor: 0xa5708f,
   hemiSky: 0x9f97dc,
@@ -225,6 +226,52 @@ export const MAPLE_LIGHTING = {
     stars: 190,
   },
 };
+
+/**
+ * Run 2.13 daytime Maple Heights: warm high sun, blue sky, light haze and crisp shadows.
+ * Same shadow frustum as dusk so the two presets only differ in light, sky and fog.
+ */
+export const MAPLE_DAY_LIGHTING: MapLighting = {
+  background: 0x7fb9ee,
+  fogColor: 0xc6def2,
+  fogDensityScale: 0.5,
+  exposure: 1.0,
+  hemiSky: 0xcfe6ff,
+  hemiGround: 0xb29b7f,
+  hemiIntensity: 1.05,
+  sunColor: 0xfff1d0,
+  sunIntensity: 3.6,
+  sunDir: [-0.38, 0.78, 0.5],
+  sunLightPos: [-34, 62, 44],
+  rimColor: 0xa9c9ff,
+  rimIntensity: 0.4,
+  rimPos: [34, 26, -42],
+  shadow: { left: -55, right: 55, top: 42, bottom: -42, near: 4, far: 170 },
+  sky: {
+    horizon: "#c9e6ff",
+    rose: "#86c5ff",
+    top: "#1d6fd6",
+    below: "#a9cfe9",
+    sunTint: "#fff7e0",
+    skyLift: 1.04,
+    stars: 0,
+  },
+};
+
+export type MapleLightingPreset = "day" | "dusk";
+
+/** Config switch: FEEL.lighting.maplePreset, with ?lighting=day|dusk as a URL override for A/B. */
+export function resolveMapleLightingPreset(): MapleLightingPreset {
+  if (typeof window !== "undefined") {
+    const q = new URLSearchParams(window.location.search).get("lighting");
+    if (q === "day" || q === "dusk") return q;
+  }
+  return FEEL.lighting.maplePreset;
+}
+
+export function mapleLightingFor(preset: MapleLightingPreset): MapLighting {
+  return preset === "dusk" ? MAPLE_LIGHTING : MAPLE_DAY_LIGHTING;
+}
 
 /**
  * Impact materials (Run 2.7): brick town hall, library, diner, houses and planters are

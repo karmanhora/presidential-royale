@@ -14,6 +14,7 @@ import type { GameMap, MapPickupKind, MapSky } from "../maps/types";
 import type { DistrictZone } from "../map";
 import { clamp, lerp } from "../math";
 import { specialForPolitician } from "../specials";
+import { mapleLightingFor, resolveMapleLightingPreset, type MapleLightingPreset } from "../maps/maple";
 import type {
   BotState,
   BurstEvent,
@@ -59,6 +60,124 @@ const EXPOSURE = 1.0;
 const BLOOM_STRENGTH = 0.36;
 const BLOOM_RADIUS = 0.55;
 const BLOOM_THRESHOLD = 0.95;
+
+/** Run 2.13: "HUGE!" rally billboard texture for Grump's cinematic (original procedural art). */
+function makeHugeSignTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 640;
+  canvas.height = 320;
+  const g = canvas.getContext("2d");
+  if (g) {
+    g.clearRect(0, 0, 640, 320);
+    // Red starburst badge with a gold edge.
+    g.save();
+    g.translate(320, 160);
+    const spikes = 18;
+    g.beginPath();
+    for (let i = 0; i < spikes * 2; i++) {
+      const a = (i / (spikes * 2)) * Math.PI * 2 - Math.PI / 2;
+      const r = i % 2 === 0 ? 150 : 112;
+      const x = Math.cos(a) * r * 1.18;
+      const y = Math.sin(a) * r * 0.86;
+      if (i === 0) g.moveTo(x, y);
+      else g.lineTo(x, y);
+    }
+    g.closePath();
+    g.fillStyle = "#c41e2a";
+    g.fill();
+    g.lineWidth = 10;
+    g.strokeStyle = "#ffd23f";
+    g.stroke();
+    g.restore();
+    g.font = 'italic 900 148px "Arial Black", Impact, sans-serif';
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.lineJoin = "round";
+    g.lineWidth = 26;
+    g.strokeStyle = "#241423";
+    g.strokeText("HUGE!", 320, 166);
+    g.lineWidth = 10;
+    g.strokeStyle = "#fff6e4";
+    g.strokeText("HUGE!", 320, 166);
+    g.fillStyle = "#ffd23f";
+    g.fillText("HUGE!", 320, 166);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+/** Run 2.13: soft gold floor glow for the cinematic pool under the player. */
+function makeGoldGlowTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const g = canvas.getContext("2d");
+  if (g) {
+    const grad = g.createRadialGradient(128, 128, 8, 128, 128, 126);
+    grad.addColorStop(0, "rgba(255,224,120,0.9)");
+    grad.addColorStop(0.45, "rgba(255,190,60,0.38)");
+    grad.addColorStop(1, "rgba(255,170,40,0)");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 256, 256);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+function easeOutBack(k: number): number {
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  const u = k - 1;
+  return 1 + c3 * u * u * u + c1 * u * u;
+}
+
+function easeOutBounce(k: number): number {
+  if (k < 1 / 2.75) return 7.5625 * k * k;
+  if (k < 2 / 2.75) {
+    const u = k - 1.5 / 2.75;
+    return 7.5625 * u * u + 0.75;
+  }
+  if (k < 2.5 / 2.75) {
+    const u = k - 2.25 / 2.75;
+    return 7.5625 * u * u + 0.9375;
+  }
+  const u = k - 2.625 / 2.75;
+  return 7.5625 * u * u + 0.984375;
+}
+
+/** Run 2.13: soft gold star-burst sprite for the knockout flash. Original procedural texture. */
+function makeKnockoutFlashTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    const grad = ctx.createRadialGradient(64, 64, 2, 64, 64, 64);
+    grad.addColorStop(0, "rgba(255,255,255,1)");
+    grad.addColorStop(0.3, "rgba(255,238,176,0.92)");
+    grad.addColorStop(0.62, "rgba(255,205,80,0.4)");
+    grad.addColorStop(1, "rgba(255,180,40,0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.lineCap = "round";
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const inner = i % 2 ? 20 : 16;
+      const outer = i % 2 ? 52 : 62;
+      ctx.strokeStyle = i % 2 ? "rgba(255,240,190,0.7)" : "rgba(255,252,235,0.95)";
+      ctx.lineWidth = i % 2 ? 3 : 5;
+      ctx.beginPath();
+      ctx.moveTo(64 + Math.cos(a) * inner, 64 + Math.sin(a) * inner);
+      ctx.lineTo(64 + Math.cos(a) * outer, 64 + Math.sin(a) * outer);
+      ctx.stroke();
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
 
 /** Run 2.12: bright downward chevron drawn above visible rivals (never allies, never through walls). */
 function createEnemyMarkerTexture(colorHex: number): THREE.CanvasTexture {
@@ -135,6 +254,8 @@ export interface RenderStats {
   bloom: boolean;
   exposure: number;
   quality: Quality;
+  /** Run 2.13: active Maple Heights lighting preset (null on other maps). */
+  lightingPreset: MapleLightingPreset | null;
 }
 
 function roundedRect(
@@ -489,6 +610,9 @@ export class Renderer {
   private readonly scene = new THREE.Scene();
   private readonly camera: THREE.PerspectiveCamera;
   private readonly dirLight: THREE.DirectionalLight;
+  /** Run 2.13: active Maple Heights lighting preset and fog density multiplier. */
+  private readonly lightingPreset: MapleLightingPreset | null;
+  private readonly fogScale: number;
   private readonly rimLight: THREE.DirectionalLight;
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly fog: THREE.FogExp2;
@@ -522,8 +646,23 @@ export class Renderer {
     bloom: false,
     exposure: EXPOSURE,
     quality: "medium",
+    lightingPreset: null,
   };
   private lastFov = 0;
+
+  // Run 2.13: knockout flash sprite pool and tiny camera shake (player knockouts only).
+  private readonly koFlashes: { sprite: THREE.Sprite; material: THREE.SpriteMaterial; life: number }[] = [];
+  private koFlashNext = 0;
+  private shakeTime = 0;
+  private shakeClock = 0;
+
+  // Run 2.13: Grump rally cinematic (front orbit camera, crown drop, HUGE! billboard, gold pool).
+  private cinematic: "grump-rally" | null = null;
+  private cinematicClock = 0;
+  private cinematicBurstDone = false;
+  private cineCrown: THREE.Group | null = null;
+  private cineHuge: THREE.Sprite | null = null;
+  private cineGlow: THREE.Mesh | null = null;
 
   // Player operative.
   private readonly operative: OperativeRig;
@@ -604,7 +743,11 @@ export class Renderer {
     this.team = politician.team;
     this.map = map;
     const applied: AppliedCosmetics | null = cosmetics ? resolveAppliedCosmetics(cosmetics.equipped, this.team) : null;
-    const lighting = map.lighting;
+    // Run 2.13: Maple Heights can swap between the day and dusk presets (config switch in feel.ts).
+    const lightingPreset: MapleLightingPreset | null = map.id === "maple-heights" ? resolveMapleLightingPreset() : null;
+    const lighting = lightingPreset ? mapleLightingFor(lightingPreset) : map.lighting;
+    this.lightingPreset = lightingPreset;
+    this.fogScale = lighting.fogDensityScale ?? 1;
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
@@ -613,7 +756,7 @@ export class Renderer {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = EXPOSURE;
+    this.renderer.toneMappingExposure = lighting.exposure ?? EXPOSURE;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     // Stats are summed across the main render and every post-processing pass.
     this.renderer.info.autoReset = false;
@@ -629,7 +772,7 @@ export class Renderer {
     void preloadWeaponModels();
 
     this.scene.background = new THREE.Color(lighting.background);
-    this.fog = new THREE.FogExp2(lighting.fogColor, 0.0062);
+    this.fog = new THREE.FogExp2(lighting.fogColor, 0.0062 * this.fogScale);
     this.scene.fog = null;
 
     this.camera = new THREE.PerspectiveCamera(78, 16 / 9, 0.08, 520);
@@ -1222,7 +1365,7 @@ export class Renderer {
     // Exponential dusk fog on Medium and High (denser on High); street mist sheets are High only.
     const fogOn = spec.fogDensity !== null && this.fxOverride.fog !== false;
     this.fogActive = fogOn;
-    this.fog.density = spec.fogDensity ?? 0.0062;
+    this.fog.density = (spec.fogDensity ?? 0.0062) * this.fogScale;
     this.scene.fog = fogOn ? this.fog : null;
     if (this.mistMesh) this.mistMesh.visible = fogOn && spec.mist;
     // Half-res bloom runs on Medium and High only.
@@ -1525,6 +1668,21 @@ export class Renderer {
       this.addTracer(event);
     } else if (event.type === "burst") {
       this.addBurst(event);
+    } else if (event.type === "knockoutFx") {
+      // Run 2.13: bright flash at the knockout point plus an extra confetti burst.
+      this.spawnKnockoutFlash(event.x, event.y, event.z);
+      this.addBurst({
+        type: "burst",
+        x: event.x,
+        y: event.y,
+        z: event.z,
+        dirX: 0,
+        dirY: 1.05,
+        dirZ: 0,
+        count: FEEL.knockout.confetti.extraCount,
+        team: event.team,
+        knockout: true,
+      });
     } else if (event.type === "muzzle") {
       if (event.bot) {
         this.botRigFor(event.botId)?.rig.flashMuzzle(event.weapon);
@@ -1568,6 +1726,178 @@ export class Renderer {
         knockout: false,
       });
     }
+  }
+
+  /** Run 2.13: tiny camera shake for the player's own knockouts. Skipped under reduced motion. */
+  addCameraShake(): void {
+    this.shakeTime = FEEL.knockout.shake.seconds;
+  }
+
+  /** Run 2.13: start or stop the widescreen cinematic camera and its props. */
+  setCinematic(kind: "grump-rally" | null): void {
+    this.cinematic = kind;
+    this.cinematicClock = 0;
+    this.cinematicBurstDone = false;
+    if (kind !== null) this.ensureCinematicFx();
+    if (this.cineCrown) this.cineCrown.visible = false;
+    if (this.cineHuge) this.cineHuge.visible = false;
+    if (this.cineGlow) this.cineGlow.visible = false;
+  }
+
+  /** Build the cinematic props once (crown, HUGE! sprite, gold floor pool). */
+  private ensureCinematicFx(): void {
+    if (this.cineCrown) return;
+    const gold = new THREE.MeshStandardMaterial({
+      color: 0xffcf3f,
+      roughness: 0.3,
+      metalness: 0.6,
+      emissive: 0x7a5200,
+      emissiveIntensity: 0.4,
+      side: THREE.DoubleSide,
+    });
+    const gem = new THREE.MeshStandardMaterial({ color: 0xc41e2a, roughness: 0.3, emissive: 0x5a0a10, emissiveIntensity: 0.5 });
+    const crown = new THREE.Group();
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.285, 0.15, 22, 1, true), gold);
+    band.position.y = 0.075;
+    crown.add(band);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.285, 0.022, 8, 24), gold);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = 0.15;
+    crown.add(rim);
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      const px = Math.cos(a) * 0.255;
+      const pz = Math.sin(a) * 0.255;
+      const point = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.22, 8), gold);
+      point.position.set(px, 0.26, pz);
+      crown.add(point);
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.038, 10, 8), gold);
+      tip.position.set(px, 0.38, pz);
+      crown.add(tip);
+      const ja = a + Math.PI / 5;
+      const jewel = new THREE.Mesh(new THREE.SphereGeometry(0.038, 10, 8), gem);
+      jewel.position.set(Math.cos(ja) * 0.28, 0.085, Math.sin(ja) * 0.28);
+      crown.add(jewel);
+    }
+    crown.visible = false;
+    this.scene.add(crown);
+    this.cineCrown = crown;
+
+    const hugeMat = new THREE.SpriteMaterial({
+      map: makeHugeSignTexture(),
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+      toneMapped: false,
+    });
+    const huge = new THREE.Sprite(hugeMat);
+    huge.visible = false;
+    huge.renderOrder = 8;
+    this.scene.add(huge);
+    this.cineHuge = huge;
+
+    const glow = new THREE.Mesh(
+      new THREE.PlaneGeometry(4.6, 4.6),
+      new THREE.MeshBasicMaterial({
+        map: makeGoldGlowTexture(),
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+        opacity: 0,
+      }),
+    );
+    glow.rotation.x = -Math.PI / 2;
+    glow.position.y = 0.06;
+    glow.renderOrder = 1;
+    glow.visible = false;
+    this.scene.add(glow);
+    this.cineGlow = glow;
+  }
+
+  /** Animate the crown drop, the HUGE! sign pop and the pulsing gold pool. */
+  private updateCinematicFx(px: number, py: number, pz: number, renderYaw: number): void {
+    const c = FEEL.cinematic.grumpRally;
+    const t = this.cinematicClock;
+    if (!this.cineCrown || !this.cineHuge || !this.cineGlow) return;
+    const crownK = clamp(t / c.crownDropSeconds, 0, 1);
+    const drop = 1 - easeOutBounce(crownK);
+    this.cineCrown.visible = true;
+    this.cineCrown.position.set(
+      px,
+      py + c.crownHeight + drop * c.crownDropFrom + (crownK >= 1 ? Math.sin(t * 3.1) * 0.012 : 0),
+      pz,
+    );
+    this.cineCrown.rotation.y = renderYaw + (1 - crownK) * 2.2;
+    this.cineCrown.rotation.z = (1 - crownK) * 0.35 * Math.sin(t * 7);
+    // The HUGE! sign pops in beside the player (screen right from the front camera).
+    const popK = clamp((t - c.hugeDelay) / c.hugePopSeconds, 0, 1);
+    this.cineHuge.visible = popK > 0;
+    if (popK > 0) {
+      const s = easeOutBack(popK);
+      const rx = Math.cos(renderYaw);
+      const rz = -Math.sin(renderYaw);
+      const fx = -Math.sin(renderYaw);
+      const fz = -Math.cos(renderYaw);
+      this.cineHuge.position.set(
+        px - rx * c.hugeSideX - fx * c.hugeBack,
+        py + c.hugeHeight + Math.sin(t * 3.4) * 0.04,
+        pz - rz * c.hugeSideX - fz * c.hugeBack,
+      );
+      this.cineHuge.scale.set(c.hugeWidth * s, c.hugeWidth * 0.5 * s, 1);
+      (this.cineHuge.material as THREE.SpriteMaterial).rotation = Math.sin(t * 2.6) * 0.055;
+    }
+    this.cineGlow.visible = true;
+    this.cineGlow.position.set(px, py + 0.06, pz);
+    const pulse = 1 + Math.sin(t * 6.5) * 0.06;
+    this.cineGlow.scale.set(pulse, pulse, 1);
+    (this.cineGlow.material as THREE.MeshBasicMaterial).opacity = c.glowOpacity * clamp(t / 0.3, 0, 1);
+  }
+
+  /** True when a camera point sits inside a solid or outside the map (pull the lens in). */
+  private cinematicBlocked(x: number, y: number, z: number): boolean {
+    const b = this.map.bounds;
+    if (x < b.minX + 0.4 || x > b.maxX - 0.4 || z < b.minZ + 0.4 || z > b.maxZ - 0.4) return true;
+    for (const s of this.map.solids) {
+      if (
+        x > s.minX - 0.35 &&
+        x < s.maxX + 0.35 &&
+        z > s.minZ - 0.35 &&
+        z < s.maxZ + 0.35 &&
+        y > s.minY - 0.2 &&
+        y < s.maxY + 0.2
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Run 2.13: additive knockout flash sprite from a small pool (no per-knockout allocation). */
+  private spawnKnockoutFlash(x: number, y: number, z: number): void {
+    if (this.koFlashes.length === 0) {
+      const tex = makeKnockoutFlashTexture();
+      for (let i = 0; i < 3; i++) {
+        const material = new THREE.SpriteMaterial({
+          map: tex,
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          toneMapped: false,
+          opacity: 0,
+        });
+        const sprite = new THREE.Sprite(material);
+        sprite.visible = false;
+        sprite.renderOrder = 4;
+        this.scene.add(sprite);
+        this.koFlashes.push({ sprite, material, life: 0 });
+      }
+    }
+    const flash = this.koFlashes[this.koFlashNext % this.koFlashes.length];
+    this.koFlashNext += 1;
+    flash.life = FEEL.knockout.flash.seconds;
+    flash.sprite.position.set(x, y, z);
+    flash.sprite.visible = true;
   }
 
   /** Golden Scissors: a short gold-and-red confetti ribbon stream behind the snip. */
@@ -1863,8 +2193,13 @@ export class Renderer {
     // (yaw and pitch are untouched) when the emote ends or input cancels it.
     const emoteOn = p.emote !== null && !p.dead && !sim.matchOver;
     this.emoteCamOn = emoteOn;
-    const fpTarget = this.firstPerson && !emoteOn ? 1 : 0;
-    if (this.viewHold) {
+    // Run 2.13: during the Grump cinematic the lens is outside the body, so the operative is shown
+    // even if the player was in first person.
+    const cineOn = this.cinematic !== null;
+    const fpTarget = this.firstPerson && !emoteOn && !cineOn ? 1 : 0;
+    if (cineOn) {
+      this.fpBlend = 0;
+    } else if (this.viewHold) {
       // QA still frame: the blend stays where debugSetView() put it.
     } else if (this.reducedMotion) {
       this.fpBlend = fpTarget;
@@ -1910,12 +2245,63 @@ export class Renderer {
         cz = safe.z;
       }
     }
+    // Run 2.13: tiny knockout shake (only the player's own knockouts call addCameraShake).
+    const shake = FEEL.knockout.shake;
+    if (this.shakeTime > 0) this.shakeTime = Math.max(0, this.shakeTime - frameDt);
+    const shaking = this.shakeTime > 0 && !this.reducedMotion;
+    if (shaking) {
+      const k = this.shakeTime / shake.seconds;
+      const amp = shake.amplitude * k;
+      this.shakeClock += frameDt;
+      const ph = this.shakeClock * shake.frequency;
+      cx += Math.sin(ph) * amp;
+      cy += Math.cos(ph * 1.31) * amp * 0.8;
+      cz += Math.sin(ph * 0.77 + 1.1) * amp * 0.6;
+    }
+    // Run 2.13: Grump rally cinematic. Front orbit camera around the player, pulling the lens in
+    // if a solid sits on the spot. The engine freezes the match while this plays.
+    if (this.cinematic === "grump-rally") {
+      const c = FEEL.cinematic.grumpRally;
+      this.cinematicClock += frameDt;
+      const k = clamp(this.cinematicClock / c.seconds, 0, 1);
+      const ease = this.reducedMotion ? 0.5 : k * k * (3 - 2 * k);
+      const fwdX = -Math.sin(renderYaw);
+      const fwdZ = -Math.cos(renderYaw);
+      const rightX = Math.cos(renderYaw);
+      const rightZ = -Math.sin(renderYaw);
+      const orbit = lerp(c.orbitStart, c.orbitEnd, ease);
+      let dist = lerp(c.distanceStart, c.distanceEnd, ease);
+      const ox = fwdX * Math.cos(orbit) + rightX * Math.sin(orbit);
+      const oz = fwdZ * Math.cos(orbit) + rightZ * Math.sin(orbit);
+      let tx = px + ox * dist;
+      let tz = pz + oz * dist;
+      const ty = py + lerp(c.heightStart, c.heightEnd, ease);
+      for (let i = 0; i < 3 && this.cinematicBlocked(tx, ty, tz); i++) {
+        dist *= 0.62;
+        tx = px + ox * dist;
+        tz = pz + oz * dist;
+      }
+      cx = tx;
+      cy = ty;
+      cz = tz;
+      dirX = px - cx;
+      dirY = py + c.lookAtY - cy;
+      dirZ = pz - cz;
+      const dl = Math.hypot(dirX, dirY, dirZ) || 1;
+      dirX /= dl;
+      dirY /= dl;
+      dirZ /= dl;
+      fov = c.fov;
+    }
     const lookX = cx + dirX * 20;
     const lookY = cy + dirY * 20;
     const lookZ = cz + dirZ * 20;
 
     this.camera.position.set(cx, cy, cz);
     this.camera.lookAt(lookX, lookY, lookZ);
+    if (shaking) {
+      this.camera.rotateZ(Math.sin(this.shakeClock * shake.frequency * 0.9) * shake.roll * (this.shakeTime / shake.seconds));
+    }
     if (Math.abs(fov - this.lastFov) > 0.01) {
       this.camera.fov = fov;
       this.camera.updateProjectionMatrix();
@@ -1995,6 +2381,47 @@ export class Renderer {
     this.updateTracers(frameDt);
     this.updateConfetti(frameDt);
 
+    // Run 2.13: Grump rally cinematic props (opening burst, confetti rain, crown, HUGE! sign, gold pool).
+    if (this.cinematic === "grump-rally") {
+      const c = FEEL.cinematic.grumpRally;
+      if (!this.cinematicBurstDone) {
+        this.cinematicBurstDone = true;
+        this.addBurst({
+          type: "burst",
+          x: px,
+          y: py + 1.5,
+          z: pz,
+          dirX: 0,
+          dirY: 1.35,
+          dirZ: 0,
+          count: c.burstCount,
+          team: this.team,
+          knockout: true,
+        });
+      }
+      this.addConfettiRain(px, py, pz, frameDt * c.confettiRate);
+      this.updateCinematicFx(px, py, pz, renderYaw);
+    } else if (this.cineCrown && this.cineCrown.visible) {
+      this.cineCrown.visible = false;
+      if (this.cineHuge) this.cineHuge.visible = false;
+      if (this.cineGlow) this.cineGlow.visible = false;
+    }
+    // Run 2.13: knockout flash sprites fade out quickly.
+    for (const flash of this.koFlashes) {
+      if (flash.life <= 0) continue;
+      flash.life = Math.max(0, flash.life - frameDt);
+      const k = flash.life / FEEL.knockout.flash.seconds;
+      if (k <= 0) {
+        flash.sprite.visible = false;
+        flash.material.opacity = 0;
+      } else {
+        const size = FEEL.knockout.flash.worldSize * (0.72 + 0.5 * (1 - k));
+        flash.sprite.scale.set(size, size, 1);
+        flash.material.opacity = k * k;
+        flash.sprite.material.rotation = (1 - k) * 0.45;
+      }
+    }
+
     // Capitol Hill: the pickup meshes under Spinner_* turn slowly on Y.
     for (const spinner of this.capitolSpinners) {
       spinner.rotation.y = sim.time * 0.8;
@@ -2032,6 +2459,7 @@ export class Renderer {
       bloom: this.bloomActive,
       exposure: this.renderer.toneMappingExposure,
       quality: this.quality,
+      lightingPreset: this.lightingPreset,
     };
   }
 

@@ -32,6 +32,16 @@ export interface HudSnapshot {
   shieldCrackTimer: number;
   crackSerial: number;
   lowHealth: boolean;
+  /** Run 2.13 face-off intro: true while the pre-match overlay freezes the simulation. */
+  introActive: boolean;
+  /** Seconds left on the intro clock, rounded to tenths. */
+  introSeconds: number;
+  /** Full intro length in seconds. */
+  introTotal: number;
+  /** Run 2.13 Grump rally cinematic: true while the widescreen moment freezes the match. */
+  cinematicActive: boolean;
+  cinematicSeconds: number;
+  cinematicTotal: number;
   mode: MatchMode;
   /** Capture the Flag scoreboard (zeroed in Skirmish). */
   ctfRed: number;
@@ -142,6 +152,13 @@ export interface HitSnapshot {
   headshot: boolean;
 }
 
+/** Run 2.13: one explosive knockout by the player, for the screen flash and comic word. */
+export interface KnockoutPulseSnapshot {
+  id: number;
+  word: string;
+  seconds: number;
+}
+
 /** One damage event on the player, for the split shield / health floating numbers. */
 export interface DamageSnapshot {
   id: number;
@@ -169,6 +186,12 @@ const INITIAL_HUD: HudSnapshot = {
   shieldCrackTimer: 0,
   crackSerial: 0,
   lowHealth: false,
+  introActive: false,
+  introSeconds: 0,
+  introTotal: 0,
+  cinematicActive: false,
+  cinematicSeconds: 0,
+  cinematicTotal: 0,
   mode: "skirmish",
   ctfRed: 0,
   ctfBlue: 0,
@@ -284,6 +307,14 @@ function tenths(value: number): number {
 export interface ViewSnapshot {
   firstPerson: boolean;
   scoped: boolean;
+  /** Run 2.13 face-off intro clock (remaining seconds and full length). */
+  introActive?: boolean;
+  introSeconds?: number;
+  introTotal?: number;
+  /** Run 2.13 Grump rally cinematic clock (remaining seconds and full length). */
+  cinematicActive?: boolean;
+  cinematicSeconds?: number;
+  cinematicTotal?: number;
 }
 
 /**
@@ -347,6 +378,12 @@ export function snapshotFromSimulation(sim: SimulationState, view?: ViewSnapshot
     shieldCrackTimer: Math.round(p.shieldCrackTimer * 20) / 20,
     crackSerial: p.crackSerial,
     lowHealth: !p.dead && !sim.matchOver && p.hp > 0 && p.hp <= 35,
+    introActive: view?.introActive ?? false,
+    introSeconds: tenths(view?.introSeconds ?? 0),
+    introTotal: view?.introTotal ?? 0,
+    cinematicActive: view?.cinematicActive ?? false,
+    cinematicSeconds: tenths(view?.cinematicSeconds ?? 0),
+    cinematicTotal: view?.cinematicTotal ?? 0,
     mode: sim.mode,
     ctfRed: ctf ? ctf.captures.red : 0,
     ctfBlue: ctf ? ctf.captures.blue : 0,
@@ -463,6 +500,12 @@ function hudEqual(a: HudSnapshot, b: HudSnapshot): boolean {
     a.shieldCrackTimer === b.shieldCrackTimer &&
     a.crackSerial === b.crackSerial &&
     a.lowHealth === b.lowHealth &&
+    a.introActive === b.introActive &&
+    a.introSeconds === b.introSeconds &&
+    a.introTotal === b.introTotal &&
+    a.cinematicActive === b.cinematicActive &&
+    a.cinematicSeconds === b.cinematicSeconds &&
+    a.cinematicTotal === b.cinematicTotal &&
     a.mode === b.mode &&
     a.ctfRed === b.ctfRed &&
     a.ctfBlue === b.ctfBlue &&
@@ -577,8 +620,29 @@ export function pulseHit(kind: HitKind, headshot = false): void {
 export function resetHits(): void {
   hitSnapshot = { id: 0, kind: "hit", headshot: false };
   damageSnapshot = INITIAL_DAMAGE;
+  knockoutPulse = INITIAL_KNOCKOUT_PULSE;
   for (const listener of hitListeners) listener();
   for (const listener of damageListeners) listener();
+  for (const listener of knockoutPulseListeners) listener();
+}
+
+/** Run 2.13: event-driven comic word + screen flash for the player's own knockouts. */
+let knockoutPulse: KnockoutPulseSnapshot = { id: 0, word: "", seconds: 0 };
+const INITIAL_KNOCKOUT_PULSE: KnockoutPulseSnapshot = { id: 0, word: "", seconds: 0 };
+const knockoutPulseListeners = new Set<Listener>();
+
+export function pulseKnockoutPulse(word: string, seconds: number): void {
+  knockoutPulse = { id: knockoutPulse.id + 1, word, seconds };
+  for (const listener of knockoutPulseListeners) listener();
+}
+
+export function subscribeKnockoutPulse(listener: Listener): () => void {
+  knockoutPulseListeners.add(listener);
+  return () => knockoutPulseListeners.delete(listener);
+}
+
+export function getKnockoutPulse(): KnockoutPulseSnapshot {
+  return knockoutPulse;
 }
 
 export function subscribeHits(listener: Listener): () => void {
@@ -604,3 +668,4 @@ export function subscribeDamage(listener: Listener): () => void {
 export function getDamageSnapshot(): DamageSnapshot {
   return damageSnapshot;
 }
+

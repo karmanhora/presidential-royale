@@ -5,22 +5,31 @@ import {
   PHONE_GAG_LINES,
   SPLIT_GAG_LABEL,
 } from "../game/meme";
+import { FEEL } from "../game/feel";
 import {
   getDamageSnapshot,
   getHitSnapshot,
   getHudSnapshot,
+  getKnockoutPulse,
   subscribeDamage,
   subscribeHits,
   subscribeHud,
+  subscribeKnockoutPulse,
   type HudSnapshot,
 } from "../state/hudStore";
 import { EmoteWheel, LevelUpOverlay, MatchPayout } from "./MetaHud";
+import { FaceOff } from "./FaceOff";
+import { Cinematic } from "./Cinematic";
 
 interface HudProps {
   /** Run 2.0: Play Again on the win/lose screen. */
   onPlayAgain: () => void;
   /** Run 2.8: Return to Lobby on the results screen. */
   onReturnToLobby: () => void;
+  /** Run 2.13: skip the face-off intro (same as Space, Enter or Esc). */
+  onSkipIntro?: () => void;
+  /** Run 2.13: skip the Grump rally cinematic. */
+  onSkipCinematic?: () => void;
 }
 
 function DistrictPills({ zones, current }: { zones: readonly DistrictZone[]; current: string }) {
@@ -403,7 +412,29 @@ function KnockoutBanner({ hud, large }: { hud: HudSnapshot; large: boolean }) {
   );
 }
 
-export function Hud({ onPlayAgain, onReturnToLobby }: HudProps) {
+/** Run 2.13: gold screen flash and a comic word beside (never over) the crosshair for the player's own knockouts. */
+function KnockoutPulse() {
+  const pulse = useSyncExternalStore(subscribeKnockoutPulse, getKnockoutPulse);
+  if (pulse.id === 0) return null;
+  const flashStyle = {
+    animationDuration: `${FEEL.knockout.flash.seconds}s`,
+    "--ko-flash-strength": FEEL.knockout.flash.screenOpacity,
+  } as CSSProperties;
+  const comicStyle = {
+    animationDuration: `${pulse.seconds}s`,
+    "--comic-x": `${FEEL.knockout.comic.offsetX}px`,
+  } as CSSProperties;
+  return (
+    <>
+      <div key={`ko-flash-${pulse.id}`} className="ko-flash" style={flashStyle} aria-hidden="true" />
+      <div key={`comic-${pulse.id}`} className="comic-word" style={comicStyle} aria-hidden="true">
+        {pulse.word}
+      </div>
+    </>
+  );
+}
+
+export function Hud({ onPlayAgain, onReturnToLobby, onSkipIntro, onSkipCinematic }: HudProps) {
   const hud = useSyncExternalStore(subscribeHud, getHudSnapshot);
   const hpRatio = Math.max(0, Math.min(1, hud.hp / hud.maxHp));
   const shieldRatio = Math.max(0, Math.min(1, hud.shield / hud.maxShield));
@@ -425,7 +456,7 @@ export function Hud({ onPlayAgain, onReturnToLobby }: HudProps) {
 
   return (
     <div
-      className={`hud mode-${hud.mode}${hud.lowHealth ? " is-low-health" : ""}${hud.shieldCrackTimer > 0 ? " is-shield-broken" : ""}`}
+      className={`hud mode-${hud.mode}${hud.lowHealth ? " is-low-health" : ""}${hud.shieldCrackTimer > 0 ? " is-shield-broken" : ""}${hud.introActive ? " is-intro" : ""}${hud.cinematicActive ? " is-cinematic" : ""}`}
       role="region"
       aria-label="Presidential Royale match HUD"
     >
@@ -780,6 +811,11 @@ export function Hud({ onPlayAgain, onReturnToLobby }: HudProps) {
         </div>
       )}
 
+      <KnockoutPulse />
+      {hud.introActive && <FaceOff seconds={hud.introSeconds} total={hud.introTotal} onSkip={onSkipIntro} />}
+      {hud.cinematicActive && (
+        <Cinematic seconds={hud.cinematicSeconds} total={hud.cinematicTotal} onSkip={onSkipCinematic} />
+      )}
       <EmoteWheel />
       <LevelUpOverlay />
     </div>

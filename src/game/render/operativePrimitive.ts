@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { Politician, Team } from "../../data/roster";
 import { clamp, lerp } from "../math";
+import { FEEL } from "../feel";
 import type { NameplateHandle } from "./nameplate";
 import type { BaseCharacterDebugStats as CharacterDebugStats, HairStyle } from "./operativeTypes";
 import type { SimulationState } from "../types";
@@ -423,7 +424,7 @@ export class PrimitiveOperative {
         }),
       );
       this.nameplate.scale.set(1.34, 0.335, 1);
-      this.nameplate.position.set(0, 2.2, 0);
+      this.nameplate.position.set(0, FEEL.character.nameplateY, 0);
       this.nameplate.renderOrder = 5;
       this.ownsNameplate = true;
     }
@@ -495,13 +496,13 @@ export class PrimitiveOperative {
     // Redacted nameplate: a black redaction bar that draws over the nameplate pill.
     this.redactedTex = createRedactedPlateTexture();
     this.nameplateRedacted = createRedactedPlateSprite(this.redactedTex);
-    this.nameplateRedacted.position.set(0, 2.14, 0);
+    this.nameplateRedacted.position.set(0, FEEL.character.redactedPlateY, 0);
     this.fx.add(this.nameplateRedacted);
 
     // Deadpan reading speech bubble (cream pill with ink text, two lines).
     this.speechTex = createSpeechBubbleTexture();
     this.speechBubble = createSpeechBubbleSprite(this.speechTex);
-    this.speechBubble.position.set(0, 2.86, 0);
+    this.speechBubble.position.set(0, FEEL.character.bubbleY, 0);
     this.fx.add(this.speechBubble);
 
     // --- Alter-Ego Laser Eyes: additive eye glows, forward beams and a soft head halo. ---
@@ -963,6 +964,8 @@ export class PrimitiveOperative {
 
   private buildHead(): void {
     this.head.position.y = HEAD_PIVOT_Y;
+    // Run 2.13: same head scale as the GLB rig, about the neck pivot.
+    this.head.scale.setScalar(FEEL.character.headScale);
     const cy = HEAD_CENTER_Y;
 
     const neck = lathe(
@@ -1783,7 +1786,7 @@ export class PrimitiveOperative {
     if (Number.isFinite(lowest)) {
       this.root.position.y = py + (py - lowest);
     }
-    this.nameplate.position.set(this.root.position.x, this.root.position.y + 2.14, this.root.position.z);
+    this.nameplate.position.set(this.root.position.x, this.root.position.y + FEEL.character.nameplateY, this.root.position.z);
     this.updateMemeFx(sim, tw, tk);
 
     if (this.flashTimer > 0) {

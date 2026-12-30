@@ -4,6 +4,7 @@ import {
   pulseDamage,
   pulseHit,
   resetHits,
+  pulseKnockoutPulse,
   snapshotFromSimulation,
   type HitKind,
 } from "../state/hudStore";
@@ -40,7 +41,7 @@ import type { GameMap } from "./maps/types";
 import { getPickupPool } from "./pickupSpawns";
 import type { BannerKind, MemeItemId, TauntId } from "./meme";
 import type { BotEquipped, BotMode, BotState, FeedEntry, SimulationInput } from "./types";
-import { specialForPolitician } from "./specials";
+import { OPINION, specialForPolitician } from "./specials";
 import { InputController } from "./input";
 import { Renderer, type RenderStats } from "./render/Renderer";
 import { operativeLoadLog, type OperativeLoadRecord } from "./render/glbLoader";
@@ -340,6 +341,14 @@ export class GameEngine {
   private fps = 0;
   private frameMs = 0;
   private hitCount = 0;
+  /** Run 2.13: rotates the comic words so one knockout never repeats the last one. */
+  private koWordIndex = 0;
+  /** Run 2.13 face-off intro: seconds left on the pre-match freeze (0 = match is live). */
+  private introRemaining: number = FEEL.faceOff.seconds;
+  /** Run 2.13 Grump rally cinematic: seconds left on the widescreen freeze (0 = not playing). */
+  private cinematicRemaining: number = 0;
+  /** The special press is held back until the cinematic ends or is skipped. */
+  private pendingSpecial = false;
   private renderStats: RenderStats;
 
   constructor(
@@ -405,9 +414,105 @@ export class GameEngine {
     }
   }
 
-  /** View state for the HUD (scope overlay, first-person overlays, crosshair gap). */
-  private viewSnapshot(): { firstPerson: boolean; scoped: boolean } {
-    return { firstPerson: this.renderer.isFirstPerson(), scoped: this.renderer.isScoped() };
+  /** View state for the HUD (scope overlay, first-person overlays, crosshair gap, intro and cinematic clocks). */
+  private viewSnapshot(): {
+    firstPerson: boolean;
+    scoped: boolean;
+    introActive: boolean;
+    introSeconds: number;
+    introTotal: number;
+    cinematicActive: boolean;
+    cinematicSeconds: number;
+    cinematicTotal: number;
+  } {
+    return {
+      firstPerson: this.renderer.isFirstPerson(),
+      scoped: this.renderer.isScoped(),
+      introActive: this.introRemaining > 0,
+      introSeconds: this.introRemaining,
+      introTotal: FEEL.faceOff.seconds,
+      cinematicActive: this.cinematicRemaining > 0,
+      cinematicSeconds: this.cinematicRemaining,
+      cinematicTotal: FEEL.cinematic.grumpRally.seconds,
+    };
+  }
+
+  /** Run 2.13: true while Grump's widescreen special cinematic freezes the match. */
+  isCinematicActive(): boolean {
+    return this.cinematicRemaining > 0;
+  }
+
+  /** Run 2.13: end the cinematic early; the special then starts on the next simulation step. */
+  skipCinematic(): void {
+    if (this.cinematicRemaining <= 0) return;
+    this.cinematicRemaining = 0;
+    this.finishCinematic();
+  }
+
+  private canStartGrumpCinematic(): boolean {
+    const p = this.sim.player;
+    return (
+      this.sim.politicianId === FEEL.cinematic.politicianId &&
+      p.opinion >= OPINION.max &&
+      p.specialTimer <= 0 &&
+      !p.dead &&
+      !this.sim.matchOver
+    );
+  }
+
+  private startCinematic(): void {
+    this.cinematicRemaining = FEEL.cinematic.grumpRally.seconds;
+    this.pendingSpecial = false;
+    // The simulation is frozen for the shot, so drop crouch, slide, emote and aim posture here:
+    // the crown drop and the front-orbit framing assume the standing pose. A held crouch key
+    // crouches again on the first live step after the cinematic.
+    const p = this.sim.player;
+    p.crouching = false;
+    p.crouchBlend = 0;
+    p.sliding = false;
+    p.slideTimer = 0;
+    p.slideSpeed = 0;
+    p.sprinting = false;
+    p.aiming = false;
+    p.emote = null;
+    p.emoteTimer = 0;
+    p.speed = 0;
+    p.vx = 0;
+    p.vz = 0;
+    this.renderer.setCinematic("grump-rally");
+    this.accumulator = 0;
+    this.hudAccumulator = HUD_INTERVAL;
+    this.needsRender = true;
+    publishHud(snapshotFromSimulation(this.sim, this.viewSnapshot()));
+  }
+
+  private finishCinematic(): void {
+    this.renderer.setCinematic(null);
+    // Only Grump queues the held special press; other presidents never enter the cinematic.
+    if (this.sim.politicianId === FEEL.cinematic.politicianId) this.pendingSpecial = true;
+    this.accumulator = 0;
+    this.hudAccumulator = HUD_INTERVAL;
+    this.needsRender = true;
+    publishHud(snapshotFromSimulation(this.sim, this.viewSnapshot()));
+  }
+
+  /** Run 2.13 face-off intro: true while the pre-match overlay freezes the simulation. */
+  isIntroActive(): boolean {
+    return this.introRemaining > 0;
+  }
+
+  /** Run 2.13: end the face-off intro early (Skip button, Space, Enter or Esc). */
+  skipIntro(): void {
+    if (this.introRemaining <= 0) return;
+    this.introRemaining = 0;
+    this.finishIntro();
+  }
+
+  private finishIntro(): void {
+    this.accumulator = 0;
+    this.hudAccumulator = HUD_INTERVAL;
+    this.needsRender = true;
+    publishHud(snapshotFromSimulation(this.sim, this.viewSnapshot()));
   }
 
   isPaused(): boolean {
@@ -439,7 +544,9 @@ export class GameEngine {
       return;
     }
     // Run 2.0: losing the lock at match end is expected (the win/lose screen needs the cursor).
-    const shouldPause = this.hadLock && !this.paused && !this.destroying && !this.sim.matchOver;
+    // Run 2.13: Esc during the face-off intro or the cinematic skips it instead of opening the pause card.
+    const shouldPause =
+      this.hadLock && !this.paused && !this.destroying && !this.sim.matchOver && this.introRemaining <= 0 && this.cinematicRemaining <= 0;
     this.hadLock = false;
     this.callbacks.onLockChange(false);
     if (shouldPause) this.callbacks.onPauseRequest();
@@ -479,6 +586,39 @@ export class GameEngine {
       this.fpsElapsed = 0;
     }
 
+    // Run 2.13 face-off intro: freeze the match while the overlay plays, render the arena
+    // behind it and keep the HUD clock publishing for the countdown bar. Pausing stops the clock.
+    if (this.introRemaining > 0) {
+      this.introRemaining = Math.max(0, this.introRemaining - realDt);
+      if (this.introRemaining > 0) {
+        this.renderer.render(this.sim, 0, realDt);
+        this.renderStats = this.renderer.getStats();
+        this.hudAccumulator += realDt;
+        if (this.hudAccumulator >= HUD_INTERVAL) {
+          this.hudAccumulator %= HUD_INTERVAL;
+          publishHud(snapshotFromSimulation(this.sim, this.viewSnapshot()));
+        }
+        return;
+      }
+      this.finishIntro();
+    }
+
+    // Run 2.13 Grump rally cinematic: freeze the match and render the widescreen moment.
+    if (this.cinematicRemaining > 0) {
+      this.cinematicRemaining = Math.max(0, this.cinematicRemaining - realDt);
+      if (this.cinematicRemaining > 0) {
+        this.renderer.render(this.sim, 0, realDt);
+        this.renderStats = this.renderer.getStats();
+        this.hudAccumulator += realDt;
+        if (this.hudAccumulator >= HUD_INTERVAL) {
+          this.hudAccumulator %= HUD_INTERVAL;
+          publishHud(snapshotFromSimulation(this.sim, this.viewSnapshot()));
+        }
+        return;
+      }
+      this.finishCinematic();
+    }
+
     // First-person view: the simulation keeps the same movement, hitboxes, damage and spread,
     // and only starts hitscan rays at the operative's eye (see SimulationState.aimFromEye).
     this.sim.aimFromEye = this.renderer.isFirstPerson();
@@ -494,9 +634,35 @@ export class GameEngine {
         stepInput.emotePressed = this.queuedEmote;
         this.queuedEmote = null;
       }
+      // Run 2.13: the held special press from a finished cinematic fires on this step. It must
+      // go straight to the simulation: do not open the cinematic a second time for it.
+      let heldFromCinematic = false;
+      if (this.pendingSpecial) {
+        stepInput.specialPressed = true;
+        this.pendingSpecial = false;
+        heldFromCinematic = true;
+      }
+      // Run 2.13: Ronald Grump's full-meter special opens with a skippable widescreen moment.
+      if (stepInput.specialPressed && !heldFromCinematic && this.canStartGrumpCinematic()) {
+        stepInput.specialPressed = false;
+        this.startCinematic();
+        this.accumulator = 0;
+        break;
+      }
       stepSimulation(this.sim, stepInput, FIXED_DT);
       for (const event of this.sim.events) {
-        if (event.type === "hitmarker") {
+        if (event.type === "knockoutFx") {
+          // Run 2.13: world flash + extra confetti for every knockout; screen flash, comic word
+          // and camera shake only when the player scored it.
+          this.renderer.onSimEvent(event);
+          if (event.byPlayer) {
+            const words = FEEL.knockout.comic.words;
+            const word = words[this.koWordIndex % words.length];
+            this.koWordIndex += 1;
+            pulseKnockoutPulse(word, FEEL.knockout.comic.seconds);
+            this.renderer.addCameraShake();
+          }
+        } else if (event.type === "hitmarker") {
           this.hitCount++;
           pulseHit(event.kind, event.headshot === true);
           // Run 2.12: crisp body tick, higher headshot tick, distinct knockout confirm.
@@ -726,6 +892,14 @@ export class GameEngine {
     this.hudAccumulator = HUD_INTERVAL;
     this.lastTime = performance.now();
     this.hitCount = 0;
+    this.koWordIndex = 0;
+    // Run 2.13: cancel any running cinematic and replay the face-off intro for the new match.
+    if (this.cinematicRemaining > 0 || this.pendingSpecial) {
+      this.cinematicRemaining = 0;
+      this.pendingSpecial = false;
+      this.renderer.setCinematic(null);
+    }
+    this.introRemaining = FEEL.faceOff.seconds;
     resetHits();
     publishHud(snapshotFromSimulation(this.sim, this.viewSnapshot()));
     this.needsRender = true;

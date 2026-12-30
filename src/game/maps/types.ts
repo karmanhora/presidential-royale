@@ -107,6 +107,10 @@ export interface MapLighting {
   rimPos: readonly [number, number, number];
   shadow: { left: number; right: number; top: number; bottom: number; near: number; far: number };
   sky: MapSky;
+  /** Run 2.13: multiplier on the quality level's fog density (1 = dusk baseline). */
+  fogDensityScale?: number;
+  /** Run 2.13: tone-mapping exposure override (default 1.0). */
+  exposure?: number;
 }
 
 export interface ProceduralWorld {

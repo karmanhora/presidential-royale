@@ -88,10 +88,10 @@ export const SHIELD_REGEN_DELAY = 5;
 export const SHIELD_REGEN_RATE = 20;
 /** Health at or below which the low-health heartbeat and pulse warn the player. */
 export const LOW_HEALTH = 35;
-/** Head hitbox on a bot target: radius and feet-relative band above the body cylinder. */
-export const BOT_HEAD_RADIUS = 0.27;
-export const BOT_HEAD_BOTTOM = 1.5;
-export const BOT_HEAD_TOP = 1.85;
+/** Head hitbox on a bot target: radius and feet-relative band above the body cylinder, tuned in feel.ts to the Run 2.13 1.5x head. */
+export const BOT_HEAD_RADIUS = FEEL.character.headHitbox.radius;
+export const BOT_HEAD_BOTTOM = FEEL.character.headHitbox.bottom;
+export const BOT_HEAD_TOP = FEEL.character.headHitbox.top;
 /** Marksman headshots are an instant knockout: 200 damage = full 100 shield + 100 health. */
 export const MARKSMAN_HEADSHOT_DAMAGE = 200;
 const GRAVITY = -19.5;
@@ -1646,6 +1646,16 @@ function damagePlayer(
     team: sim.botTeam,
   };
   creditKnockout(sim, credit, playerLastName(sim), undefined, opts.headshot === true);
+  // Run 2.13: the player's own knockout gets the world flash and confetti, but never camera shake.
+  sim.events.push({
+    type: "knockoutFx",
+    x: p.x,
+    y: p.y + 1.35,
+    z: p.z,
+    team: sim.team,
+    byPlayer: false,
+    victim: "player",
+  });
 }
 
 /** Put the player back on their HQ pad with full approval, ammo and a short spawn shield. */
@@ -1817,6 +1827,16 @@ function damageDummy(
     }
     creditKnockout(sim, credit, victimName(d), opts.feedLine, opts.headshot === true);
     if (opts.headshot) cue(sim, "headshotDing");
+    // Run 2.13: explosive knockout cue at the victim's chest (flash, confetti, comic word, shake).
+    sim.events.push({
+      type: "knockoutFx",
+      x: d.anchorX,
+      y: d.anchorY + 1.55,
+      z: d.anchorZ,
+      team: d.team,
+      byPlayer: credit.byPlayer,
+      victim: "bot",
+    });
   } else if (!opts.credit) {
     // Shot by the player: the bot turns toward the player and hunts, even from outside the view cone.
     onBotDamaged(sim, d);

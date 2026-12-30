@@ -16,6 +16,7 @@ import {
 } from "../weapons";
 import type { NameplateHandle } from "./nameplate";
 import { FEEL } from "../feel";
+import { buildCaricature } from "./caricature";
 import {
   GUN_IDS,
   MELEE_IDS,
@@ -197,9 +198,9 @@ const LAND_MIN_TIME = 0.5;
 
 // FX presentation constants (shared gags and prop timings live in operativeFx).
 const BOOK_POS = new THREE.Vector3(0.0, 1.34, -0.36);
-const NAMEPLATE_Y = 2.1;
-const REDACTED_PLATE_Y = 2.05;
-const BUBBLE_Y = 2.74;
+const NAMEPLATE_Y = FEEL.character.nameplateY;
+const REDACTED_PLATE_Y = FEEL.character.redactedPlateY;
+const BUBBLE_Y = FEEL.character.bubbleY;
 const FLASH_TIME = FEEL.effects.muzzle.time;
 const RELOAD_TWIST = 0.62;
 // Reload readability: the support arm and the magazine it holds swing out to the left about the
@@ -696,6 +697,15 @@ export class GlbOperative {
   private buildMemeFx(): void {
     this.fx.name = "OperativeFx";
     this.root.add(this.fx);
+
+    // Run 2.13: original caricature features ride on the Head bone, so they scale with the
+    // bigger head and follow every clip and head turn. Added before the material pass below
+    // so they join the rim/hit-flash system and the Redacted Files ghost list.
+    const caricature = buildCaricature(this.politician);
+    caricature.group.scale.setScalar(FEEL.character.caricatureScale);
+    this.bones.Head.add(caricature.group);
+    this.ownGeometries.push(...caricature.geometries);
+    this.ownMaterials.push(...caricature.materials);
 
     // Every material on the GLB meshes ghosts out for Redacted Files; weapon rig materials
     // join this list through registerRigMaterials() when their GLBs arrive.
@@ -1348,6 +1358,10 @@ export class GlbOperative {
     this.restoreReloadPose();
     this.applyWeights();
     this.mixer.update(dt);
+    // Run 2.13: bigger presidents. Every clip's Head.scale track is a constant (1, 1, 1), so set
+    // the absolute scale after the mixer runs. Hats, masks, laser eyes and the caricature ride
+    // the same bone and grow with it.
+    this.bones.Head.scale.setScalar(FEEL.character.headScale);
   }
 
   /** Run 2.12 hit flinch: a quick backward snap of spine, chest and head while flashTimer runs. */

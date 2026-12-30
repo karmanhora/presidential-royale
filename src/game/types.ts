@@ -149,9 +149,22 @@ export interface CaptureEvent {
   serial: number;
 }
 
+/** Run 2.13: one knockout happened, for the flash, extra confetti, comic word and camera shake. */
+export interface KnockoutFxEvent {
+  type: "knockoutFx";
+  x: number;
+  y: number;
+  z: number;
+  team: Team;
+  /** True when the player scored the knockout; only then does the camera shake and the comic word show. */
+  byPlayer: boolean;
+  victim: "bot" | "player";
+}
+
 export type SimEvent =
   | TracerEvent
   | BurstEvent
+  | KnockoutFxEvent
   | MuzzleEvent
   | HitmarkerEvent
   | DamageEvent

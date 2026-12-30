@@ -32,6 +32,8 @@ export function Arena({ loadout, map, settings, paused, onPauseRequest, onReturn
   onPauseRef.current = onPauseRequest;
   const initialRef = useRef({ loadout, map, settings });
   const prevPaused = useRef(paused);
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
   const [ready, setReady] = useState(false);
   const [locked, setLocked] = useState(false);
   const hud = useSyncExternalStore(subscribeHud, getHudSnapshot);
@@ -90,13 +92,32 @@ export function Arena({ loadout, map, settings, paused, onPauseRequest, onReturn
   }, [settings]);
 
   // Escape should pause even when the pointer is not locked (for example after a denied lock request).
+  // Run 2.13: while the face-off intro is up, Space, Enter and Esc skip it instead of pausing.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || matchOverRef.current) return;
+      if (event.defaultPrevented) return;
+      // While the pause dialog is open, its own buttons and Esc handle the keys. Never skip the
+      // intro or cinematic behind the dialog.
+      if (pausedRef.current || document.querySelector("dialog[open]")) return;
+      const engine = engineRef.current;
+      const skipKey = event.key === " " || event.key === "Enter" || event.key === "Escape";
+      if (engine?.isIntroActive() && skipKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        engine.skipIntro();
+        return;
+      }
+      if (engine?.isCinematicActive() && skipKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        engine.skipCinematic();
+        return;
+      }
+      if (event.key !== "Escape" || matchOverRef.current) return;
       onPauseRef.current();
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
 
   const requestLock = useCallback(() => {
@@ -107,6 +128,14 @@ export function Arena({ loadout, map, settings, paused, onPauseRequest, onReturn
     engineRef.current?.restartMatch();
   }, []);
 
+  const skipIntro = useCallback(() => {
+    engineRef.current?.skipIntro();
+  }, []);
+
+  const skipCinematic = useCallback(() => {
+    engineRef.current?.skipCinematic();
+  }, []);
+
   return (
     <div className={`arena team-${loadout.politician.team}${locked ? " is-locked" : ""}`}>
       <canvas
@@ -115,8 +144,15 @@ export function Arena({ loadout, map, settings, paused, onPauseRequest, onReturn
         aria-label={`${map.name} arena`}
         tabIndex={-1}
       />
-      {ready && <Hud onPlayAgain={playAgain} onReturnToLobby={onReturnToLobby} />}
-      {ready && !locked && !paused && !hud.matchOver && (
+      {ready && (
+        <Hud
+          onPlayAgain={playAgain}
+          onReturnToLobby={onReturnToLobby}
+          onSkipIntro={skipIntro}
+          onSkipCinematic={skipCinematic}
+        />
+      )}
+      {ready && !locked && !paused && !hud.matchOver && !hud.introActive && !hud.cinematicActive && (
         <div className="arena-lock">
           <button type="button" className="lock-card" onClick={requestLock}>
             <span className="lock-card-title">Click to capture mouse</span>
