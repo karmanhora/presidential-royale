@@ -125,7 +125,20 @@ export type SfxName =
   | "flagPickup"
   | "flagDrop"
   | "flagReturn"
-  | "flagScore";
+  | "flagScore"
+  // Run 2.14 match intro: voice blips per president, jump, canopy, touchdown.
+  | "introGrump"
+  | "introShrub"
+  | "introByden"
+  | "introObama"
+  | "introJump"
+  | "introChute"
+  | "introLand"
+  // Run 2.14 ultimate cinematic stings (one per president).
+  | "ultGrump"
+  | "ultShrub"
+  | "ultByden"
+  | "ultObama";
 
 export const SOUND_NAMES: readonly SfxName[] = [
   "rifle",
@@ -231,6 +244,17 @@ export const SOUND_NAMES: readonly SfxName[] = [
   "flagDrop",
   "flagReturn",
   "flagScore",
+  "introGrump",
+  "introShrub",
+  "introByden",
+  "introObama",
+  "introJump",
+  "introChute",
+  "introLand",
+  "ultGrump",
+  "ultShrub",
+  "ultByden",
+  "ultObama",
 ];
 
 export interface SfxOptions {
@@ -1421,6 +1445,191 @@ export const SOUND_DEFS: Record<SfxName, SoundDef> = {
       bell(ctx, dest, at + 0.11, 1108.7, 0.1 * g, 0.28, 1.1);
       bell(ctx, dest, at + 0.22, 1318.5, 0.12 * g, 0.44, 1.2);
       noise(ctx, dest, at + 0.18, { dur: 0.34, gain: 0.03 * g, attack: 0.05, filter: { type: "bandpass", f0: 1200, f1: 3600, q: 1 } });
+    },
+  },
+
+  // --- Run 2.14: intro voice blips, jump/chute/land cues and ultimate stings ----------------
+
+  introGrump: {
+    throttleMs: 300,
+    dur: 1.1,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      // Confident, brassy blip run: six short formant pulses with a downward finish.
+      const notes = [124, 146, 131, 156, 138, 110];
+      notes.forEach((f, i) => {
+        const t = at + i * 0.135;
+        tone(ctx, dest, t, { type: "sawtooth", f0: f, f1: f * 0.93, dur: 0.13, gain: 0.11 * g, attack: 0.012, hold: 0.045, filter: { type: "bandpass", f0: 720, f1: 520, q: 2.6 } });
+        tone(ctx, dest, t, { type: "square", f0: f * 0.5, dur: 0.12, gain: 0.035 * g, attack: 0.012, hold: 0.04, filter: { type: "lowpass", f0: 600, q: 0.8 } });
+        noise(ctx, dest, t, { dur: 0.04, gain: 0.022 * g, filter: { type: "highpass", f0: 2600, q: 0.7 } });
+      });
+    },
+  },
+
+  introShrub: {
+    throttleMs: 300,
+    dur: 1.1,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      // Bright, upbeat blip run: higher tenor pulses with a chirpy rise.
+      const notes = [176, 196, 184, 208, 220, 198];
+      notes.forEach((f, i) => {
+        const t = at + i * 0.13;
+        tone(ctx, dest, t, { type: "triangle", f0: f, f1: f * 1.05, dur: 0.12, gain: 0.15 * g, attack: 0.01, hold: 0.04, filter: { type: "bandpass", f0: 980, f1: 1320, q: 2.2 } });
+        tone(ctx, dest, t, { type: "sawtooth", f0: f * 0.5, dur: 0.11, gain: 0.05 * g, attack: 0.01, hold: 0.035, filter: { type: "lowpass", f0: 900, q: 0.9 } });
+        noise(ctx, dest, t, { dur: 0.035, gain: 0.02 * g, filter: { type: "highpass", f0: 3200, q: 0.7 } });
+      });
+    },
+  },
+
+  introByden: {
+    throttleMs: 300,
+    dur: 1.15,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      // Low, gravelly conductor blips with a slow rhythm and a warm low-pass bed.
+      const notes = [104, 96, 112, 102, 90, 98];
+      notes.forEach((f, i) => {
+        const t = at + i * 0.15;
+        tone(ctx, dest, t, { type: "sawtooth", f0: f, f1: f * 0.9, dur: 0.16, gain: 0.12 * g, attack: 0.016, hold: 0.06, filter: { type: "bandpass", f0: 520, f1: 380, q: 2.4 } });
+        tone(ctx, dest, t, { type: "triangle", f0: f * 2, dur: 0.14, gain: 0.05 * g, attack: 0.014, hold: 0.05 });
+        noise(ctx, dest, t, { dur: 0.06, gain: 0.025 * g, kind: "brown", filter: { type: "lowpass", f0: 900, q: 0.7 } });
+      });
+    },
+  },
+
+  introObama: {
+    throttleMs: 300,
+    dur: 1.1,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      // Resonant orator blips: rounded vowels with a long, measured cadence.
+      const notes = [131, 147, 165, 156, 139, 175];
+      notes.forEach((f, i) => {
+        const t = at + i * 0.14;
+        tone(ctx, dest, t, { type: "triangle", f0: f, f1: f * 0.96, dur: 0.16, gain: 0.14 * g, attack: 0.014, hold: 0.065, filter: { type: "bandpass", f0: 640, f1: 580, q: 3.1 } });
+        tone(ctx, dest, t, { type: "sine", f0: f * 2, dur: 0.15, gain: 0.05 * g, attack: 0.02, hold: 0.06 });
+        noise(ctx, dest, t, { dur: 0.05, gain: 0.018 * g, filter: { type: "highpass", f0: 2400, q: 0.7 } });
+      });
+    },
+  },
+
+  introJump: {
+    throttleMs: 300,
+    dur: 1.4,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      // Jump-door thunk into a wide rushing-air whoosh.
+      tone(ctx, dest, at, { f0: 150, f1: 46, dur: 0.32, gain: 0.34 * g, attack: 0.006, hold: 0.06 });
+      noise(ctx, dest, at, { kind: "brown", dur: 0.42, gain: 0.22 * g, filter: { type: "lowpass", f0: 520, f1: 180, q: 0.8 } });
+      noise(ctx, dest, at + 0.12, { dur: 1.05, gain: 0.16 * g, attack: 0.18, hold: 0.2, filter: { type: "bandpass", f0: 520, f1: 2100, q: 0.7 } });
+      tone(ctx, dest, at + 0.1, { type: "sawtooth", f0: 180, f1: 420, dur: 0.55, gain: 0.035 * g, attack: 0.06, hold: 0.14, filter: { type: "lowpass", f0: 1100, q: 0.9 } });
+    },
+  },
+
+  introChute: {
+    throttleMs: 300,
+    dur: 1.3,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      // Canopy snap: sharp fabric crack then a settling airy sway.
+      noise(ctx, dest, at, { dur: 0.09, gain: 0.3 * g, attack: 0.004, filter: { type: "bandpass", f0: 1700, f1: 420, q: 1.1 } });
+      noise(ctx, dest, at + 0.02, { kind: "brown", dur: 0.24, gain: 0.26 * g, attack: 0.006, hold: 0.04, filter: { type: "lowpass", f0: 380, f1: 170, q: 0.8 } });
+      noise(ctx, dest, at + 0.18, { dur: 0.95, gain: 0.08 * g, attack: 0.12, hold: 0.3, filter: { type: "bandpass", f0: 900, f1: 520, q: 0.8 } });
+      tone(ctx, dest, at + 0.3, { type: "triangle", f0: 392, dur: 0.5, gain: 0.045 * g, attack: 0.08, hold: 0.1 });
+    },
+  },
+
+  introLand: {
+    throttleMs: 300,
+    dur: 1.1,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      // Two boots hit the ground, followed by a dust puff.
+      kick(ctx, dest, at, 0.42 * g, 130, 42, 0.24);
+      kick(ctx, dest, at + 0.11, 0.34 * g, 110, 38, 0.26);
+      noise(ctx, dest, at, { kind: "brown", dur: 0.36, gain: 0.2 * g, filter: { type: "lowpass", f0: 700, f1: 220, q: 0.8 } });
+      noise(ctx, dest, at + 0.14, { dur: 0.42, gain: 0.06 * g, attack: 0.04, hold: 0.06, filter: { type: "bandpass", f0: 1600, f1: 2600, q: 0.7 } });
+    },
+  },
+
+  ultGrump: {
+    throttleMs: 500,
+    dur: 2.7,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      // Airhorn blast into a bright brass climb, crowd swell and a punchy kick on the hit beat.
+      for (const f of [392, 415.3]) {
+        tone(ctx, dest, at, { type: "sawtooth", f0: f, f1: f * 1.012, dur: 0.62, gain: 0.13 * g, attack: 0.02, hold: 0.3, detune: f > 400 ? 14 : 0, filter: { type: "lowpass", f0: 2200, q: 1 } });
+      }
+      brass(ctx, dest, at + 0.62, 293.7, 0.18, 0.11 * g, 1700);
+      brass(ctx, dest, at + 0.8, 392, 0.18, 0.11 * g, 1800);
+      brass(ctx, dest, at + 0.98, 493.9, 1.15, 0.12 * g, 2000);
+      brass(ctx, dest, at + 0.98, 587.3, 1.15, 0.08 * g, 2100);
+      kick(ctx, dest, at + 0.85, 0.42 * g, 140, 44, 0.3);
+      crowd(ctx, dest, at + 0.55, 0.3 * g, 1.6, 380, 1.35);
+      noise(ctx, dest, at + 0.82, { dur: 0.7, gain: 0.07 * g, attack: 0.02, filter: { type: "highpass", f0: 2400, q: 0.7 } });
+    },
+  },
+
+  ultShrub: {
+    throttleMs: 500,
+    dur: 2.7,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      // Brass fanfare, snare roll and a fabric unfurl into a held major chord.
+      for (let i = 0; i < 6; i++) {
+        noise(ctx, dest, at + i * 0.085, { dur: 0.06, gain: 0.055 * g * (0.7 + i * 0.06), filter: { type: "bandpass", f0: 1900, f1: 1300, q: 1.6 } });
+      }
+      brass(ctx, dest, at + 0.42, 293.7, 0.18, 0.12 * g, 1600);
+      brass(ctx, dest, at + 0.6, 369.99, 0.18, 0.12 * g, 1700);
+      brass(ctx, dest, at + 0.78, 440, 0.18, 0.12 * g, 1800);
+      brass(ctx, dest, at + 0.96, 587.33, 1.2, 0.13 * g, 1950);
+      brass(ctx, dest, at + 0.96, 440, 1.2, 0.08 * g, 1700);
+      brass(ctx, dest, at + 0.96, 293.7, 1.2, 0.08 * g, 1400);
+      noise(ctx, dest, at + 0.5, { dur: 0.62, gain: 0.08 * g, attack: 0.1, filter: { type: "bandpass", f0: 700, f1: 2600, q: 0.8 } });
+      bell(ctx, dest, at + 1.02, 1174.7, 0.07 * g, 0.9, 0.7);
+      kick(ctx, dest, at + 0.85, 0.36 * g, 130, 42, 0.28);
+    },
+  },
+
+  ultByden: {
+    throttleMs: 500,
+    dur: 2.8,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      // Two-tone train whistle over accelerating clickety-clack and a growing diesel rumble.
+      for (const f of [311.1, 370]) {
+        tone(ctx, dest, at + 0.05, { type: "sawtooth", f0: f, f1: f * 0.99, dur: 1.1, gain: 0.12 * g, attack: 0.03, hold: 0.62, filter: { type: "lowpass", f0: 1800, f1: 1250, q: 1 } });
+        tone(ctx, dest, at + 0.05, { type: "sawtooth", f0: f, f1: f * 0.99, dur: 1.1, gain: 0.07 * g, attack: 0.035, hold: 0.62, detune: 11, filter: { type: "lowpass", f0: 1400, q: 1 } });
+      }
+      for (let i = 0; i < 6; i++) {
+        const t = at + 0.5 + i * 0.3;
+        noise(ctx, dest, t, { dur: 0.05, gain: 0.085 * g, filter: { type: "bandpass", f0: 1500, f1: 900, q: 2.6 } });
+        tone(ctx, dest, t, { type: "triangle", f0: 220, f1: 112, dur: 0.065, gain: 0.11 * g, attack: 0.003 });
+        noise(ctx, dest, t + 0.09, { dur: 0.05, gain: 0.07 * g, filter: { type: "bandpass", f0: 1400, f1: 860, q: 2.6 } });
+      }
+      noise(ctx, dest, at, { kind: "brown", dur: 2.1, gain: 0.3 * g, attack: 0.25, hold: 0.9, filter: { type: "lowpass", f0: 300, f1: 170, q: 0.8 } });
+      kick(ctx, dest, at + 0.85, 0.4 * g, 120, 38, 0.32);
+      noise(ctx, dest, at + 0.83, { dur: 0.5, gain: 0.1 * g, attack: 0.05, hold: 0.08, filter: { type: "bandpass", f0: 2600, f1: 1400, q: 1.2 } });
+    },
+  },
+
+  ultObama: {
+    throttleMs: 500,
+    dur: 2.8,
+    play(ctx, dest, at, opts) {
+      const g = opts.gain ?? 1;
+      // Low braam swell, a rising civic chord and a bright chime on the hit beat.
+      tone(ctx, dest, at, { type: "sawtooth", f0: 55, f1: 55, dur: 1.5, gain: 0.16 * g, attack: 0.35, hold: 0.6, filter: { type: "lowpass", f0: 340, f1: 720, q: 1.2 } });
+      tone(ctx, dest, at, { type: "sawtooth", f0: 82.4, f1: 82.4, dur: 1.4, gain: 0.08 * g, attack: 0.4, hold: 0.5, detune: 9, filter: { type: "lowpass", f0: 520, q: 1.1 } });
+      for (const [f, d] of [[293.7, 0.5], [440, 0.62], [587.3, 0.74], [880, 0.86]] as const) {
+        tone(ctx, dest, at + d, { type: "triangle", f0: f, dur: 1.15, gain: 0.085 * g, attack: 0.09, hold: 0.42, filter: { type: "bandpass", f0: f * 2.1, q: 1.2 } });
+      }
+      kick(ctx, dest, at + 0.85, 0.46 * g, 110, 36, 0.4);
+      bell(ctx, dest, at + 0.9, 1318.5, 0.085 * g, 1.25, 0.8);
+      bell(ctx, dest, at + 0.98, 1568, 0.06 * g, 1.1, 0.8);
+      crowd(ctx, dest, at + 0.95, 0.24 * g, 1.5, 320, 0.9);
     },
   },
 

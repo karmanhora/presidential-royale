@@ -224,6 +224,21 @@ export class OperativeRig {
     return this.plate.hasBanner();
   }
 
+  /** Run 2.14: true when the loaded GLB carries this clip (ultimate shot availability check). */
+  hasClip(name: string): boolean {
+    return this.glb ? this.glb.hasClip(name) : false;
+  }
+
+  /** Run 2.14: play a president's ultimate clip on the live rig (returns false when missing). */
+  startUltCinematicClip(name: string): boolean {
+    return this.glb ? this.glb.startUltCinematicClip(name) : false;
+  }
+
+  /** Run 2.14: end the ultimate shot and restore the normal pose machine. */
+  stopUltCinematicClip(): void {
+    this.glb?.stopUltCinematicClip();
+  }
+
   /** Presentation-only knockout preview (QA and M1 hook): plays the knockout clip once and holds it. */
   playKnockout(): boolean {
     return this.glb ? this.glb.playKnockout() : false;

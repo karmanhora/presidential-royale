@@ -31,6 +31,8 @@ import {
   type WeaponId,
 } from "../game/weapons";
 import type { MatchMode } from "../game/types";
+import { levelFromXp } from "../data/economy";
+import { BannerChip } from "./BannerChip";
 import { DeployButton } from "./DeployButton";
 import { CheckIcon, DragIcon } from "./Icons";
 import { LockerScreen } from "./LockerScreen";
@@ -680,6 +682,13 @@ export function LoadoutScreen({
               {classDef.name}
             </p>
             <p className="stage-note">{classDef.stageNote}</p>
+            <BannerChip
+              bannerId={profile.equipped.banner}
+              player={politician.lastName.toUpperCase()}
+              title={levelFromXp(profile.xp).title}
+              label="Equipped banner"
+              className="stage-banner"
+            />
           </div>
 
           <div className="stage-inspect-hint" aria-hidden="true">

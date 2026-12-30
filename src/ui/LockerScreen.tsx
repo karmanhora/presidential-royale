@@ -10,7 +10,9 @@ import {
 import { playSfx, unlockAudio } from "../game/audio/audio";
 import { resolveAppliedCosmetics } from "../game/cosmetics/apply";
 import type { MeleeSkinId, WeaponId } from "../game/weapons";
+import { levelFromXp } from "../data/economy";
 import { clearSlot, equipItem, equippedSlotFor, useProfile } from "../state/profile";
+import { BannerChip } from "./BannerChip";
 import { InspectStage, type InspectController } from "./InspectStage";
 import { WeaponPreview } from "./WeaponPreview";
 
@@ -264,6 +266,13 @@ export function LockerScreen({ politician, primary, melee }: LockerScreenProps) 
         <div className="locker-stage-head">
           <p className="micro-label">Live 3D preview</p>
           <p className="locker-stage-name">{politician.name}</p>
+          <BannerChip
+            bannerId={profile.equipped.banner}
+            player={politician.lastName.toUpperCase()}
+            title={levelFromXp(profile.xp).title}
+            label="Equipped banner"
+            className="locker-banner"
+          />
         </div>
         <div className="locker-stage-wrap">
           <InspectStage

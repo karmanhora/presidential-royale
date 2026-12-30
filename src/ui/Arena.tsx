@@ -150,6 +150,7 @@ export function Arena({ loadout, map, settings, paused, onPauseRequest, onReturn
           onReturnToLobby={onReturnToLobby}
           onSkipIntro={skipIntro}
           onSkipCinematic={skipCinematic}
+          paused={paused}
         />
       )}
       {ready && !locked && !paused && !hud.matchOver && !hud.introActive && !hud.cinematicActive && (

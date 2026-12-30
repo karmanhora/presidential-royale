@@ -20,6 +20,7 @@ import {
 import { EmoteWheel, LevelUpOverlay, MatchPayout } from "./MetaHud";
 import { FaceOff } from "./FaceOff";
 import { Cinematic } from "./Cinematic";
+import { ResultsTicket } from "./ResultsTicket";
 
 interface HudProps {
   /** Run 2.0: Play Again on the win/lose screen. */
@@ -28,8 +29,10 @@ interface HudProps {
   onReturnToLobby: () => void;
   /** Run 2.13: skip the face-off intro (same as Space, Enter or Esc). */
   onSkipIntro?: () => void;
-  /** Run 2.13: skip the Grump rally cinematic. */
+  /** Run 2.13: skip the ultimate cinematic. */
   onSkipCinematic?: () => void;
+  /** Run 2.14: pause state, so the intro clock and 3D scene freeze together behind the pause card. */
+  paused?: boolean;
 }
 
 function DistrictPills({ zones, current }: { zones: readonly DistrictZone[]; current: string }) {
@@ -434,7 +437,7 @@ function KnockoutPulse() {
   );
 }
 
-export function Hud({ onPlayAgain, onReturnToLobby, onSkipIntro, onSkipCinematic }: HudProps) {
+export function Hud({ onPlayAgain, onReturnToLobby, onSkipIntro, onSkipCinematic, paused = false }: HudProps) {
   const hud = useSyncExternalStore(subscribeHud, getHudSnapshot);
   const hpRatio = Math.max(0, Math.min(1, hud.hp / hud.maxHp));
   const shieldRatio = Math.max(0, Math.min(1, hud.shield / hud.maxShield));
@@ -767,6 +770,7 @@ export function Hud({ onPlayAgain, onReturnToLobby, onSkipIntro, onSkipCinematic
                 ? `${hud.mapName} is yours. The rival ticket is drafting a concession speech.`
                 : `The rival ticket took ${hud.mapName}. Call for a recount and run it back.`}
             </p>
+            <ResultsTicket />
             <div className="match-stats" aria-label="Your match stats">
               <div className="match-stat">
                 <span className="match-stat-label">Accuracy</span>
@@ -812,9 +816,16 @@ export function Hud({ onPlayAgain, onReturnToLobby, onSkipIntro, onSkipCinematic
       )}
 
       <KnockoutPulse />
-      {hud.introActive && <FaceOff seconds={hud.introSeconds} total={hud.introTotal} onSkip={onSkipIntro} />}
+      {hud.introActive && (
+        <FaceOff seconds={hud.introSeconds} total={hud.introTotal} onSkip={onSkipIntro} paused={paused} />
+      )}
       {hud.cinematicActive && (
-        <Cinematic seconds={hud.cinematicSeconds} total={hud.cinematicTotal} onSkip={onSkipCinematic} />
+        <Cinematic
+          seconds={hud.cinematicSeconds}
+          total={hud.cinematicTotal}
+          kind={hud.cinematicKind ?? undefined}
+          onSkip={onSkipCinematic}
+        />
       )}
       <EmoteWheel />
       <LevelUpOverlay />

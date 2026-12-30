@@ -42,6 +42,8 @@ export interface HudSnapshot {
   cinematicActive: boolean;
   cinematicSeconds: number;
   cinematicTotal: number;
+  /** Run 2.14: which president's ultimate shot is playing ("rally" | "banner" | "train" | "orator"). */
+  cinematicKind: SpecialKind | null;
   mode: MatchMode;
   /** Capture the Flag scoreboard (zeroed in Skirmish). */
   ctfRed: number;
@@ -192,6 +194,7 @@ const INITIAL_HUD: HudSnapshot = {
   cinematicActive: false,
   cinematicSeconds: 0,
   cinematicTotal: 0,
+  cinematicKind: null,
   mode: "skirmish",
   ctfRed: 0,
   ctfBlue: 0,
@@ -315,6 +318,7 @@ export interface ViewSnapshot {
   cinematicActive?: boolean;
   cinematicSeconds?: number;
   cinematicTotal?: number;
+  cinematicKind?: SpecialKind | null;
 }
 
 /**
@@ -384,6 +388,7 @@ export function snapshotFromSimulation(sim: SimulationState, view?: ViewSnapshot
     cinematicActive: view?.cinematicActive ?? false,
     cinematicSeconds: tenths(view?.cinematicSeconds ?? 0),
     cinematicTotal: view?.cinematicTotal ?? 0,
+    cinematicKind: view?.cinematicKind ?? null,
     mode: sim.mode,
     ctfRed: ctf ? ctf.captures.red : 0,
     ctfBlue: ctf ? ctf.captures.blue : 0,
@@ -506,6 +511,7 @@ function hudEqual(a: HudSnapshot, b: HudSnapshot): boolean {
     a.cinematicActive === b.cinematicActive &&
     a.cinematicSeconds === b.cinematicSeconds &&
     a.cinematicTotal === b.cinematicTotal &&
+    a.cinematicKind === b.cinematicKind &&
     a.mode === b.mode &&
     a.ctfRed === b.ctfRed &&
     a.ctfBlue === b.ctfBlue &&

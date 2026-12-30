@@ -12,70 +12,147 @@ export const FEEL = {
     /** Maple Heights preset: "day" (bright warm daytime, Run 2.13) or "dusk" (Run 2.1 look). Add ?lighting=dusk or ?lighting=day to the URL to compare without editing this file. */
     maplePreset: "day" as "day" | "dusk",
   },
-  /** Run 2.13 cinematic special: Ronald Grump's "The Rally King" opens with a widescreen moment. */
-  cinematic: {
-    /** Only this president gets the cinematic before his special. */
-    politicianId: "ronald-grump",
-    grumpRally: {
-      /** Widescreen moment length in seconds (3 to 4 s). Skip ends it at once. */
-      seconds: 3.4,
-      /** Camera: front orbit from left to right, pulling slightly closer and rising. */
-      fov: 32,
-      orbitStart: -0.5,
-      orbitEnd: 0.42,
-      distanceStart: 4.6,
-      distanceEnd: 3.9,
-      heightStart: 1.32,
-      heightEnd: 1.62,
-      lookAtY: 1.5,
-      /** Gold crown: landing height above the feet (fitted to the original 1.8 m head), drop height and drop length (with bounce). */
-      crownHeight: 1.79,
-      crownDropFrom: 1.6,
-      crownDropSeconds: 0.85,
-      /** \"HUGE!\" billboard: delay, pop length, side offset, depth behind the player, height above feet and width. */
-      hugeDelay: 0.22,
-      hugePopSeconds: 0.42,
-      hugeSideX: 1.28,
-      hugeBack: 0.85,
-      hugeHeight: 2.08,
-      hugeWidth: 1.9,
-      /** Opening confetti burst count, extra rally rain multiplier and gold floor glow opacity. */
-      burstCount: 90,
-      confettiRate: 1.6,
-      glowOpacity: 0.75,
-      /** Letterbox bar height as a percent of the viewport height. */
-      letterboxPct: 11,
-      /** Overlay text. */
-      kicker: "Public Opinion Special · Ronald Grump",
-      title: "The Rally King",
-      subtitle: "A huge rally is about to begin.",
+  /**
+   * Match intro (Run 2.14): an 11.6 s skippable cinematic before every match, in every mode.
+   * Presidential suite line -> jump from the campaign plane -> skyfall -> team parachutes ->
+   * touchdown at the spawns. Space / Enter / Esc or the Skip button ends it at once.
+   */
+  intro: {
+    seconds: 11.6,
+    /** Each president's original line: 4 windows of 1.2 s, starting at 0.35 s. */
+    lineStart: 0.35,
+    lineSeconds: 1.2,
+    jumpStart: 5.15,
+    skyfallStart: 6.35,
+    parachuteStart: 8.05,
+    landStart: 10.35,
+    endFadeSeconds: 0.3,
+    /** Line order in the suite: the player's president is always featured at the podium. */
+    order: ["ronald-grump", "george-shrub", "joel-byden", "barry-obama"] as readonly string[],
+    lines: {
+      "ronald-grump": "Buckle up. We're dropping the biggest rally in history.",
+      "george-shrub": "Strap in, team. The banner's coming with us.",
+      "joel-byden": "All aboard. Next stop: the other guy's HQ.",
+      "barry-obama": "They gave me a mic and a parachute. Watch this.",
+    } as Record<string, string>,
+    /** Synth voice blip cue per president line. */
+    voiceSfx: {
+      "ronald-grump": "introGrump",
+      "george-shrub": "introShrub",
+      "joel-byden": "introByden",
+      "barry-obama": "introObama",
+    } as Record<string, "introGrump" | "introShrub" | "introByden" | "introObama">,
+    /** Suite camera: doorway framing through the briefing-room partition, one angle per line. */
+    suiteCamera: {
+      fov: 38,
+      speaker: { x: 0, y: 0, z: -5.02 },
+      base: { x: 0.3, y: 1.46, z: -2.4 },
+      lookY: 1.03,
+      punchIn: 0.2,
+      shake: 0.012,
+    },
+    /** Skyfall and parachute staging values (metres). */
+    sky: {
+      jumpSequence: 0.075,
+      jumpDuration: 1.2,
+      teamSpread: 2.5,
+      chuteStartY: 8.2,
+      chuteEndY: 0.4,
+      landRivalGap: 15,
     },
   },
-  /** Run 2.13 face-off intro: a skippable freeze before every match. Card lines are each president's slogan. */
-  faceOff: {
-    /** Intro length in seconds. Space, Enter, Esc or the Skip button end it at once. */
-    seconds: 3,
-    /**
-     * 3D stage framing for the four presidents (Grump, Shrub | Byden, O'Bama from left to right),
-     * matched to the loadout inspect preview: 26° lens, lean-back camera height, light bob.
-     */
-    stage: {
-      fov: 26,
-      cameraZ: 10.8,
-      cameraY: 1.3,
-      lookAtY: 0.92,
-      /** Narrow canvases (portrait phones) pull the camera back to keep this half-width, so figures never overlap. */
-      minHalfWidth: 2.45,
-      /** Slot x positions as a signed fraction of the half-width: [Grump, Shrub | Byden, O'Bama]. */
-      slotFractions: [-0.76, -0.26, 0.26, 0.76],
-      /** Outer figures turn this far toward the centre (radians); idle sway, bob and drop-in. */
-      turnIn: 0.24,
-      sway: 0.07,
-      swayRate: 1.5,
-      bob: 0.02,
-      bobRate: 2.2,
-      drop: 0.12,
+  /**
+   * Ultimate cinematic (Run 2.14): every president gets a 3.0 s skippable widescreen shot on X
+   * when the Public Opinion meter is full. The ult clip plays on the live rig; the camera
+   * punches in on the beat with per-president effects and a synth sting. Skip / Esc cancels
+   * the shot early, and the special still fires at once.
+   */
+  ultimate: {
+    /** Shot length in seconds (matches the 3.0 s ult clips). */
+    seconds: 3.0,
+    /** Camera punch-in: starts wide, eases into the close-up over this many seconds. */
+    punchSeconds: 0.55,
+    /** Peak beat: burst, billboard pop, extra shake and the main effect accent. */
+    hitAt: 0.85,
+    /** Letterbox bar height as a percent of the viewport height. */
+    letterboxPct: 11,
+    billboard: {
+      delay: 0.22,
+      popSeconds: 0.42,
+      sideX: 0.84,
+      back: 0.1,
+      height: 1.98,
+      width: 1.2,
     },
+    byPolitician: {
+      "ronald-grump": {
+        kind: "rally" as const,
+        clip: "ult_grump_rally",
+        sting: "ultGrump" as const,
+        kicker: "Public Opinion Special · Ronald Grump",
+        title: "The Rally King",
+        subtitle: "A huge rally is about to begin.",
+        billboard: "HUGE!",
+        accent: "#ffcf3f",
+        camera: { fovStart: 44, fovEnd: 30, orbitStart: -0.55, orbitEnd: 0.42, distanceStart: 5.3, distanceEnd: 3.2, heightStart: 1.25, heightEnd: 1.62, lookAtY: 1.46 },
+      },
+      "george-shrub": {
+        kind: "banner" as const,
+        clip: "ult_shrub_banner",
+        sting: "ultShrub" as const,
+        kicker: "Public Opinion Special · George Shrub",
+        title: "Mission Accomplished",
+        subtitle: "The banner goes up. The crowd goes wild.",
+        billboard: "MISSION ACCOMPLISHED",
+        accent: "#d9b13b",
+        camera: { fovStart: 44, fovEnd: 31, orbitStart: 0.72, orbitEnd: -0.32, distanceStart: 5.0, distanceEnd: 3.45, heightStart: 1.12, heightEnd: 1.4, lookAtY: 1.52 },
+      },
+      "joel-byden": {
+        kind: "train" as const,
+        clip: "ult_byden_train",
+        sting: "ultByden" as const,
+        kicker: "Public Opinion Special · Joel Byden",
+        title: "Amtrak Joel",
+        subtitle: "All aboard. Next stop: the other guy's HQ.",
+        billboard: "ALL ABOARD!",
+        accent: "#4f8dff",
+        camera: { fovStart: 45, fovEnd: 31, orbitStart: 0.38, orbitEnd: -0.5, distanceStart: 5.3, distanceEnd: 3.3, heightStart: 1.15, heightEnd: 1.42, lookAtY: 1.38 },
+      },
+      "barry-obama": {
+        kind: "orator" as const,
+        clip: "ult_obama_orator",
+        sting: "ultObama" as const,
+        kicker: "Public Opinion Special · Barry O'Bama",
+        title: "The Orator",
+        subtitle: "The mic drops. The room stands.",
+        billboard: "THE ORATOR",
+        accent: "#7fb2ff",
+        camera: { fovStart: 45, fovEnd: 29, orbitStart: -0.14, orbitEnd: 0.16, distanceStart: 5.1, distanceEnd: 3.0, heightStart: 1.28, heightEnd: 1.52, lookAtY: 1.44 },
+      },
+    } as Record<
+      string,
+      {
+        kind: "rally" | "banner" | "train" | "orator";
+        clip: string;
+        sting: "ultGrump" | "ultShrub" | "ultByden" | "ultObama";
+        kicker: string;
+        title: string;
+        subtitle: string;
+        billboard: string;
+        accent: string;
+        camera: {
+          fovStart: number;
+          fovEnd: number;
+          orbitStart: number;
+          orbitEnd: number;
+          distanceStart: number;
+          distanceEnd: number;
+          heightStart: number;
+          heightEnd: number;
+          lookAtY: number;
+        };
+      }
+    >,
   },
   /** Run 2.13 explosive knockouts: world flash, extra confetti, tiny camera shake and comic word. */
   knockout: {

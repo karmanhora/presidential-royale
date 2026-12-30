@@ -26,7 +26,9 @@ import {
 } from "./audio/audio";
 import { emoteById, emoteBySlot, type EmoteId } from "../data/emotes";
 import { bannerFlair } from "../data/shop";
-import { getPolitician } from "../data/roster";
+import { getCampaignClass, getPolitician } from "../data/roster";
+import { setIntroCast, type IntroCast } from "../state/introCast";
+import { preloadCinematicAssets } from "./render/cinematicAssets";
 import { levelFromXp } from "../data/economy";
 import { equipItem, getLastMatch, getProfile, ownsItem, recordMatch, type MatchSummary } from "../state/profile";
 import {
@@ -41,7 +43,7 @@ import type { GameMap } from "./maps/types";
 import { getPickupPool } from "./pickupSpawns";
 import type { BannerKind, MemeItemId, TauntId } from "./meme";
 import type { BotEquipped, BotMode, BotState, FeedEntry, SimulationInput } from "./types";
-import { OPINION, specialForPolitician } from "./specials";
+import { OPINION, specialForPolitician, type SpecialKind } from "./specials";
 import { InputController } from "./input";
 import { Renderer, type RenderStats } from "./render/Renderer";
 import { operativeLoadLog, type OperativeLoadRecord } from "./render/glbLoader";
@@ -301,6 +303,10 @@ export interface EngineDebugStats {
   glbLoads: OperativeLoadRecord[];
   /** Run 2.9 pickup / power-up GLB fetches (name, ok, duration). */
   pickupModels: Array<{ name: string; ok: boolean; ms: number }>;
+  /** Run 2.14 match intro clock and phase ("suite" | "jump" | "skyfall" | "parachute" | "land"). */
+  intro: { active: boolean; seconds: number; total: number; phase: string; assetsReady: boolean };
+  /** Run 2.14 ultimate cinematic clock and president kind. */
+  cinematic: { active: boolean; seconds: number; total: number; kind: SpecialKind | null };
   /** Camera mode state (presentation only): B toggles it. */
   view: {
     mode: "first" | "third";
@@ -333,6 +339,8 @@ export class GameEngine {
   private hudAccumulator = HUD_INTERVAL;
   private destroying = false;
   private hadLock = false;
+  /** True while the engine itself releases the pointer lock for a skippable overlay. */
+  private overlayUnlock = false;
   private needsRender = true;
   private ambienceAccum = 0;
 
@@ -343,12 +351,20 @@ export class GameEngine {
   private hitCount = 0;
   /** Run 2.13: rotates the comic words so one knockout never repeats the last one. */
   private koWordIndex = 0;
-  /** Run 2.13 face-off intro: seconds left on the pre-match freeze (0 = match is live). */
-  private introRemaining: number = FEEL.faceOff.seconds;
-  /** Run 2.13 Grump rally cinematic: seconds left on the widescreen freeze (0 = not playing). */
+  /** Run 2.14 match intro: seconds left on the Presidential Suite intro (0 = match is live). */
+  private introRemaining: number = FEEL.intro.seconds;
+  /** Run 2.14 ultimate cinematic: seconds left on the widescreen shot (0 = not playing). */
   private cinematicRemaining: number = 0;
+  /** Which president's ultimate shot is playing (null = none). */
+  private cinematicKind: SpecialKind | null = null;
   /** The special press is held back until the cinematic ends or is skipped. */
   private pendingSpecial = false;
+  /** Intro holds its clock until the cinematic GLBs are ready (or the short fallback timeout). */
+  private introAssetsReady = false;
+  private introWarmDone = false;
+  private introHoldTimer = 0;
+  private introLinePlayed: boolean[] = [];
+  private introCues = { jump: false, chute: false, land: false };
   private renderStats: RenderStats;
 
   constructor(
@@ -375,6 +391,10 @@ export class GameEngine {
       title: levelFromXp(profileNow.xp).title,
     }, this.sim);
     this.renderStats = this.renderer.getStats();
+    // Run 2.14: publish the intro cast (player + bots with their real cosmetics) and warm the
+    // cinematic GLBs so the suite opens with every operative already dressed.
+    this.publishIntroCast();
+    this.armIntroAssets();
 
     this.applySettings(settings);
     startAmbience();
@@ -424,47 +444,154 @@ export class GameEngine {
     cinematicActive: boolean;
     cinematicSeconds: number;
     cinematicTotal: number;
+    cinematicKind: SpecialKind | null;
   } {
     return {
       firstPerson: this.renderer.isFirstPerson(),
       scoped: this.renderer.isScoped(),
       introActive: this.introRemaining > 0,
       introSeconds: this.introRemaining,
-      introTotal: FEEL.faceOff.seconds,
+      introTotal: FEEL.intro.seconds,
       cinematicActive: this.cinematicRemaining > 0,
       cinematicSeconds: this.cinematicRemaining,
-      cinematicTotal: FEEL.cinematic.grumpRally.seconds,
+      cinematicTotal: FEEL.ultimate.seconds,
+      cinematicKind: this.cinematicKind,
     };
   }
 
-  /** Run 2.13: true while Grump's widescreen special cinematic freezes the match. */
+  /** Run 2.14: publish the match roster (player + nine bots) with its real equipped cosmetics. */
+  private publishIntroCast(): void {
+    const profileNow = getProfile();
+    const title = levelFromXp(profileNow.xp).title;
+    const sim = this.sim;
+    const cast: IntroCast = {
+      mode: sim.mode,
+      mapId: sim.map.id,
+      playerTeam: sim.team,
+      playerId: "player",
+      primaryWeapon: this.loadout.primary,
+      melee: this.loadout.melee,
+      playerTitle: title,
+      members: [
+        {
+          id: "player",
+          politicianId: sim.politicianId,
+          team: sim.team,
+          isPlayer: true,
+          equipped: { ...profileNow.equipped },
+          bannerTitle: title,
+          className: getCampaignClass(sim.classId).name,
+        },
+        ...sim.bots.map((bot) => ({
+          id: `bot-${bot.id}`,
+          politicianId: bot.politicianId,
+          team: bot.team as IntroCast["playerTeam"],
+          isPlayer: false,
+          equipped: { ...bot.equipped },
+          bannerTitle: getCampaignClass(bot.classId).name.toUpperCase(),
+          className: getCampaignClass(bot.classId).name,
+        })),
+      ],
+      spawns: {
+        red: { ...sim.map.spawns.red },
+        blue: { ...sim.map.spawns.blue },
+      },
+    };
+    setIntroCast(cast);
+  }
+
+  /** Hold the intro clock until the intro GLBs are ready (max 1.4 s), then release it. */
+  private armIntroAssets(): void {
+    this.introAssetsReady = false;
+    this.introWarmDone = false;
+    this.introLinePlayed = FEEL.intro.order.map(() => false);
+    this.introCues = { jump: false, chute: false, land: false };
+    if (this.introHoldTimer) window.clearTimeout(this.introHoldTimer);
+    this.introHoldTimer = window.setTimeout(() => {
+      this.introHoldTimer = 0;
+      this.introAssetsReady = true;
+    }, 1400);
+    void preloadCinematicAssets().then(() => {
+      if (this.introHoldTimer) {
+        window.clearTimeout(this.introHoldTimer);
+        this.introHoldTimer = 0;
+      }
+      this.introAssetsReady = true;
+    });
+  }
+
+  /** Suite voice blips and phase sound cues fire once as the intro clock crosses them. */
+  private triggerIntroAudio(elapsed: number): void {
+    FEEL.intro.order.forEach((id, index) => {
+      if (this.introLinePlayed[index]) return;
+      const start = FEEL.intro.lineStart + index * FEEL.intro.lineSeconds;
+      if (elapsed >= start) {
+        this.introLinePlayed[index] = true;
+        const cue = FEEL.intro.voiceSfx[id];
+        if (cue) playSfx(cue);
+      }
+    });
+    if (!this.introCues.jump && elapsed >= FEEL.intro.jumpStart) {
+      this.introCues.jump = true;
+      playSfx("introJump");
+    }
+    if (!this.introCues.chute && elapsed >= FEEL.intro.parachuteStart) {
+      this.introCues.chute = true;
+      playSfx("introChute");
+    }
+    if (!this.introCues.land && elapsed >= FEEL.intro.landStart) {
+      this.introCues.land = true;
+      playSfx("introLand");
+    }
+  }
+
+  private introPhaseAt(elapsed: number): string {
+    if (elapsed < FEEL.intro.jumpStart) return "suite";
+    if (elapsed < FEEL.intro.skyfallStart) return "jump";
+    if (elapsed < FEEL.intro.parachuteStart) return "skyfall";
+    if (elapsed < FEEL.intro.landStart) return "parachute";
+    return "land";
+  }
+
+  /** Run 2.14: true while an ultimate cinematic freezes the match. */
   isCinematicActive(): boolean {
     return this.cinematicRemaining > 0;
   }
 
-  /** Run 2.13: end the cinematic early; the special then starts on the next simulation step. */
+  /**
+   * Cancel rule: Space / Enter / Esc / Skip ends the ult shot early. The shot is presentation
+   * only, so the meter stays full and the special fires on the next simulation step.
+   */
   skipCinematic(): void {
     if (this.cinematicRemaining <= 0) return;
     this.cinematicRemaining = 0;
     this.finishCinematic();
   }
 
-  private canStartGrumpCinematic(): boolean {
+  /**
+   * Ultimate trigger rule: X only opens the cinematic at a full Public Opinion meter, while
+   * alive, outside an active special and with the match still live. The live rig must also
+   * carry the president's ult clip (it always does after the intro preload; if a GLB ever
+   * fails, X simply fires the special without the shot). Bots never trigger the player shot.
+   */
+  private canStartUltCinematic(): boolean {
     const p = this.sim.player;
     return (
-      this.sim.politicianId === FEEL.cinematic.politicianId &&
       p.opinion >= OPINION.max &&
       p.specialTimer <= 0 &&
       !p.dead &&
-      !this.sim.matchOver
+      !this.sim.matchOver &&
+      this.renderer.canPlayUltCinematic()
     );
   }
 
   private startCinematic(): void {
-    this.cinematicRemaining = FEEL.cinematic.grumpRally.seconds;
+    const cfg = FEEL.ultimate.byPolitician[this.sim.politicianId] ?? FEEL.ultimate.byPolitician["ronald-grump"];
+    this.cinematicRemaining = FEEL.ultimate.seconds;
+    this.cinematicKind = cfg.kind;
     this.pendingSpecial = false;
     // The simulation is frozen for the shot, so drop crouch, slide, emote and aim posture here:
-    // the crown drop and the front-orbit framing assume the standing pose. A held crouch key
+    // the ult clip and the punch-in framing assume the standing pose. A held crouch key
     // crouches again on the first live step after the cinematic.
     const p = this.sim.player;
     p.crouching = false;
@@ -479,7 +606,13 @@ export class GameEngine {
     p.speed = 0;
     p.vx = 0;
     p.vz = 0;
-    this.renderer.setCinematic("grump-rally");
+    this.renderer.setCinematic(cfg.kind);
+    playSfx(cfg.sting);
+    // Free the cursor for the shot so the Skip button is clickable with a mouse.
+    if (document.pointerLockElement === this.canvas) {
+      this.overlayUnlock = true;
+      document.exitPointerLock();
+    }
     this.accumulator = 0;
     this.hudAccumulator = HUD_INTERVAL;
     this.needsRender = true;
@@ -487,21 +620,27 @@ export class GameEngine {
   }
 
   private finishCinematic(): void {
+    const p = this.sim.player;
+    this.cinematicRemaining = 0;
+    this.cinematicKind = null;
     this.renderer.setCinematic(null);
-    // Only Grump queues the held special press; other presidents never enter the cinematic.
-    if (this.sim.politicianId === FEEL.cinematic.politicianId) this.pendingSpecial = true;
+    // Every president's shot queues the held special press: normal end and early cancel both
+    // fire the special at once (the meter was never spent).
+    this.pendingSpecial = p.opinion >= OPINION.max && p.specialTimer <= 0 && !p.dead && !this.sim.matchOver;
+    // Hand the mouse back to the arena for mouselook (no-op when paused or at match end).
+    if (!this.paused && !this.sim.matchOver) this.requestPointerLock();
     this.accumulator = 0;
     this.hudAccumulator = HUD_INTERVAL;
     this.needsRender = true;
     publishHud(snapshotFromSimulation(this.sim, this.viewSnapshot()));
   }
 
-  /** Run 2.13 face-off intro: true while the pre-match overlay freezes the simulation. */
+  /** Run 2.14 match intro: true while the intro overlay freezes the simulation. */
   isIntroActive(): boolean {
     return this.introRemaining > 0;
   }
 
-  /** Run 2.13: end the face-off intro early (Skip button, Space, Enter or Esc). */
+  /** Run 2.14: end the intro early (Skip button, Space, Enter, Esc or pointer-lock loss). */
   skipIntro(): void {
     if (this.introRemaining <= 0) return;
     this.introRemaining = 0;
@@ -509,6 +648,11 @@ export class GameEngine {
   }
 
   private finishIntro(): void {
+    // Any remaining intro cue is skipped with the intro.
+    this.introLinePlayed = FEEL.intro.order.map(() => true);
+    this.introCues = { jump: true, chute: true, land: true };
+    // The intro leaves the cursor free (Skip button). Lock the mouse for live play now.
+    if (!this.paused && !this.sim.matchOver) this.requestPointerLock();
     this.accumulator = 0;
     this.hudAccumulator = HUD_INTERVAL;
     this.needsRender = true;
@@ -521,6 +665,9 @@ export class GameEngine {
 
   requestPointerLock(): void {
     if (document.pointerLockElement === this.canvas) return;
+    // Run 2.14: the intro and the ultimate shot keep the cursor free so their Skip buttons work
+    // with a real mouse click. The lock is requested again as soon as the overlay closes.
+    if (this.introRemaining > 0 || this.cinematicRemaining > 0 || this.sim.matchOver || this.paused) return;
     try {
       const result = this.canvas.requestPointerLock() as unknown;
       if (result && typeof (result as Promise<void>).catch === "function") {
@@ -539,15 +686,34 @@ export class GameEngine {
     // Losing the pointer lock (Esc, tab switch, match end) closes the emote wheel with it.
     if (!locked) this.closeEmoteWheel();
     if (locked) {
+      this.overlayUnlock = false;
       this.hadLock = true;
       this.callbacks.onLockChange(true);
       return;
     }
     // Run 2.0: losing the lock at match end is expected (the win/lose screen needs the cursor).
-    // Run 2.13: Esc during the face-off intro or the cinematic skips it instead of opening the pause card.
-    const shouldPause =
-      this.hadLock && !this.paused && !this.destroying && !this.sim.matchOver && this.introRemaining <= 0 && this.cinematicRemaining <= 0;
+    // Run 2.14: the engine itself releases the lock when the ultimate shot opens (so the Skip
+    // button is clickable). That release is not a user cancel. Any other loss of the lock during
+    // a shot still cancels it instead of opening the pause card; cancel fires the special.
+    if (this.overlayUnlock) {
+      this.overlayUnlock = false;
+      this.hadLock = false;
+      this.callbacks.onLockChange(false);
+      return;
+    }
+    const hadLock = this.hadLock;
     this.hadLock = false;
+    if (this.introRemaining > 0) {
+      this.skipIntro();
+      this.callbacks.onLockChange(false);
+      return;
+    }
+    if (this.cinematicRemaining > 0) {
+      this.skipCinematic();
+      this.callbacks.onLockChange(false);
+      return;
+    }
+    const shouldPause = hadLock && !this.paused && !this.destroying && !this.sim.matchOver;
     this.callbacks.onLockChange(false);
     if (shouldPause) this.callbacks.onPauseRequest();
   };
@@ -586,13 +752,19 @@ export class GameEngine {
       this.fpsElapsed = 0;
     }
 
-    // Run 2.13 face-off intro: freeze the match while the overlay plays, render the arena
-    // behind it and keep the HUD clock publishing for the countdown bar. Pausing stops the clock.
+    // Run 2.14 match intro: freeze the match while the Presidential Suite cinematics play. The
+    // intro overlay owns its own full-screen WebGL canvas; the arena is rendered once here to
+    // warm its shaders/GLB rigs, then left alone until the match starts. The clock is held
+    // until the cinematic GLBs are ready, and pauses with the engine.
     if (this.introRemaining > 0) {
-      this.introRemaining = Math.max(0, this.introRemaining - realDt);
-      if (this.introRemaining > 0) {
-        this.renderer.render(this.sim, 0, realDt);
+      if (!this.introWarmDone) {
+        this.introWarmDone = true;
+        this.renderer.render(this.sim, 0, 1 / 60);
         this.renderStats = this.renderer.getStats();
+      }
+      if (this.introAssetsReady) this.introRemaining = Math.max(0, this.introRemaining - realDt);
+      this.triggerIntroAudio(FEEL.intro.seconds - this.introRemaining);
+      if (this.introRemaining > 0) {
         this.hudAccumulator += realDt;
         if (this.hudAccumulator >= HUD_INTERVAL) {
           this.hudAccumulator %= HUD_INTERVAL;
@@ -601,9 +773,11 @@ export class GameEngine {
         return;
       }
       this.finishIntro();
+      this.accumulator = 0;
+      this.lastTime = now;
     }
 
-    // Run 2.13 Grump rally cinematic: freeze the match and render the widescreen moment.
+    // Run 2.14 ultimate cinematic: freeze the match and render the widescreen shot.
     if (this.cinematicRemaining > 0) {
       this.cinematicRemaining = Math.max(0, this.cinematicRemaining - realDt);
       if (this.cinematicRemaining > 0) {
@@ -642,8 +816,8 @@ export class GameEngine {
         this.pendingSpecial = false;
         heldFromCinematic = true;
       }
-      // Run 2.13: Ronald Grump's full-meter special opens with a skippable widescreen moment.
-      if (stepInput.specialPressed && !heldFromCinematic && this.canStartGrumpCinematic()) {
+      // Run 2.14: every president's full-meter special opens with a skippable ult cinematic.
+      if (stepInput.specialPressed && !heldFromCinematic && this.canStartUltCinematic()) {
         stepInput.specialPressed = false;
         this.startCinematic();
         this.accumulator = 0;
@@ -893,13 +1067,15 @@ export class GameEngine {
     this.lastTime = performance.now();
     this.hitCount = 0;
     this.koWordIndex = 0;
-    // Run 2.13: cancel any running cinematic and replay the face-off intro for the new match.
-    if (this.cinematicRemaining > 0 || this.pendingSpecial) {
-      this.cinematicRemaining = 0;
-      this.pendingSpecial = false;
-      this.renderer.setCinematic(null);
-    }
-    this.introRemaining = FEEL.faceOff.seconds;
+    // Run 2.14: cancel any running cinematic and replay the match intro for the new roster
+    // (Play Again rolls fresh bots, so the intro cast and its cosmetics are rebuilt too).
+    this.cinematicRemaining = 0;
+    this.cinematicKind = null;
+    this.pendingSpecial = false;
+    this.renderer.setCinematic(null);
+    this.introRemaining = FEEL.intro.seconds;
+    this.publishIntroCast();
+    this.armIntroAssets();
     resetHits();
     publishHud(snapshotFromSimulation(this.sim, this.viewSnapshot()));
     this.needsRender = true;
@@ -1096,6 +1272,19 @@ export class GameEngine {
       audio: getAudioDebug(),
       glbLoads: [...operativeLoadLog],
       pickupModels: pickupLoadLog.map((r) => ({ name: r.name, ok: r.ok, ms: r.ms })),
+      intro: {
+        active: this.introRemaining > 0,
+        seconds: Number(this.introRemaining.toFixed(2)),
+        total: FEEL.intro.seconds,
+        phase: this.introPhaseAt(FEEL.intro.seconds - this.introRemaining),
+        assetsReady: this.introAssetsReady,
+      },
+      cinematic: {
+        active: this.cinematicRemaining > 0,
+        seconds: Number(this.cinematicRemaining.toFixed(2)),
+        total: FEEL.ultimate.seconds,
+        kind: this.cinematicKind,
+      },
       view: this.renderer.getViewDebug(),
     };
   }
@@ -1165,6 +1354,10 @@ export class GameEngine {
 
   dispose(): void {
     this.destroying = true;
+    if (this.introHoldTimer) {
+      window.clearTimeout(this.introHoldTimer);
+      this.introHoldTimer = 0;
+    }
     cancelAnimationFrame(this.raf);
     this.raf = 0;
     document.removeEventListener("pointerlockchange", this.onPointerLockChange);

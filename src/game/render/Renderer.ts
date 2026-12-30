@@ -13,7 +13,7 @@ import { clampRenderCamera } from "../camera";
 import type { GameMap, MapPickupKind, MapSky } from "../maps/types";
 import type { DistrictZone } from "../map";
 import { clamp, lerp } from "../math";
-import { specialForPolitician } from "../specials";
+import { specialForPolitician, type SpecialKind } from "../specials";
 import { mapleLightingFor, resolveMapleLightingPreset, type MapleLightingPreset } from "../maps/maple";
 import type {
   BotState,
@@ -31,6 +31,7 @@ import { FEEL } from "../feel";
 import { BOBBLEHEAD_POLITICIAN_ID, isBobbleheadTestActive } from "./bobbleheadGrump";
 import { RIFLE } from "../weapons";
 import { ArsenalWorldFx } from "./arsenalFx";
+import { loadBannerProp } from "./cinematicAssets";
 import { buildArenaGeometries } from "./buildArena";
 import { createArenaTextures, type ArenaTextureKey, type ArenaTextures } from "./arenaTextures";
 import { MemeWorldFx } from "./memeFx";
@@ -62,50 +63,186 @@ const BLOOM_STRENGTH = 0.36;
 const BLOOM_RADIUS = 0.55;
 const BLOOM_THRESHOLD = 0.95;
 
-/** Run 2.13: "HUGE!" rally billboard texture for Grump's cinematic (original procedural art). */
-function makeHugeSignTexture(): THREE.CanvasTexture {
+/** Run 2.14: per-president billboard for the ultimate cinematic (original procedural art). */
+function makeCinematicBillboardTexture(text: string, accent: string, badge: string): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
-  canvas.width = 640;
+  canvas.width = 768;
   canvas.height = 320;
   const g = canvas.getContext("2d");
   if (g) {
-    g.clearRect(0, 0, 640, 320);
-    // Red starburst badge with a gold edge.
+    g.clearRect(0, 0, 768, 320);
+    // Starburst badge with a bright edge.
     g.save();
-    g.translate(320, 160);
+    g.translate(384, 160);
     const spikes = 18;
     g.beginPath();
     for (let i = 0; i < spikes * 2; i++) {
       const a = (i / (spikes * 2)) * Math.PI * 2 - Math.PI / 2;
-      const r = i % 2 === 0 ? 150 : 112;
-      const x = Math.cos(a) * r * 1.18;
+      const r = i % 2 === 0 ? 150 : 114;
+      const x = Math.cos(a) * r * 1.55;
       const y = Math.sin(a) * r * 0.86;
       if (i === 0) g.moveTo(x, y);
       else g.lineTo(x, y);
     }
     g.closePath();
-    g.fillStyle = "#c41e2a";
+    g.fillStyle = badge;
     g.fill();
     g.lineWidth = 10;
-    g.strokeStyle = "#ffd23f";
+    g.strokeStyle = accent;
     g.stroke();
     g.restore();
-    g.font = 'italic 900 148px "Arial Black", Impact, sans-serif';
+    // Fit the text to the badge width.
+    const label = text.toUpperCase();
+    let size = 148;
     g.textAlign = "center";
     g.textBaseline = "middle";
     g.lineJoin = "round";
-    g.lineWidth = 26;
+    do {
+      g.font = `italic 900 ${size}px "Arial Black", Impact, sans-serif`;
+      if (g.measureText(label).width <= 620) break;
+      size -= 6;
+    } while (size > 46);
+    g.lineWidth = Math.max(12, size * 0.16);
     g.strokeStyle = "#241423";
-    g.strokeText("HUGE!", 320, 166);
-    g.lineWidth = 10;
+    g.strokeText(label, 384, 166);
+    g.lineWidth = Math.max(5, size * 0.065);
     g.strokeStyle = "#fff6e4";
-    g.strokeText("HUGE!", 320, 166);
-    g.fillStyle = "#ffd23f";
-    g.fillText("HUGE!", 320, 166);
+    g.strokeText(label, 384, 166);
+    g.fillStyle = accent;
+    g.fillText(label, 384, 166);
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
+}
+
+/** Run 2.14: rotating sunburst behind the Orator (and any future rays effect). */
+function makeSunburstTexture(accent: string): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 512;
+  const g = canvas.getContext("2d");
+  if (g) {
+    g.clearRect(0, 0, 512, 512);
+    g.translate(256, 256);
+    const rays = 18;
+    for (let i = 0; i < rays; i++) {
+      const a0 = (i / rays) * Math.PI * 2;
+      const a1 = a0 + (Math.PI * 2) / rays * 0.46;
+      const grad = g.createRadialGradient(0, 0, 16, 0, 0, 250);
+      grad.addColorStop(0, "rgba(255,255,255,0.95)");
+      grad.addColorStop(0.35, accent);
+      grad.addColorStop(1, "rgba(0,0,0,0)");
+      g.fillStyle = grad;
+      g.beginPath();
+      g.moveTo(0, 0);
+      g.arc(0, 0, 250, a0, a1);
+      g.closePath();
+      g.fill();
+    }
+    const core = g.createRadialGradient(0, 0, 4, 0, 0, 110);
+    core.addColorStop(0, "rgba(255,255,255,0.95)");
+    core.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = core;
+    g.beginPath();
+    g.arc(0, 0, 110, 0, Math.PI * 2);
+    g.fill();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.center.set(0.5, 0.5);
+  return texture;
+}
+
+/** Run 2.14: stylized campaign locomotive that barrels behind Byden during his ultimate. */
+function createCinematicTrain(): THREE.Group {
+  const group = new THREE.Group();
+  group.name = "CinematicTrain";
+  const navy = new THREE.MeshStandardMaterial({ color: 0x1c3a7c, roughness: 0.42, metalness: 0.3 });
+  const gold = new THREE.MeshStandardMaterial({
+    color: 0xd9b13b,
+    roughness: 0.3,
+    metalness: 0.7,
+    emissive: 0x4a3400,
+    emissiveIntensity: 0.45,
+  });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x161b2b, roughness: 0.6, metalness: 0.45 });
+  const cream = new THREE.MeshStandardMaterial({ color: 0xf1e6cf, roughness: 0.55 });
+  const lamp = new THREE.MeshBasicMaterial({ color: 0xfff1b0, toneMapped: false });
+  const beam = new THREE.MeshBasicMaterial({
+    color: 0xffe49a,
+    transparent: true,
+    opacity: 0.16,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+  // Boiler along the Z axis (nose points -Z).
+  const boiler = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.62, 2.5, 20), navy);
+  boiler.rotation.x = Math.PI / 2;
+  boiler.position.set(0, 1.28, 0.1);
+  group.add(boiler);
+  const nose = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.66, 0.32, 20), gold);
+  nose.rotation.x = Math.PI / 2;
+  nose.position.set(0, 1.28, -1.2);
+  group.add(nose);
+  const band = new THREE.Mesh(new THREE.TorusGeometry(0.64, 0.055, 8, 24), gold);
+  band.position.set(0, 1.28, 0.55);
+  group.add(band);
+  const stripe = new THREE.Mesh(new THREE.TorusGeometry(0.64, 0.045, 8, 24), cream);
+  stripe.position.set(0, 1.28, -0.55);
+  group.add(stripe);
+  // Cab at the back.
+  const cab = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.55, 1.25), navy);
+  cab.position.set(0, 1.72, 1.62);
+  group.add(cab);
+  const cabRoof = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.14, 1.45), gold);
+  cabRoof.position.set(0, 2.56, 1.62);
+  group.add(cabRoof);
+  for (const x of [-0.76, 0.76]) {
+    const win = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.55, 0.58), lamp);
+    win.position.set(x, 2.0, 1.62);
+    group.add(win);
+  }
+  // Smokestack.
+  const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.26, 0.62, 14), dark);
+  stack.position.set(0, 2.16, -0.72);
+  group.add(stack);
+  const stackLip = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.24, 0.14, 14), gold);
+  stackLip.position.set(0, 2.5, -0.72);
+  group.add(stackLip);
+  // Cowcatcher + headlight.
+  const catcher = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.2, 1.0), gold);
+  catcher.position.set(0, 0.5, -1.75);
+  catcher.rotation.x = 0.55;
+  group.add(catcher);
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.28, 3.1), dark);
+  frame.position.set(0, 0.62, 0.2);
+  group.add(frame);
+  const headlamp = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.2, 14), lamp);
+  headlamp.rotation.x = Math.PI / 2;
+  headlamp.position.set(0, 1.85, -1.18);
+  group.add(headlamp);
+  const beamCone = new THREE.Mesh(new THREE.ConeGeometry(1.35, 5.2, 18, 1, true), beam);
+  beamCone.rotation.x = -Math.PI / 2;
+  beamCone.position.set(0, 1.55, -3.95);
+  group.add(beamCone);
+  // Wheels.
+  const wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.16, 18);
+  for (const x of [-0.74, 0.74]) {
+    for (const z of [-0.72, 0.38, 1.48]) {
+      const wheel = new THREE.Mesh(wheelGeo, dark);
+      wheel.rotation.z = Math.PI / 2;
+      wheel.position.set(x, 0.42, z);
+      group.add(wheel);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.18, 12), gold);
+      hub.rotation.z = Math.PI / 2;
+      hub.position.set(x, 0.42, z);
+      group.add(hub);
+    }
+  }
+  return group;
 }
 
 /** Run 2.13: soft gold floor glow for the cinematic pool under the player. */
@@ -619,6 +756,7 @@ export class Renderer {
   private readonly fog: THREE.FogExp2;
   private readonly arenaTextures: ArenaTextures;
   private readonly team: Team;
+  private readonly politicianId: string;
   private readonly map: GameMap;
   /** Capitol Hill: pickup meshes under Spinner_* that turn on Y while the match runs. */
   private readonly capitolSpinners: THREE.Object3D[] = [];
@@ -657,13 +795,24 @@ export class Renderer {
   private shakeTime = 0;
   private shakeClock = 0;
 
-  // Run 2.13: Grump rally cinematic (front orbit camera, crown drop, HUGE! billboard, gold pool).
-  private cinematic: "grump-rally" | null = null;
+  // Run 2.14 ultimate cinematics: per-president camera punch-in, billboard and world effects.
+  private cinematic: SpecialKind | null = null;
   private cinematicClock = 0;
   private cinematicBurstDone = false;
+  private cinematicHitDone = false;
+  private cineBillboardTex: Record<string, THREE.CanvasTexture> = {};
   private cineCrown: THREE.Group | null = null;
   private cineHuge: THREE.Sprite | null = null;
   private cineGlow: THREE.Mesh | null = null;
+  private cineBanner: THREE.Object3D | null = null;
+  private cineBannerMixer: THREE.AnimationMixer | null = null;
+  private cineBannerLoading = false;
+  private cineTrain: THREE.Group | null = null;
+  private cineRaysPivot: THREE.Group | null = null;
+  private cineRays: THREE.Mesh | null = null;
+  private cineRaysTex: THREE.CanvasTexture | null = null;
+  private cineRings: THREE.Mesh[] = [];
+  private cineRingMats: THREE.MeshBasicMaterial[] = [];
 
   // Player operative.
   private readonly operative: OperativeRig;
@@ -748,6 +897,7 @@ export class Renderer {
   ) {
     this.canvas = canvas;
     this.team = politician.team;
+    this.politicianId = politician.id;
     this.map = map;
     const applied: AppliedCosmetics | null = cosmetics ? resolveAppliedCosmetics(cosmetics.equipped, this.team) : null;
     // Run 2.13: Maple Heights can swap between the day and dusk presets (config switch in feel.ts).
@@ -1745,15 +1895,14 @@ export class Renderer {
     this.shakeTime = FEEL.knockout.shake.seconds;
   }
 
-  /** Run 2.13: start or stop the widescreen cinematic camera and its props. */
-  setCinematic(kind: "grump-rally" | null): void {
-    this.cinematic = kind;
-    this.cinematicClock = 0;
-    this.cinematicBurstDone = false;
-    if (kind !== null) this.ensureCinematicFx();
-    if (this.cineCrown) this.cineCrown.visible = false;
-    if (this.cineHuge) this.cineHuge.visible = false;
-    if (this.cineGlow) this.cineGlow.visible = false;
+  /** Run 2.14: the current president's ultimate config (clip, title, camera, billboard). */
+  private ultConfig() {
+    return FEEL.ultimate.byPolitician[this.politicianId] ?? FEEL.ultimate.byPolitician["ronald-grump"];
+  }
+
+  /** Run 2.14: true when the live rig carries the president's ult clip (X shot availability). */
+  canPlayUltCinematic(): boolean {
+    return this.operative.hasClip(this.ultConfig().clip);
   }
 
   /** Bobblehead test only: hold the medium-range comparison camera (bobblehead + default Grump). */
@@ -1762,7 +1911,61 @@ export class Renderer {
     this.bobbleShowcase = enabled;
   }
 
-  /** Build the cinematic props once (crown, HUGE! sprite, gold floor pool). */
+  /** Run 2.14: billboard texture for one president's shot (built once per kind). */
+  private billboardTexture(kind: SpecialKind, text: string, accent: string): THREE.CanvasTexture {
+    let tex = this.cineBillboardTex[kind];
+    if (!tex) {
+      const badge =
+        kind === "rally" ? "#c41e2a" : kind === "banner" ? "#9c1f28" : kind === "train" ? "#163a78" : "#1a2b63";
+      tex = makeCinematicBillboardTexture(text, accent, badge);
+      this.cineBillboardTex[kind] = tex;
+    }
+    return tex;
+  }
+
+  /** Every cinematic prop starts hidden; each kind reveals only its own. */
+  private hideCinematicProps(): void {
+    if (this.cineCrown) this.cineCrown.visible = false;
+    if (this.cineHuge) this.cineHuge.visible = false;
+    if (this.cineGlow) this.cineGlow.visible = false;
+    if (this.cineBanner) this.cineBanner.visible = false;
+    if (this.cineTrain) this.cineTrain.visible = false;
+    if (this.cineRaysPivot) this.cineRaysPivot.visible = false;
+    for (const ring of this.cineRings) ring.visible = false;
+  }
+
+  /**
+   * Run 2.14 ultimate cinematic: start or stop the widescreen shot for one president.
+   * null ends the shot, rebuilds the live rig's normal pose and hides every prop. A non-null
+   * kind plays that president's 3 s ult clip on the live rig and arms the per-kind effects:
+   *   rally  -> crown drop, HUGE! billboard, gold pool, confetti rain
+   *   banner -> banner prop animated on the clip's hand track, star billboard, warm pool
+   *   train  -> campaign locomotive crossing behind the player, headlight beam, ALL ABOARD!
+   *   orator -> rotating sunburst, expanding sound rings, THE ORATOR billboard
+   */
+  setCinematic(kind: SpecialKind | null): void {
+    this.cinematic = kind;
+    this.cinematicClock = 0;
+    this.cinematicBurstDone = false;
+    this.cinematicHitDone = false;
+    if (kind === null) {
+      this.operative.stopUltCinematicClip();
+      this.hideCinematicProps();
+      return;
+    }
+    this.ensureCinematicFx();
+    const cfg = this.ultConfig();
+    this.operative.startUltCinematicClip(cfg.clip);
+    this.hideCinematicProps();
+    if (this.cineHuge) {
+      const mat = this.cineHuge.material as THREE.SpriteMaterial;
+      mat.map = this.billboardTexture(kind, cfg.billboard, cfg.accent);
+      mat.needsUpdate = true;
+    }
+    if (kind === "banner") this.ensureBannerProp();
+  }
+
+  /** Build the cinematic props once: crown, billboard, floor pool, banner loader, train, rays, rings. */
   private ensureCinematicFx(): void {
     if (this.cineCrown) return;
     const gold = new THREE.MeshStandardMaterial({
@@ -1803,8 +2006,10 @@ export class Renderer {
     this.scene.add(crown);
     this.cineCrown = crown;
 
+    const cfg = this.ultConfig();
+    const initialKind = this.cinematic ?? cfg.kind;
     const hugeMat = new THREE.SpriteMaterial({
-      map: makeHugeSignTexture(),
+      map: this.billboardTexture(initialKind, cfg.billboard, cfg.accent),
       transparent: true,
       depthWrite: false,
       depthTest: false,
@@ -1833,45 +2038,191 @@ export class Renderer {
     glow.visible = false;
     this.scene.add(glow);
     this.cineGlow = glow;
+
+    // Byden: stylized campaign locomotive (drives across behind the player).
+    this.cineTrain = createCinematicTrain();
+    this.cineTrain.visible = false;
+    this.scene.add(this.cineTrain);
+
+    // Orator: rotating sunburst behind the player, plus three expanding sound rings.
+    this.cineRaysTex = makeSunburstTexture("rgba(255, 219, 130, 0.82)");
+    this.cineRaysPivot = new THREE.Group();
+    const rays = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.7, 3.7),
+      new THREE.MeshBasicMaterial({
+        map: this.cineRaysTex,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+        opacity: 0,
+        side: THREE.DoubleSide,
+      }),
+    );
+    rays.visible = false;
+    this.cineRays = rays;
+    this.cineRaysPivot.add(rays);
+    this.cineRaysPivot.visible = false;
+    this.scene.add(this.cineRaysPivot);
+    const ringGeo = new THREE.RingGeometry(0.42, 0.5, 48);
+    for (let i = 0; i < 3; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: i % 2 === 0 ? 0xffe08a : 0x9fc4ff,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+        side: THREE.DoubleSide,
+      });
+      const ring = new THREE.Mesh(ringGeo, mat);
+      ring.visible = false;
+      this.scene.add(ring);
+      this.cineRings.push(ring);
+      this.cineRingMats.push(mat);
+    }
   }
 
-  /** Animate the crown drop, the HUGE! sign pop and the pulsing gold pool. */
-  private updateCinematicFx(px: number, py: number, pz: number, renderYaw: number): void {
-    const c = FEEL.cinematic.grumpRally;
+  /** Shrub's banner prop loads lazily on his first ultimate and stays cached on the scene. */
+  private ensureBannerProp(): void {
+    if (this.cineBanner || this.cineBannerLoading) return;
+    this.cineBannerLoading = true;
+    void loadBannerProp()
+      .then(({ root, animations }) => {
+        if (this.disposed) return;
+        root.visible = false;
+        this.scene.add(root);
+        const mixer = new THREE.AnimationMixer(root);
+        const clip = animations.find((c) => c.name === "ult_shrub_banner") ?? animations[0];
+        if (clip) {
+          const action = mixer.clipAction(clip);
+          action.setLoop(THREE.LoopOnce, 1);
+          action.clampWhenFinished = true;
+          action.play();
+        }
+        this.cineBannerMixer = mixer;
+        this.cineBanner = root;
+      })
+      .catch((error) => console.warn("Ultimate banner prop failed to load.", error));
+  }
+
+  /** Animate the per-president ultimate props for the current shot clock. */
+  private updateCinematicFx(kind: SpecialKind, px: number, py: number, pz: number, renderYaw: number): void {
+    const cfg = this.ultConfig();
     const t = this.cinematicClock;
-    if (!this.cineCrown || !this.cineHuge || !this.cineGlow) return;
-    const crownK = clamp(t / c.crownDropSeconds, 0, 1);
-    const drop = 1 - easeOutBounce(crownK);
-    this.cineCrown.visible = true;
-    this.cineCrown.position.set(
-      px,
-      py + c.crownHeight + drop * c.crownDropFrom + (crownK >= 1 ? Math.sin(t * 3.1) * 0.012 : 0),
-      pz,
-    );
-    this.cineCrown.rotation.y = renderYaw + (1 - crownK) * 2.2;
-    this.cineCrown.rotation.z = (1 - crownK) * 0.35 * Math.sin(t * 7);
-    // The HUGE! sign pops in beside the player (screen right from the front camera).
-    const popK = clamp((t - c.hugeDelay) / c.hugePopSeconds, 0, 1);
-    this.cineHuge.visible = popK > 0;
+    const b = FEEL.ultimate.billboard;
+    if (!this.cineHuge || !this.cineGlow) return;
+    const rx = Math.cos(renderYaw);
+    const rz = -Math.sin(renderYaw);
+    const fx = -Math.sin(renderYaw);
+    const fz = -Math.cos(renderYaw);
+    // Billboard placement is camera-relative (screen right of the caster, a touch behind) so it
+    // stays inside the frame at every orbit angle and focal length.
+    let cfx = px - this.camera.position.x;
+    let cfz = pz - this.camera.position.z;
+    const cfl = Math.hypot(cfx, cfz) || 1;
+    cfx /= cfl;
+    cfz /= cfl;
+    const crx = -cfz;
+    const crz = cfx;
+
+    // Billboard pop (texture was set in setCinematic for this kind).
+    const popK = clamp((t - b.delay) / b.popSeconds, 0, 1);
+    this.cineHuge.visible = popK > 0 && t < FEEL.ultimate.seconds - 0.05;
     if (popK > 0) {
       const s = easeOutBack(popK);
-      const rx = Math.cos(renderYaw);
-      const rz = -Math.sin(renderYaw);
-      const fx = -Math.sin(renderYaw);
-      const fz = -Math.cos(renderYaw);
       this.cineHuge.position.set(
-        px - rx * c.hugeSideX - fx * c.hugeBack,
-        py + c.hugeHeight + Math.sin(t * 3.4) * 0.04,
-        pz - rz * c.hugeSideX - fz * c.hugeBack,
+        px + crx * b.sideX - cfx * b.back,
+        py + b.height + Math.sin(t * 3.4) * 0.04,
+        pz + crz * b.sideX - cfz * b.back,
       );
-      this.cineHuge.scale.set(c.hugeWidth * s, c.hugeWidth * 0.5 * s, 1);
+      this.cineHuge.scale.set(b.width * s, b.width * 0.42 * s, 1);
       (this.cineHuge.material as THREE.SpriteMaterial).rotation = Math.sin(t * 2.6) * 0.055;
     }
+
+    // Floor pool under the caster, tinted per president.
+    const glowColor = kind === "rally" ? 0xffcf3f : kind === "banner" ? 0xffd9a0 : kind === "train" ? 0x7fa8ff : 0xa9c8ff;
+    const glowOpacity = kind === "rally" ? 0.75 : kind === "orator" ? 0.66 : 0.58;
+    const glowMat = this.cineGlow.material as THREE.MeshBasicMaterial;
+    glowMat.color.setHex(glowColor);
     this.cineGlow.visible = true;
     this.cineGlow.position.set(px, py + 0.06, pz);
     const pulse = 1 + Math.sin(t * 6.5) * 0.06;
     this.cineGlow.scale.set(pulse, pulse, 1);
-    (this.cineGlow.material as THREE.MeshBasicMaterial).opacity = c.glowOpacity * clamp(t / 0.3, 0, 1);
+    glowMat.opacity = glowOpacity * clamp(t / 0.3, 0, 1);
+
+    // 1) Rally King: crown drop over the head.
+    if (kind === "rally" && this.cineCrown) {
+      const crownK = clamp(t / 0.85, 0, 1);
+      const drop = 1 - easeOutBounce(crownK);
+      this.cineCrown.visible = true;
+      this.cineCrown.position.set(
+        px,
+        py + 1.79 + drop * 1.6 + (crownK >= 1 ? Math.sin(t * 3.1) * 0.012 : 0),
+        pz,
+      );
+      this.cineCrown.rotation.y = renderYaw + (1 - crownK) * 2.2;
+      this.cineCrown.rotation.z = (1 - crownK) * 0.35 * Math.sin(t * 7);
+    } else if (this.cineCrown) {
+      this.cineCrown.visible = false;
+    }
+
+    // 2) Mission Accomplished: banner prop follows the hands through its baked clip.
+    if (kind === "banner" && this.cineBanner) {
+      this.cineBanner.visible = t < 2.95;
+      this.cineBanner.position.set(px, py, pz);
+      this.cineBanner.rotation.set(0, renderYaw, 0);
+      this.cineBannerMixer?.setTime(clamp(t, 0, FEEL.ultimate.seconds));
+    } else if (this.cineBanner) {
+      this.cineBanner.visible = false;
+    }
+
+    // 3) Amtrak Joel: locomotive crosses behind the player from right to left.
+    if (kind === "train" && this.cineTrain) {
+      const p = clamp(t / 2.55, 0, 1);
+      const lx = lerp(9.6, -9.6, p);
+      const lz = 2.3;
+      const bounce = Math.abs(Math.sin(t * 11)) * 0.035;
+      this.cineTrain.visible = t < 2.88;
+      this.cineTrain.position.set(px + rx * lx - fx * lz, py + bounce, pz + rz * lx - fz * lz);
+      this.cineTrain.rotation.set(0, renderYaw + Math.PI / 2, Math.sin(t * 8) * 0.012);
+      this.cineTrain.scale.setScalar(0.84);
+    } else if (this.cineTrain) {
+      this.cineTrain.visible = false;
+    }
+
+    // 4) The Orator: sunburst + expanding sound rings around the speaker.
+    if (kind === "orator" && this.cineRaysPivot && this.cineRays) {
+      const pivot = this.cineRaysPivot;
+      pivot.visible = true;
+      pivot.position.set(px - fx * 1.5, py + 1.55, pz - fz * 1.5);
+      pivot.lookAt(this.camera.position.x, pivot.position.y, this.camera.position.z);
+      const raysMat = this.cineRays.material as THREE.MeshBasicMaterial;
+      if (this.cineRaysTex) this.cineRaysTex.rotation = t * 0.32;
+      raysMat.opacity = 0.8 * clamp(t / 0.25, 0, 1);
+      const rs = 1 + Math.sin(t * 5.2) * 0.05;
+      this.cineRays.scale.set(rs, rs, 1);
+      for (let i = 0; i < this.cineRings.length; i++) {
+        const ring = this.cineRings[i];
+        const age = t - (0.28 + i * 0.42);
+        const life = 1.15;
+        if (age < 0 || age > life) {
+          ring.visible = false;
+          continue;
+        }
+        const k = age / life;
+        ring.visible = true;
+        const s = 0.55 + k * 5.4;
+        ring.scale.set(s, s, 1);
+        ring.position.set(px + fx * 0.55, py + 1.34, pz + fz * 0.55);
+        ring.lookAt(this.camera.position);
+        this.cineRingMats[i].opacity = 0.7 * (1 - k) * (1 - k);
+      }
+    } else {
+      if (this.cineRaysPivot) this.cineRaysPivot.visible = false;
+      for (const ring of this.cineRings) ring.visible = false;
+    }
+    void cfg;
   }
 
   /** True when a camera point sits inside a solid or outside the map (pull the lens in). */
@@ -2292,28 +2643,36 @@ export class Renderer {
       dirY /= dl;
       dirZ /= dl;
       fov = 30;
-    } else if (this.cinematic === "grump-rally") {
-      // Run 2.13: Grump rally cinematic. Front orbit camera around the player, pulling the lens in
-      // if a solid sits on the spot. The engine freezes the match while this plays.
-      const c = FEEL.cinematic.grumpRally;
+    } else if (this.cinematic !== null) {
+      // Run 2.14 ultimate camera: front orbit with a punch-in on the beat. The lens starts wide
+      // (fovStart, far distance) and snaps in toward the caster over punchSeconds, with a small
+      // handheld shake once the punch lands. Reduced motion keeps a calm mid frame.
       this.cinematicClock += frameDt;
-      const k = clamp(this.cinematicClock / c.seconds, 0, 1);
+      const c = this.ultConfig().camera;
+      const k = clamp(this.cinematicClock / FEEL.ultimate.seconds, 0, 1);
+      const beat = clamp(this.cinematicClock / FEEL.ultimate.punchSeconds, 0, 1);
+      const punch = this.reducedMotion ? 0.75 : 1 - Math.pow(1 - beat, 3);
       const ease = this.reducedMotion ? 0.5 : k * k * (3 - 2 * k);
       const fwdX = -Math.sin(renderYaw);
       const fwdZ = -Math.cos(renderYaw);
       const rightX = Math.cos(renderYaw);
       const rightZ = -Math.sin(renderYaw);
       const orbit = lerp(c.orbitStart, c.orbitEnd, ease);
-      let dist = lerp(c.distanceStart, c.distanceEnd, ease);
+      let dist = lerp(c.distanceStart, c.distanceEnd, punch);
       const ox = fwdX * Math.cos(orbit) + rightX * Math.sin(orbit);
       const oz = fwdZ * Math.cos(orbit) + rightZ * Math.sin(orbit);
       let tx = px + ox * dist;
       let tz = pz + oz * dist;
-      const ty = py + lerp(c.heightStart, c.heightEnd, ease);
+      let ty = py + lerp(c.heightStart, c.heightEnd, ease);
       for (let i = 0; i < 3 && this.cinematicBlocked(tx, ty, tz); i++) {
         dist *= 0.62;
         tx = px + ox * dist;
         tz = pz + oz * dist;
+      }
+      if (!this.reducedMotion) {
+        const amp = 0.016 * punch;
+        tx += rightX * Math.sin(this.cinematicClock * 23.7) * amp;
+        ty += Math.cos(this.cinematicClock * 19.3) * amp * 0.7;
       }
       cx = tx;
       cy = ty;
@@ -2325,7 +2684,7 @@ export class Renderer {
       dirX /= dl;
       dirY /= dl;
       dirZ /= dl;
-      fov = c.fov;
+      fov = lerp(c.fovStart, c.fovEnd, punch);
     }
     const lookX = cx + dirX * 20;
     const lookY = cy + dirY * 20;
@@ -2420,9 +2779,9 @@ export class Renderer {
     this.updateTracers(frameDt);
     this.updateConfetti(frameDt);
 
-    // Run 2.13: Grump rally cinematic props (opening burst, confetti rain, crown, HUGE! sign, gold pool).
-    if (this.cinematic === "grump-rally") {
-      const c = FEEL.cinematic.grumpRally;
+    // Run 2.14: ultimate cinematic props (per-president billboard, world effects, burst, shake).
+    if (this.cinematic !== null) {
+      const kind = this.cinematic;
       if (!this.cinematicBurstDone) {
         this.cinematicBurstDone = true;
         this.addBurst({
@@ -2433,17 +2792,34 @@ export class Renderer {
           dirX: 0,
           dirY: 1.35,
           dirZ: 0,
-          count: c.burstCount,
+          count: 84,
           team: this.team,
           knockout: true,
         });
       }
-      this.addConfettiRain(px, py, pz, frameDt * c.confettiRate);
-      this.updateCinematicFx(px, py, pz, renderYaw);
+      // Hit beat: camera kick, a second burst of team confetti and rain for the rally.
+      if (!this.cinematicHitDone && this.cinematicClock >= FEEL.ultimate.hitAt) {
+        this.cinematicHitDone = true;
+        this.addCameraShake();
+        if (kind === "rally" || kind === "banner") {
+          this.addBurst({
+            type: "burst",
+            x: px,
+            y: py + 2.1,
+            z: pz,
+            dirX: 0,
+            dirY: 1.1,
+            dirZ: 0,
+            count: 46,
+            team: this.team,
+            knockout: false,
+          });
+        }
+      }
+      if (kind === "rally") this.addConfettiRain(px, py, pz, frameDt * 1.6);
+      this.updateCinematicFx(kind, px, py, pz, renderYaw);
     } else if (this.cineCrown && this.cineCrown.visible) {
-      this.cineCrown.visible = false;
-      if (this.cineHuge) this.cineHuge.visible = false;
-      if (this.cineGlow) this.cineGlow.visible = false;
+      this.hideCinematicProps();
     }
     // Run 2.13: knockout flash sprites fade out quickly.
     for (const flash of this.koFlashes) {
@@ -2565,6 +2941,17 @@ export class Renderer {
 
   /** Run 2.4: drive every bot rig from sim.bots, interpolated like the player. */
   private updateBots(sim: SimulationState, alpha: number, frameDt: number): void {
+    // Run 2.14: the ultimate shot is a solo close-up. Hide every bot rig and marker so no
+    // squadmate or rival can block the lens, the billboard or the ult clip. The normal loop
+    // restores active bots on the first frame after the shot.
+    if (this.cinematic !== null) {
+      for (const entry of this.botRigs) {
+        entry.rig.setHidden(true);
+        entry.hidden = true;
+        if (entry.marker) entry.marker.visible = false;
+      }
+      return;
+    }
     // Markers project with the gameplay camera set earlier in render().
     this.camera.updateMatrixWorld();
     for (const entry of this.botRigs) {

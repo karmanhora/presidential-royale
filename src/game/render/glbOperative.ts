@@ -139,6 +139,13 @@ const BOBBLE_HOLD_LIFT: Partial<Record<PoseName, number>> = {
   land: 0.38,
 };
 
+/**
+ * Bobblehead test only: root Y swing (radians) of both upper arms to the character's right. The
+ * gun otherwise sits on the centre line and disappears behind the wide torso and head from the
+ * rear camera; held to his right side its barrel, muzzle flash and support hand stay in view.
+ */
+const BOBBLE_HOLD_SIDE = 0.45;
+
 const LOOP_POSES = new Set<PoseName>([
   "idle",
   "run",
@@ -415,6 +422,8 @@ export class GlbOperative {
   private bobbleTime = 0;
   private readonly bobbleHeadBase = new THREE.Quaternion();
   private bobbleHeadPosed = false;
+  private readonly bobbleArmBaseLeft = new THREE.Quaternion();
+  private readonly bobbleArmBaseRight = new THREE.Quaternion();
 
   // Meme FX.
   private readonly fx = new THREE.Group();
@@ -448,11 +457,20 @@ export class GlbOperative {
   /** Presentation fade during the first-person camera dolly (1 = solid, 0 = gone). */
   private dollyFade = 1;
 
+  // Run 2.14 ultimate cinematic clip (ult_grump_rally / ult_shrub_banner / ult_byden_train /
+  // ult_obama_orator): a full-body one-shot played on the live rig by the Renderer during the
+  // widescreen shot. While active it owns every pose weight and the weapon stays put away.
+  private readonly clipsByName = new Map<string, THREE.AnimationClip>();
+  private ultAction: THREE.AnimationAction | null = null;
+  private ultActive = false;
+  private ultClipName = "";
+
   // Emote wheel: clips from operative-emotes.glb, hand props and the weight of the active clip.
   private readonly cosmetics: AppliedCosmetics | null;
   private emoteAssets: EmoteAssets | null = null;
   private emoteClipsReady = false;
   private readonly emoteActions = new Map<string, THREE.AnimationAction>();
+  private bobbleRebaseEmote: ((clip: THREE.AnimationClip) => THREE.AnimationClip) | null = null;
   private readonly emoteProps: THREE.Object3D[] = [];
   private readonly emotePropMats: THREE.Material[] = [];
   private emoteClipNow: string | null = null;
@@ -536,6 +554,7 @@ export class GlbOperative {
       this.ownGeometries.push(...bobble.geometries);
       this.ownMaterials.push(...bobble.materials);
       this.ownTextures.push(...bobble.textures);
+      this.bobbleRebaseEmote = bobble.rebaseClip;
     }
     this.model = scene;
     this.root.name = "GlbOperative";
@@ -687,6 +706,9 @@ export class GlbOperative {
   private buildClipActions(animations: THREE.AnimationClip[]): { fire: THREE.AnimationAction; reload: THREE.AnimationAction; aim: THREE.AnimationAction } {
     const byName = new Map<string, THREE.AnimationClip>();
     for (const clip of animations) byName.set(clip.name, clip);
+    // Run 2.14: keep every delivered clip (story and ultimate clips included) for cinematic use.
+    this.clipsByName.clear();
+    for (const [name, clip] of byName) this.clipsByName.set(name, clip);
 
     for (const name of POSE_NAMES) {
       const clip = byName.get(name);
@@ -968,8 +990,11 @@ export class GlbOperative {
     const swinging = !this.inspectMode && this.meleeSwingOn;
     // Two-hand emotes put the weapon away for the clip (the hand props need the hands free).
     const emoteHidden = !this.inspectMode && this.emoteHideWeapon;
+    // Ultimate cinematic: hands stay free, the gun rigs and built-in blaster hide even though
+    // the ult clip already bakes WeaponSocket to zero scale.
+    const cineHidden = this.ultActive;
     const rig = this.gunRigs.get(gunId);
-    const useBlaster = !swinging && gunId === "talking-point" && !rig;
+    const useBlaster = !swinging && gunId === "talking-point" && !rig && !cineHidden;
 
     if (this.bobblehead) {
       // The bobblehead has its own suit, armband and tie: keep the original accents and built-in
@@ -986,9 +1011,9 @@ export class GlbOperative {
       this.stripeRed.visible = mine === "Red" && useBlaster && !emoteHidden;
       this.stripeBlue.visible = mine === "Blue" && useBlaster && !emoteHidden;
     }
-    for (const [id, other] of this.gunRigs) other.root.visible = !swinging && !emoteHidden && id === gunId;
+    for (const [id, other] of this.gunRigs) other.root.visible = !swinging && !emoteHidden && !cineHidden && id === gunId;
     const skin: MeleeSkinId | null = this.inspectMode ? null : this.meleeSkinNow;
-    for (const [id, other] of this.meleeRigs) other.root.visible = swinging && !emoteHidden && id === skin;
+    for (const [id, other] of this.meleeRigs) other.root.visible = swinging && !emoteHidden && !cineHidden && id === skin;
 
     const anchor = swinging || !rig || !rig.muzzle ? this.rifleMuzzle : rig.muzzle;
     if (this.flashMesh.parent !== anchor) anchor.add(this.flashMesh);
@@ -1137,6 +1162,18 @@ export class GlbOperative {
   private applyWeights(): void {
     const s = this.state;
     const ov = this.overlay;
+    // Run 2.14: the ultimate clip owns the whole body: base poses, overlays and emotes go to zero.
+    if (this.ultActive) {
+      for (const name of POSE_NAMES) {
+        const acts = this.baseActions[name];
+        acts.lower.setEffectiveWeight(0);
+        acts.upper.setEffectiveWeight(0);
+      }
+      for (const name of ["fire", "reload", "aim"] as const) this.overlayActions[name].setEffectiveWeight(0);
+      for (const action of this.emoteActions.values()) action.setEffectiveWeight(0);
+      this.ultAction?.setEffectiveWeight(1);
+      return;
+    }
     const ow = ov.cur ? ov.w : 0;
     // Emote clip weight owns the whole body while it fades in and out.
     const base = 1 - this.emoteW;
@@ -1163,6 +1200,84 @@ export class GlbOperative {
     for (const [name, action] of this.emoteActions) {
       action.setEffectiveWeight(name === this.emoteClipNow ? this.emoteW : 0);
     }
+  }
+
+  /** Run 2.14: true when the delivered GLB carries this clip (ultimate / story clip). */
+  hasClip(name: string): boolean {
+    return this.clipsByName.has(name);
+  }
+
+  /**
+   * Run 2.14 ultimate shot: play a full-body one-shot clip on the live rig. Clears every other
+   * pose, emote, callout and meme prop so the shot starts on the clip's first frame. Returns
+   * false when the clip is missing (the special then fires without the cinematic shot).
+   */
+  startUltCinematicClip(name: string): boolean {
+    const clip = this.clipsByName.get(name);
+    if (!clip) return false;
+    this.inspectMode = false;
+    this.knockout = false;
+    this.hideMemeFx();
+    this.flashTimer = 0;
+    this.flashMesh.visible = false;
+    this.fireHold = 0;
+    this.tauntW = 0;
+    this.tauntKind = 0;
+    this.state.cur = null;
+    this.state.prev = null;
+    this.state.blend = 1;
+    this.overlay.cur = null;
+    this.overlay.w = 0;
+    this.emoteW = 0;
+    this.emoteClipNow = null;
+    for (const action of this.emoteActions.values()) action.stop();
+    for (const prop of this.emoteProps) prop.visible = false;
+    if (this.ultAction) {
+      this.ultAction.stop();
+      this.ultAction = null;
+    }
+    const action = this.mixer.clipAction(clip);
+    action.reset();
+    action.setLoop(THREE.LoopOnce, 1);
+    action.clampWhenFinished = true;
+    action.setEffectiveWeight(1);
+    action.play();
+    this.ultAction = action;
+    this.ultActive = true;
+    this.ultClipName = name;
+    this.nameplate.visible = false;
+    this.applyWeaponVisibility();
+    this.stepMixer(0);
+    return true;
+  }
+
+  /** Run 2.14: end the ultimate shot and rebuild the base pose machine on the reset mixer. */
+  stopUltCinematicClip(): void {
+    if (!this.ultActive && !this.ultAction) return;
+    this.ultActive = false;
+    this.ultClipName = "";
+    if (this.ultAction) {
+      this.ultAction.stop();
+      this.ultAction = null;
+    }
+    this.mixer.stopAllAction();
+    this.rearmActions();
+    this.state.cur = null;
+    this.state.prev = null;
+    this.state.blend = 1;
+    this.overlay.cur = null;
+    this.overlay.w = 0;
+    this.emoteClipNow = null;
+    this.emoteW = 0;
+    for (const prop of this.emoteProps) prop.visible = false;
+    this.yawInit = false;
+    this.applyWeaponVisibility();
+    this.enterPose("idle", 0.001);
+    this.stepMixer(0);
+    this.nameplate.visible = true;
+    this.lastPose = "idle";
+    this.lastClipLabel = "idle";
+    this.lastOverlayLabel = "";
   }
 
   /**
@@ -1244,13 +1359,17 @@ export class GlbOperative {
     bone.position.copy(this.tmpPos);
   }
 
-  /** Remember a bone's clip-pose transform so it can be restored before the next mixer update. */
-  private savePosedBone(bone: THREE.Bone | undefined): void {
+  /**
+   * Remember a bone's clip-pose transform so it can be restored before the next mixer update.
+   * Pass overrideQuaternion when the bone currently carries a temporary offset (the bobblehead
+   * arm carry) that must not be saved into the restore pose.
+   */
+  private savePosedBone(bone: THREE.Bone | undefined, overrideQuaternion?: THREE.Quaternion): void {
     if (!bone) return;
     const slot = this.posedSlots[this.posedCount++];
     slot.bone = bone;
     slot.position.copy(bone.position);
-    slot.quaternion.copy(bone.quaternion);
+    slot.quaternion.copy(overrideQuaternion ?? bone.quaternion);
   }
 
   /**
@@ -1276,7 +1395,8 @@ export class GlbOperative {
     const shoulderAngle = -RELOAD_SWING * w;
     const elbowAngle = -RELOAD_ELBOW_SWING * w;
 
-    this.savePosedBone(arm);
+    // Save the clip pose, not the bobble carry offset, so the carry swing never stacks.
+    this.savePosedBone(arm, this.bobblehead ? this.bobbleArmBaseLeft : undefined);
     this.savePosedBone(elbow);
     this.savePosedBone(mag);
     this.swingRot.setFromAxisAngle(this.swingAxis, shoulderAngle);
@@ -1323,7 +1443,8 @@ export class GlbOperative {
     const hand = this.bones.RightHand;
     const chest = this.bones.Chest;
     const spine = this.bones.Spine;
-    this.savePosedBone(upper);
+    // Save the clip pose, not the bobble carry offset, so the carry swing never stacks.
+    this.savePosedBone(upper, this.bobblehead ? this.bobbleArmBaseRight : undefined);
     this.savePosedBone(lower);
     this.savePosedBone(hand);
     this.savePosedBone(chest);
@@ -1422,6 +1543,9 @@ export class GlbOperative {
       const t = this.bobbleTime;
       this.rotateBoneRoot(this.bones.Head, AXIS_X, 0.02 * Math.sin(t * 2.3 + 0.5));
       this.rotateBoneRoot(this.bones.Head, AXIS_Z, 0.016 * Math.sin(t * 2.9));
+      // Remember the pure clip pose of the upper arms for the reload / melee save below.
+      this.bobbleArmBaseLeft.copy(this.bones.LeftUpperArm.quaternion);
+      this.bobbleArmBaseRight.copy(this.bones.RightUpperArm.quaternion);
       // The short arms and deep round torso would bury the held gun and both hands in the tie in
       // the two-hand carry clips, so swing both upper arms forward a little while carrying.
       const lift = this.bobbleHoldLift();
@@ -1429,8 +1553,33 @@ export class GlbOperative {
         this.rotateBoneRoot(this.bones.LeftUpperArm, AXIS_X, lift);
         this.rotateBoneRoot(this.bones.RightUpperArm, AXIS_X, lift);
       }
+      // Shift the carry to his right side so the gun and hands clear the torso from behind.
+      // During reload the support arm leaves the gun and swings out to his left, so it eases
+      // back to the clip pose; only the gun arm keeps the side carry.
+      const side = this.bobbleHoldSide();
+      if (side > 0.001) {
+        const reloading = this.overlay.cur === "reload" ? clamp(this.overlay.w, 0, 1) : 0;
+        const leftSide = side * (1 - reloading);
+        if (leftSide > 0.001) this.rotateBoneRoot(this.bones.LeftUpperArm, AXIS_Y, -leftSide);
+        this.rotateBoneRoot(this.bones.RightUpperArm, AXIS_Y, -side);
+      }
       return;
     }
+  }
+
+  /**
+   * Bobblehead test only: how far (radians) to swing both upper arms to his right in the current
+   * pose. Only the gun-carry poses use it; emote clips, clip taunts and the knockout have no lift
+   * entry, and procedural taunts (p.taunt 1 / 4) ease the swing out with the taunt weight.
+   */
+  private bobbleHoldSide(): number {
+    const base = (1 - clamp(this.emoteW, 0, 1)) * (1 - clamp(this.tauntW, 0, 1));
+    if (base <= 0.001) return 0;
+    const s = this.state;
+    const cur = s.cur && BOBBLE_HOLD_LIFT[s.cur] ? 1 : 0;
+    const prev = s.prev ? (BOBBLE_HOLD_LIFT[s.prev] ? 1 : 0) : cur;
+    const t = s.prev ? smoothstep(0, 1, clamp(s.blend, 0, 1)) : 1;
+    return BOBBLE_HOLD_SIDE * (prev + (cur - prev) * t) * base;
   }
 
   /**
@@ -1448,6 +1597,26 @@ export class GlbOperative {
     // poses and the reload swap keep their authored shape.
     const overlay = this.overlay.cur ? clamp(this.overlay.w, 0, 1) : 0;
     return (prev + (cur - prev) * t) * base * (1 - 0.6 * overlay);
+  }
+
+  /**
+   * Bobblehead test only: the shared emote clips place the dropped mic at the human-scale hand
+   * height, which pushes it up to 0.33 m under the floor on the shorter body. Keep any visible
+   * emote prop center at least 3 cm above the floor so Mic Drop's final pose rests on the ground.
+   */
+  private keepBobbleEmotePropsAboveFloor(floorY: number): void {
+    if (this.emoteProps.length === 0) return;
+    const minY = floorY + 0.03;
+    for (const prop of this.emoteProps) {
+      if (!prop.visible) continue;
+      prop.getWorldPosition(this.tmpPos);
+      if (this.tmpPos.y >= minY) continue;
+      this.tmpPos.y = minY;
+      if (prop.parent) {
+        prop.parent.worldToLocal(this.tmpPos);
+        prop.position.copy(this.tmpPos);
+      }
+    }
   }
 
   /** Run 2.12 hit flinch: a quick backward snap of spine, chest and head while flashTimer runs. */
@@ -1509,6 +1678,24 @@ export class GlbOperative {
     const advancing = sim.time !== this.lastSimTime;
     this.lastSimTime = sim.time;
     this.lastPlayerY = py;
+    // Run 2.14 ultimate cinematic: the simulation clock is frozen during the shot, so the clip
+    // advances on wall-clock frameDt instead of sim time. Pose, root yaw and weapon visibility
+    // all come from the shot; the nameplate, callout and meme props stay hidden.
+    if (this.ultActive) {
+      this.rimUniforms.uHitFlash.value = 0;
+      this.hitFlashOverride = 0;
+      this.bodyYaw = renderYaw;
+      this.yawInit = true;
+      this.nameplate.visible = false;
+      this.root.position.set(px, py, pz);
+      this.root.rotation.set(0, renderYaw, 0);
+      this.root.updateMatrixWorld(true);
+      this.stepMixer(frameDt);
+      this.lastPose = "ultimate";
+      this.lastClipLabel = this.ultClipName;
+      this.lastOverlayLabel = "";
+      return;
+    }
     // Run 2.12 hit pulse: body emits white while the sim damage flash runs; the KO override decays.
     const hitTimer = p.flashTimer ?? 0;
     const hitPulse = clamp(hitTimer / FEEL.effects.hit.flashSeconds, 0, 1);
@@ -1551,7 +1738,10 @@ export class GlbOperative {
       let clipReady = false;
       if (def && clipName && this.emoteClipsReady) {
         if (!this.emoteActions.has(clipName)) {
-          const clip = emoteClip(this.emoteAssets, def.clip);
+          const rawClip = emoteClip(this.emoteAssets, def.clip);
+          // Emote clips come from the shared human-skeleton GLB, so the bobblehead re-bases
+          // their bone translation tracks onto its short legs before the action is bound.
+          const clip = rawClip ? (this.bobbleRebaseEmote ? this.bobbleRebaseEmote(rawClip) : rawClip) : null;
           if (clip) {
             const action = this.mixer.clipAction(clip);
             action.setLoop(THREE.LoopOnce, 1);
@@ -1740,6 +1930,7 @@ export class GlbOperative {
     this.applyHitFlinch(p);
     this.updateWeaponRig(p, sim.time);
     this.root.updateMatrixWorld(true);
+    if (this.bobblehead) this.keepBobbleEmotePropsAboveFloor(py);
 
     // --- Muzzle puff timer.
     if (this.flashTimer > 0) {
@@ -2011,7 +2202,7 @@ export class GlbOperative {
   }
 
   get clipName(): string {
-    return this.lastClipLabel;
+    return this.ultActive ? this.ultClipName : this.lastClipLabel;
   }
 
   get overlayName(): string {
