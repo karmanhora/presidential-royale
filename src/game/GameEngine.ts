@@ -492,10 +492,6 @@ export class GameEngine {
           className: getCampaignClass(bot.classId).name,
         })),
       ],
-      spawns: {
-        red: { ...sim.map.spawns.red },
-        blue: { ...sim.map.spawns.blue },
-      },
     };
     setIntroCast(cast);
   }

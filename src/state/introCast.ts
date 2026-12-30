@@ -1,5 +1,6 @@
 import type { Team } from "../data/roster";
 import type { EquippedIds } from "../game/cosmetics/apply";
+import type { MapId } from "../game/maps/types";
 import type { MatchMode } from "../game/types";
 import type { MeleeSkinId, WeaponId } from "../game/weapons";
 
@@ -20,23 +21,15 @@ export interface IntroCastMember {
   className: string;
 }
 
-export interface IntroSpawn {
-  x: number;
-  y: number;
-  z: number;
-  yaw: number;
-}
-
 export interface IntroCast {
   mode: MatchMode;
-  mapId: string;
+  mapId: MapId;
   playerTeam: Team;
   playerId: string;
   primaryWeapon: WeaponId;
   melee: MeleeSkinId;
   playerTitle: string;
   members: IntroCastMember[];
-  spawns: Record<Team, IntroSpawn>;
 }
 
 let currentCast: IntroCast | null = null;

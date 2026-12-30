@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { getPolitician } from "../data/roster";
 import { FEEL } from "../game/feel";
+import { loadMap } from "../game/maps";
 import {
   getIntroCast,
   pickFeatured,
@@ -15,7 +16,8 @@ import { BannerChip } from "./BannerChip";
  * a live 3D cinematic canvas (introScene) behind a broadcast-style overlay. The suite phase
  * shows each president's original line with synth voice blips and the speaker's equipped
  * banner; the jump, skyfall, parachute and touchdown phases show phase titles over the 3D
- * shot. Space / Enter / Esc, the Skip button or losing the pointer lock ends it at once.
+ * shot of the selected map. Space / Enter / Esc, the Skip button or losing the pointer lock
+ * ends it at once.
  */
 
 type IntroPhase = "suite" | "jump" | "skyfall" | "parachute" | "land";
@@ -48,16 +50,19 @@ function IntroCanvas({ cast, elapsed, holding, paused }: IntroCanvasProps) {
   const [failed, setFailed] = useState(false);
 
   // setIntroCast publishes a new cast object on every match start and Play Again, so depending
-  // on `cast` rebuilds the scene whenever the roster, looks, title or spawns change.
+  // on `cast` rebuilds the scene whenever the roster, looks, title or selected map change.
   useEffect(() => {
     let cancelled = false;
     let handle: IntroSceneHandle | null = null;
     if (!cast) return;
     const boot = async (): Promise<void> => {
       try {
-        const { createIntroScene } = await import("../game/render/introScene");
+        const [{ createIntroScene }, map] = await Promise.all([
+          import("../game/render/introScene"),
+          loadMap(cast.mapId),
+        ]);
         if (cancelled || !canvasRef.current) return;
-        handle = createIntroScene(canvasRef.current, cast);
+        handle = createIntroScene(canvasRef.current, cast, map);
         handleRef.current = handle;
         handle.setPaused(true);
       } catch (error) {

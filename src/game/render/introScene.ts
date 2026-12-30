@@ -3,6 +3,12 @@ import { getPolitician, type Team } from "../../data/roster";
 import { FEEL } from "../feel";
 import { resolveAppliedCosmetics } from "../cosmetics/apply";
 import { pickFeatured, type IntroCast, type IntroCastMember } from "../../state/introCast";
+import { loadSettings, QUALITY_SPEC } from "../../state/settings";
+import { mapleLightingFor, resolveMapleLightingPreset } from "../maps/maple";
+import type { GameMap, MapLighting } from "../maps/types";
+import { createArenaTextures, type ArenaTextures } from "./arenaTextures";
+import { buildMapleArenaVisual } from "./mapleArenaVisual";
+import { buildSky } from "./sky";
 import { CinematicOperative } from "./cinematicOperative";
 import {
   loadParachuteProp,
@@ -17,11 +23,15 @@ import {
  *                president is always on the podium; every operative wears its equipped look.
  *   5.15 - 6.35  Jump: the whole lobby (player + 4 allies + 5 rivals) streams out of the open
  *                jump door of the plane exterior (plane_exterior.glb) in skyfall pose.
- *   6.35 - 8.05  Skyfall: ten operatives in two team clusters belly-to-earth.
+ *   6.35 - 8.05  Skyfall: ten operatives in two team clusters fall toward the real map below.
  *   8.05 - 10.35 Parachute: team-coloured canopies (prop_parachute.glb, red / blue panels and
- *                stripe rings) descend toward the landing zone.
- *  10.35 - 11.60 Touchdown: both squads land on the real spawn points of the map (rings, pads
- *                and spawn yaw all come from map.spawns); the live arena then takes over there.
+ *                stripe rings) descend onto the map's real spawn points.
+ *  10.35 - 11.60 Touchdown: both squads land on the real spawn points of the selected map
+ *                (rings, pads and spawn yaw all come from map.spawns); the live arena then
+ *                takes over there.
+ * The jump, skyfall, parachute and touchdown shots render the selected map's own arena under
+ * the same sky, light and fog as gameplay (Maple Heights town, Capitol Hill Plaza, Redacted
+ * Island), so the aerial view stays recognizable from free fall to touchdown.
  * The DOM overlay (FaceOff.tsx) draws the lines, timer, banners and Skip control on top.
  * The scene owns its clock so it stays smooth at 60 fps; FaceOff feeds paused/sync hints.
  */
@@ -70,26 +80,6 @@ function seeded(seed: number): () => number {
   };
 }
 
-function makeSkyTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement("canvas");
-  canvas.width = 32;
-  canvas.height = 512;
-  const ctx = canvas.getContext("2d");
-  if (ctx) {
-    const grad = ctx.createLinearGradient(0, 0, 0, 512);
-    grad.addColorStop(0, "#143f8c");
-    grad.addColorStop(0.3, "#2f6fc4");
-    grad.addColorStop(0.58, "#77b2e8");
-    grad.addColorStop(0.78, "#f3d6ab");
-    grad.addColorStop(1, "#d8b27c");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 32, 512);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
 function makeSuiteBackdrop(team: Team): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = 32;
@@ -126,103 +116,7 @@ function makeRadialTexture(inner: string, mid: string, size = 256): THREE.Canvas
   return tex;
 }
 
-function makeCloudFloorTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement("canvas");
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext("2d");
-  const rand = seeded(77);
-  if (ctx) {
-    const base = ctx.createLinearGradient(0, 0, 0, 512);
-    base.addColorStop(0, "#8ebde8");
-    base.addColorStop(1, "#5e9bd8");
-    ctx.fillStyle = base;
-    ctx.fillRect(0, 0, 512, 512);
-    for (let i = 0; i < 70; i++) {
-      const x = rand() * 512;
-      const y = rand() * 512;
-      const rx = 26 + rand() * 64;
-      const ry = rx * (0.32 + rand() * 0.22);
-      // Draw each puff plus its wrapped copies so the deck tiles without a seam when it repeats.
-      for (const ox of [-512, 0, 512]) {
-        for (const oy of [-512, 0, 512]) {
-          const px = x + ox;
-          const py = y + oy;
-          if (px + rx < 0 || px - rx > 512 || py + rx < 0 || py - rx > 512) continue;
-          const g = ctx.createRadialGradient(px, py, 2, px, py, rx);
-          g.addColorStop(0, "rgba(255, 250, 240, 0.85)");
-          g.addColorStop(0.55, "rgba(244, 249, 255, 0.42)");
-          g.addColorStop(1, "rgba(244, 249, 255, 0)");
-          ctx.save();
-          ctx.translate(px, py);
-          ctx.scale(1, ry / rx);
-          ctx.translate(-px, -py);
-          ctx.fillStyle = g;
-          ctx.beginPath();
-          ctx.arc(px, py, rx, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        }
-      }
-    }
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(2, 2);
-  return tex;
-}
-
-function makeGroundTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement("canvas");
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext("2d");
-  const rand = seeded(2026);
-  if (ctx) {
-    const base = ctx.createLinearGradient(0, 0, 512, 512);
-    base.addColorStop(0, "#6c8a55");
-    base.addColorStop(0.5, "#587649");
-    base.addColorStop(1, "#4a6a44");
-    ctx.fillStyle = base;
-    ctx.fillRect(0, 0, 512, 512);
-    // Mowed plaza stripes.
-    for (let x = 0; x < 512; x += 64) {
-      ctx.fillStyle = x % 128 === 0 ? "rgba(255,255,255,0.045)" : "rgba(0,0,0,0.045)";
-      ctx.fillRect(x, 0, 64, 512);
-    }
-    // Soft dirt patches and scattered highlights.
-    for (let i = 0; i < 120; i++) {
-      const x = rand() * 512;
-      const y = rand() * 512;
-      const r = 6 + rand() * 34;
-      ctx.fillStyle = rand() > 0.5 ? "rgba(40, 62, 34, 0.16)" : "rgba(196, 206, 142, 0.10)";
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    for (let i = 0; i < 500; i++) {
-      const x = rand() * 512;
-      const y = rand() * 512;
-      const l = 3 + rand() * 8;
-      ctx.strokeStyle = rand() > 0.5 ? "rgba(220, 232, 180, 0.16)" : "rgba(24, 42, 24, 0.18)";
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + (rand() - 0.5) * 4, y - l);
-      ctx.stroke();
-    }
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(10, 10);
-  return tex;
-}
-
-export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): IntroSceneHandle {
+export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map: GameMap): IntroSceneHandle {
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
@@ -240,6 +134,21 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
   const reduced =
     typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+  // The sky and landing shots use the selected map's own arena, sky, light and fog, so the
+  // aerial view is the real battlefield and gameplay takes over on the same picture.
+  const lighting: MapLighting =
+    map.id === "maple-heights" ? mapleLightingFor(resolveMapleLightingPreset()) : map.lighting;
+  const fogDensity = (QUALITY_SPEC[loadSettings().quality].fogDensity ?? 0) * (lighting.fogDensityScale ?? 1);
+  const mapBackdrop = new THREE.Color(lighting.background);
+  const mapFog = fogDensity > 0 ? new THREE.FogExp2(lighting.fogColor, fogDensity) : null;
+  const skyDome = buildSky(lighting.sky, lighting.sunDir);
+  skyDome.visible = false;
+  scene.add(skyDome);
+  const mapGroup = new THREE.Group();
+  mapGroup.name = "IntroMapArena";
+  mapGroup.visible = false;
+  scene.add(mapGroup);
+
   // ---------------------------------------------------------------- lights
   const hemi = new THREE.HemisphereLight(0xfff1dc, 0x2b2233, 1.2);
   scene.add(hemi);
@@ -254,7 +163,6 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
   scene.add(suiteLamp);
 
   // ---------------------------------------------------------------- backgrounds
-  const skyTex = makeSkyTexture();
   const suiteBackdrops: Record<Team, THREE.CanvasTexture> = {
     red: makeSuiteBackdrop("red"),
     blue: makeSuiteBackdrop("blue"),
@@ -389,32 +297,14 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
     })
     .catch((error) => console.warn("Intro: plane exterior failed to load.", error));
 
-  // Cloud floor far below the skyfall formation.
-  const cloudFloorTex = makeCloudFloorTexture();
-  const cloudFloor = new THREE.Mesh(
-    new THREE.PlaneGeometry(220, 220),
-    new THREE.MeshBasicMaterial({ map: cloudFloorTex, toneMapped: false, fog: false }),
-  );
-  cloudFloor.rotation.x = -Math.PI / 2;
-  cloudFloor.position.set(0, -17, -12);
-  skyGroup.add(cloudFloor);
-
-  // Ground landing zone: shared by the parachute descent and the touchdown shot.
+  // Landing markers (spawn rings, pads, dust) sit on the real map instead of a staging floor.
   const groundGroup = new THREE.Group();
   groundGroup.name = "IntroGround";
   skyGroup.add(groundGroup);
-  const groundTex = makeGroundTexture();
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(260, 260),
-    new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.96, metalness: 0 }),
-  );
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.y = 0;
-  groundGroup.add(ground);
 
   // Real spawn points of the map: the rings, pads and touchdown spots sit exactly here.
   const teamIds: readonly Team[] = ["red", "blue"];
-  const spawnOf = (team: Team) => cast.spawns[team];
+  const spawnOf = (team: Team) => map.spawns[team];
   const homeSpawn = spawnOf(cast.playerTeam);
   const rivalTeam: Team = cast.playerTeam === "red" ? "blue" : "red";
   const rivalSpawn = spawnOf(rivalTeam);
@@ -502,6 +392,12 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
   let presenterShown: OpEntry | null = null;
   let last = performance.now();
   let raf = 0;
+
+  // The map arena is assembled just after the first suite frame so the intro opens without a
+  // hitch; it then sits under the jump, skyfall, parachute and touchdown shots.
+  let arenaTextures: ArenaTextures | null = null;
+  let arenaOwned = false;
+  let arenaTimer = 0;
 
   const debug = {
     readyCount: 0,
@@ -600,9 +496,10 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
     }
     suiteGroup.visible = next === "suite";
     skyGroup.visible = next !== "suite";
+    skyDome.visible = next !== "suite";
+    mapGroup.visible = next !== "suite";
     plane.visible = next === "jump";
-    groundGroup.visible = next === "parachute" || next === "land";
-    cloudFloor.visible = next === "skyfall";
+    groundGroup.visible = next !== "suite";
     streaks.visible = next === "skyfall" || next === "parachute";
     speakerGlow.visible = next === "suite";
     for (const sprite of dustSprites) sprite.visible = false;
@@ -633,6 +530,7 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
     if (phase === "suite") {
       scene.background = suiteBackdrops[cast.playerTeam];
       scene.fog = null;
+      renderer.toneMappingExposure = 1.08;
       hemi.color.set(0xfff1dc);
       hemi.groundColor.set(0x2b2233);
       hemi.intensity = 1.25;
@@ -672,16 +570,19 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
       return;
     }
 
-    // ---------- sky phases
-    scene.background = skyTex;
-    scene.fog = new THREE.Fog(0xbfd8ee, 60, 220);
-    hemi.color.set(0xe4f1ff);
-    hemi.groundColor.set(0x7a8a6a);
-    hemi.intensity = 1.35;
-    sun.color.set(0xffffff);
-    sun.intensity = 2.55;
-    sun.position.set(8, 16, 9);
-    fill.intensity = 0.35;
+    // ---------- sky phases: the selected map's own light, sky and fog
+    scene.background = mapBackdrop;
+    scene.fog = mapFog;
+    renderer.toneMappingExposure = lighting.exposure ?? 1.0;
+    hemi.color.set(lighting.hemiSky);
+    hemi.groundColor.set(lighting.hemiGround);
+    hemi.intensity = lighting.hemiIntensity;
+    sun.color.set(lighting.sunColor);
+    sun.intensity = lighting.sunIntensity;
+    sun.position.set(lighting.sunLightPos[0], lighting.sunLightPos[1], lighting.sunLightPos[2]);
+    fill.color.set(lighting.rimColor);
+    fill.intensity = lighting.rimIntensity;
+    fill.position.set(lighting.rimPos[0], lighting.rimPos[1], lighting.rimPos[2]);
     suiteLamp.intensity = 0;
 
     if (phase === "jump") {
@@ -691,10 +592,10 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
       const bob = Math.sin(jt * 9) * 0.08;
       plane.position.set(0, 30 + bob, planeZ);
       plane.rotation.set(Math.sin(jt * 2.2) * 0.012, 0, -0.035);
-      // Camera rides behind the tail on the jump-door side.
-      camera.position.set(-6.6 + jt * 0.6, 33.5 + jt * 0.2, planeZ + 13.8 - jt * 2.2);
-      camera.lookAt(-1.2, 31.25, planeZ + 3.2);
-      camera.fov = 44;
+      // Camera rides behind and above the tail on the jump-door side, with the map below.
+      camera.position.set(-6.6 + jt * 0.6, 37.5 + jt * 0.2, planeZ + 18.5 - jt * 2.2);
+      camera.lookAt(-1.2, 30.6, planeZ + 3.2);
+      camera.fov = 46;
       camera.updateProjectionMatrix();
       entries.forEach((entry, index) => {
         const op = entry.op;
@@ -724,18 +625,20 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
     if (phase === "skyfall") {
       const st = t - FEEL.intro.skyfallStart;
       const k = Math.min(1, Math.max(0, st / (FEEL.intro.parachuteStart - FEEL.intro.skyfallStart)));
-      // Cloud deck drifts up toward the lens: reads as falling.
-      cloudFloor.position.y = -18 + k * 6.5;
-      cloudFloorTex.offset.set(0, k * 0.16);
       for (const s of streakData) {
         s.mesh.position.set(s.x, s.y + 0.6, (((s.z + t * s.speed) % 22) + 22) % 22 - 10);
       }
-      // Wide shot: both squads fall in two clusters directly over their real spawn points.
+      // Aerial shot: both squads fall in two clusters over their real spawn points while the
+      // selected map (streets, houses, steps, pool, vault) fills the view below.
       const bobT = reduced ? 0 : st;
-      const skyBack = spawnGap * 0.58 + 4;
-      camera.position.set(midSpawnX + Math.sin(bobT * 0.9) * 0.9, 2.9 + Math.cos(bobT * 1.3) * 0.12, midSpawnZ + skyBack - k * 1.6);
-      camera.lookAt(midSpawnX, 0.8, midSpawnZ - 1.5);
-      camera.fov = wideFov(56 - k * 2, camera.aspect);
+      const fallY = SKY.skyfallStartY + (SKY.skyfallEndY - SKY.skyfallStartY) * k;
+      camera.position.set(
+        midSpawnX + Math.sin(bobT * 0.9) * 0.9,
+        26 + Math.cos(bobT * 1.3) * 0.12 - k * 1.2,
+        midSpawnZ + spawnGap * 0.55 + 11 - k * 1.8,
+      );
+      camera.lookAt(midSpawnX, 9.5, midSpawnZ - 6);
+      camera.fov = wideFov(58 - k * 2, camera.aspect);
       camera.updateProjectionMatrix();
       entries.forEach((entry, index) => {
         const op = entry.op;
@@ -746,7 +649,7 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
         const x = spawn.x + ox * 1.35;
         const z = spawn.z + oz * 1.5;
         const wobble = Math.sin(st * 2.1 + index * 1.3) * 0.06;
-        op.root.position.set(x + (reduced ? 0 : wobble), 0.55 + oz * 0.16 + (reduced ? 0 : Math.cos(st * 1.8 + index) * 0.05), z);
+        op.root.position.set(x + (reduced ? 0 : wobble), fallY + oz * 0.16 + (reduced ? 0 : Math.cos(st * 1.8 + index) * 0.05), z);
         op.root.rotation.set(0.04, side * 0.16 + entry.teamSlot * 0.05, side * -0.24 + (reduced ? 0 : Math.sin(st * 1.7 + index) * 0.05));
         op.root.visible = true;
         op.update(dt);
@@ -760,18 +663,20 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
       const k = Math.min(1, Math.max(0, pt / span));
       const descent = k * k * (3 - 2 * k);
       const baseY = SKY.chuteStartY + (SKY.chuteEndY - SKY.chuteStartY) * descent;
-      groundGroup.visible = true;
-      cloudFloor.visible = false;
       for (const s of streakData) {
         s.mesh.position.set(s.x, s.y + 0.6, (((s.z + t * s.speed * 0.55) % 22) + 22) % 22 - 10);
       }
-      // Wide camera above and behind the canopies: both squads descend onto their real spawn points.
+      // Camera above and behind the canopies: both squads glide down onto their real spawn
+      // points while the map's landmarks stay in view beneath the teams.
       streakMat.opacity = 0.16;
-      const chuteBack = spawnGap * 0.61 + 6.5;
       const camX = midSpawnX + (reduced ? 0 : Math.sin(pt * 0.75) * 1.4) + 0.4;
-      camera.position.set(camX, baseY + 4.2, midSpawnZ + chuteBack - k * 1.6);
-      camera.lookAt(midSpawnX, baseY + 1.15, midSpawnZ - 1.0);
-      camera.fov = wideFov(52, camera.aspect);
+      camera.position.set(
+        camX,
+        baseY + 9 + k * 5.5,
+        midSpawnZ + spawnGap * 0.55 + 15 - k * 2.0,
+      );
+      camera.lookAt(midSpawnX, baseY * 0.35 + 8.3, midSpawnZ - 6);
+      camera.fov = wideFov(62, camera.aspect);
       camera.updateProjectionMatrix();
       entries.forEach((entry, index) => {
         const op = entry.op;
@@ -801,12 +706,14 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
     const lt = t - FEEL.intro.landStart;
     const lk = Math.min(1, Math.max(0, lt / (FEEL.intro.seconds - FEEL.intro.landStart)));
     const le = 1 - Math.pow(1 - lk, 3);
-    // Wide touchdown: both rings sit on the real spawn points with the title card between them.
-    const landBack = spawnGap * 0.58 + 6.5;
-    const landCamY = 8.5 + spawnGap * 0.02;
-    camera.position.set(midSpawnX + 1.4 - le * 1.0, landCamY - le * 1.5, midSpawnZ + landBack - le * 2.2);
-    camera.lookAt(midSpawnX, 1.2, midSpawnZ - 2.2);
-    camera.fov = wideFov(54 - le * 1, camera.aspect);
+    // Touchdown: both squads land on their real spawn points on the live map below the title.
+    camera.position.set(
+      midSpawnX + 1.4 - le * 1.0,
+      24 - le * 2.0,
+      midSpawnZ + spawnGap * 0.55 + 14 - le * 3.0,
+    );
+    camera.lookAt(midSpawnX, 8.5 - le * 0.8, midSpawnZ - 6);
+    camera.fov = wideFov(64 - le * 1.5, camera.aspect);
     camera.updateProjectionMatrix();
     entries.forEach((entry, index) => {
       const op = entry.op;
@@ -875,9 +782,23 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
   resizeObserver?.observe(canvas);
   resize();
 
+  const loadArena = (): void => {
+    arenaTimer = 0;
+    if (disposed) return;
+    if (map.world.kind === "gltf") {
+      // The clone shares geometry and materials with the live arena, so the intro does not own them.
+      mapGroup.add(map.world.scene.clone(true));
+      return;
+    }
+    arenaTextures = createArenaTextures();
+    arenaOwned = true;
+    mapGroup.add(buildMapleArenaVisual(arenaTextures).group);
+  };
+
   enterPhase("suite");
   update(0);
   render();
+  arenaTimer = window.setTimeout(loadArena, 0);
   raf = requestAnimationFrame(frame);
 
   return {
@@ -905,14 +826,14 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
         scene.remove(op.root);
         op.dispose();
       }
+      if (arenaTimer) window.clearTimeout(arenaTimer);
       scene.remove(suiteGroup);
       scene.remove(skyGroup);
-      skyTex.dispose();
+      scene.remove(skyDome);
+      scene.remove(mapGroup);
       suiteBackdrops.red.dispose();
       suiteBackdrops.blue.dispose();
       speakerGlowTex.dispose();
-      cloudFloorTex.dispose();
-      groundTex.dispose();
       dustTex.dispose();
       streakGeo.dispose();
       streakMat.dispose();
@@ -933,6 +854,25 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
         if (Array.isArray(mesh.material)) mesh.material.forEach((m) => m.dispose());
         else mesh.material?.dispose();
       });
+      skyDome.traverse((obj) => {
+        const node = obj as THREE.Mesh;
+        node.geometry?.dispose();
+        const mat = node.material;
+        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+        else mat?.dispose();
+      });
+      // The cloned GLB arena borrows geometry and materials from the live arena; only the
+      // Maple Heights visual owns its geometry, materials and textures.
+      if (arenaOwned) {
+        mapGroup.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (!mesh.isMesh) return;
+          mesh.geometry?.dispose();
+          if (Array.isArray(mesh.material)) mesh.material.forEach((m) => m.dispose());
+          else mesh.material?.dispose();
+        });
+      }
+      arenaTextures?.dispose();
       renderer.dispose();
     },
   };

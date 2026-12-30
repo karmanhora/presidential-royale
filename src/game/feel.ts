@@ -73,10 +73,12 @@ export const FEEL = {
       punchIn: 0.2,
       shake: 0.012,
     },
-    /** Skyfall and parachute staging values (metres). */
+    /** Skyfall and parachute staging heights above the selected map (metres). */
     sky: {
       jumpSequence: 0.075,
-      chuteStartY: 8.2,
+      skyfallStartY: 24,
+      skyfallEndY: 14,
+      chuteStartY: 14,
       chuteEndY: 0.4,
     },
   },

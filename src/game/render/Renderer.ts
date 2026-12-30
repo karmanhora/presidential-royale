@@ -12,7 +12,7 @@ import { getProfile } from "../../state/profile";
 import { levelFromXp } from "../../data/economy";
 import { eyeY } from "../aim";
 import { clampRenderCamera } from "../camera";
-import type { GameMap, MapPickupKind, MapSky } from "../maps/types";
+import type { GameMap, MapPickupKind } from "../maps/types";
 import type { DistrictZone } from "../map";
 import { clamp, lerp } from "../math";
 import { specialForPolitician, type SpecialKind } from "../specials";
@@ -34,8 +34,9 @@ import { BOBBLEHEAD_POLITICIAN_ID, isBobbleheadTestActive } from "./bobbleheadGr
 import { RIFLE } from "../weapons";
 import { ArsenalWorldFx } from "./arsenalFx";
 import { loadBannerProp } from "./cinematicAssets";
-import { buildArenaGeometries } from "./buildArena";
-import { createArenaTextures, type ArenaTextureKey, type ArenaTextures } from "./arenaTextures";
+import { buildMapleArenaVisual } from "./mapleArenaVisual";
+import { createArenaTextures, type ArenaTextures } from "./arenaTextures";
+import { buildSky } from "./sky";
 import { MemeWorldFx } from "./memeFx";
 import { OperativeRig, type CharacterDebugStats } from "./operative";
 import { preloadWeaponModels, setWeaponEnvironment } from "./weaponModels";
@@ -491,123 +492,6 @@ function makeSignTexture(text: string, style: SignStyle): THREE.CanvasTexture {
     ctx.textBaseline = "middle";
     ctx.fillText(text, 320, 76);
   });
-}
-
-function buildSky(sky: MapSky, sunDir: readonly [number, number, number]): THREE.Group {
-  const group = new THREE.Group();
-  const geometry = new THREE.SphereGeometry(260, 32, 16);
-  const position = geometry.getAttribute("position");
-  const colors = new Float32Array(position.count * 3);
-  const horizon = new THREE.Color(sky.horizon);
-  const rose = new THREE.Color(sky.rose);
-  const top = new THREE.Color(sky.top);
-  const below = new THREE.Color(sky.below);
-  const sunTint = new THREE.Color(sky.sunTint);
-  const tmp = new THREE.Color();
-  const skyLift = sky.skyLift;
-  const sdx = sunDir[0];
-  const sdy = sunDir[1];
-  const sdz = sunDir[2];
-  for (let i = 0; i < position.count; i++) {
-    const x = position.getX(i) / 260;
-    const y = position.getY(i) / 260;
-    const z = position.getZ(i) / 260;
-    if (y < 0) {
-      tmp.copy(horizon).lerp(below, clamp(-y * 2.4, 0, 1));
-    } else if (y < 0.26) {
-      tmp.copy(horizon).lerp(rose, y / 0.26);
-    } else {
-      const t = clamp((y - 0.26) / 0.62, 0, 1);
-      tmp.copy(rose).lerp(top, Math.pow(t, 0.8));
-    }
-    // Warm glow around the low sun and a brighter band along the horizon beneath it.
-    const towardSun = Math.max(0, x * sdx + y * sdy + z * sdz);
-    const horizonBand = Math.exp(-Math.abs(y - 0.04) * 9) * Math.max(0, x * sdx + z * sdz) * 0.2;
-    const glowAmt = clamp(Math.pow(towardSun, 8) * 0.34 + Math.pow(towardSun, 40) * 0.44 + horizonBand, 0, 0.72);
-    tmp.lerp(sunTint, glowAmt);
-    colors[i * 3] = tmp.r * skyLift;
-    colors[i * 3 + 1] = tmp.g * skyLift;
-    colors[i * 3 + 2] = tmp.b * skyLift;
-  }
-  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  geometry.deleteAttribute("uv");
-  const material = new THREE.MeshBasicMaterial({
-    vertexColors: true,
-    side: THREE.BackSide,
-    depthWrite: false,
-    fog: false,
-  });
-  const mesh = new THREE.Mesh(geometry, material);
-  mesh.renderOrder = -10;
-  mesh.frustumCulled = false;
-  group.add(mesh);
-
-  // Early stars in the upper dome, fading out toward the bright horizon.
-  const STAR_COUNT = sky.stars;
-  const starPos = new Float32Array(STAR_COUNT * 3);
-  const starCol = new Float32Array(STAR_COUNT * 3);
-  let starSeed = 4242;
-  const srand = (): number => {
-    starSeed = (starSeed * 1664525 + 1013904223) >>> 0;
-    return starSeed / 4294967296;
-  };
-  for (let i = 0; i < STAR_COUNT; i++) {
-    const az = srand() * Math.PI * 2;
-    const sy = 0.2 + Math.pow(srand(), 0.7) * 0.78;
-    const ring = Math.sqrt(Math.max(0.01, 1 - sy * sy));
-    starPos[i * 3] = Math.cos(az) * ring * 236;
-    starPos[i * 3 + 1] = sy * 236;
-    starPos[i * 3 + 2] = Math.sin(az) * ring * 236;
-    const warm = srand();
-    const fade = Math.min(1, Math.max(0, (sy - 0.18) / 0.42));
-    const b = (0.35 + Math.pow(srand(), 1.6) * 1.15) * fade;
-    starCol[i * 3] = b * (0.9 + warm * 0.3);
-    starCol[i * 3 + 1] = b * 0.95;
-    starCol[i * 3 + 2] = b * (1.15 - warm * 0.2);
-  }
-  const starGeo = new THREE.BufferGeometry();
-  starGeo.setAttribute("position", new THREE.BufferAttribute(starPos, 3));
-  starGeo.setAttribute("color", new THREE.BufferAttribute(starCol, 3));
-  const stars = new THREE.Points(
-    starGeo,
-    new THREE.PointsMaterial({
-      size: 1.8,
-      sizeAttenuation: false,
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.92,
-      depthWrite: false,
-      fog: false,
-      toneMapped: false,
-      blending: THREE.AdditiveBlending,
-    }),
-  );
-  stars.renderOrder = -9;
-  stars.frustumCulled = false;
-  group.add(stars);
-
-  // Sun disc and soft halo, far outside the playable space. Colours exceed 1.0 so
-  // the half-res bloom pass catches the disc while ACES rolls the core off to warm white.
-  const discPos = new THREE.Vector3(sdx, sdy, sdz).multiplyScalar(246);
-  const disc = new THREE.Mesh(
-    new THREE.CircleGeometry(7.5, 28),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(3.6, 2.5, 1.45), transparent: true, opacity: 0.96, depthWrite: false, fog: false, toneMapped: false, side: THREE.DoubleSide }),
-  );
-  disc.position.copy(discPos);
-  disc.lookAt(0, 0, 0);
-  disc.renderOrder = -9;
-  disc.frustumCulled = false;
-  group.add(disc);
-  const halo = new THREE.Mesh(
-    new THREE.CircleGeometry(25, 28),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(2.5, 1.15, 0.62), transparent: true, opacity: 0.26, depthWrite: false, fog: false, toneMapped: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }),
-  );
-  halo.position.copy(new THREE.Vector3(sdx, sdy, sdz).multiplyScalar(244));
-  halo.lookAt(0, 0, 0);
-  halo.renderOrder = -9;
-  halo.frustumCulled = false;
-  group.add(halo);
-  return group;
 }
 
 /* ------------------------------ Run 2.8: pickups, flags, trails, KO effects ------------------------------ */
@@ -1209,192 +1093,12 @@ export class Renderer {
     this.capitolSpinners.push(...spinners);
   }
 
-  /** Maple Heights static arena (opaque, gloss, textured, signs, decals, pools, cones, glow, TV, mist, rings, labels). */
+  /** Maple Heights static arena (shared builder with the match intro) plus signs and zone labels. */
   private addMapleArena(): void {
-    const arena = buildArenaGeometries();
-    const arenaMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 });
-    const arenaMesh = new THREE.Mesh(arena.opaque, arenaMaterial);
-    arenaMesh.castShadow = true;
-    arenaMesh.receiveShadow = true;
-    arenaMesh.matrixAutoUpdate = false;
-    this.scene.add(arenaMesh);
-
-    // Glossy vehicle paint, chrome bumpers and car glass.
-    if (arena.gloss) {
-      const glossMesh = new THREE.Mesh(
-        arena.gloss,
-        new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.22, metalness: 0.18 }),
-      );
-      glossMesh.castShadow = true;
-      glossMesh.receiveShadow = true;
-      glossMesh.matrixAutoUpdate = false;
-      this.scene.add(glossMesh);
-    }
-
-    // Textured, vertex-tinted buckets: PBR with canvas colour, normal and roughness maps.
-    for (const key of Object.keys(arena.textured) as ArenaTextureKey[]) {
-      const geometry = arena.textured[key];
-      if (!geometry) continue;
-      const ns = this.arenaTextures.normalScale[key];
-      const mesh = new THREE.Mesh(
-        geometry,
-        new THREE.MeshStandardMaterial({
-          map: this.arenaTextures.tiles[key],
-          normalMap: this.arenaTextures.normal[key],
-          normalScale: new THREE.Vector2(ns, ns),
-          roughnessMap: this.arenaTextures.rough[key],
-          roughness: 1,
-          metalness: 0,
-          vertexColors: true,
-        }),
-      );
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      mesh.matrixAutoUpdate = false;
-      this.scene.add(mesh);
-    }
-
-    // Printed signs (yard signs, ballot boxes, bus and van liveries, roof access).
-    if (arena.signs) {
-      const signMesh = new THREE.Mesh(
-        arena.signs,
-        new THREE.MeshBasicMaterial({ map: this.arenaTextures.signAtlas, toneMapped: false }),
-      );
-      signMesh.matrixAutoUpdate = false;
-      this.scene.add(signMesh);
-    }
-
-    // Soft contact shadows under vehicles and large props.
-    if (arena.decals) {
-      const decalMesh = new THREE.Mesh(
-        arena.decals,
-        new THREE.MeshBasicMaterial({
-          map: this.arenaTextures.contactShadow,
-          color: 0x160f1c,
-          transparent: true,
-          opacity: 0.62,
-          depthWrite: false,
-          fog: false,
-          toneMapped: false,
-          polygonOffset: true,
-          polygonOffsetFactor: -2,
-          polygonOffsetUnits: -2,
-        }),
-      );
-      decalMesh.matrixAutoUpdate = false;
-      decalMesh.renderOrder = 1;
-      this.scene.add(decalMesh);
-    }
-
-    // Warm light pools on the ground beneath street lamps.
-    if (arena.pools) {
-      const poolMesh = new THREE.Mesh(
-        arena.pools,
-        new THREE.MeshBasicMaterial({
-          map: this.arenaTextures.lightPool,
-          color: new THREE.Color().setRGB(1.35, 0.85, 0.5),
-          transparent: true,
-          opacity: 0.3,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-          fog: false,
-          toneMapped: false,
-          polygonOffset: true,
-          polygonOffsetFactor: -2,
-          polygonOffsetUnits: -2,
-        }),
-      );
-      poolMesh.matrixAutoUpdate = false;
-      poolMesh.renderOrder = 1;
-      this.scene.add(poolMesh);
-    }
-
-    // Translucent light cones under street lamps (one additive draw call).
-    if (arena.cones) {
-      const coneMesh = new THREE.Mesh(
-        arena.cones,
-        new THREE.MeshBasicMaterial({
-          vertexColors: true,
-          transparent: true,
-          opacity: 0.075,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-          side: THREE.DoubleSide,
-          fog: false,
-          toneMapped: false,
-        }),
-      );
-      coneMesh.matrixAutoUpdate = false;
-      coneMesh.renderOrder = 2;
-      this.scene.add(coneMesh);
-    }
-
-    // Lit windows, lamp heads, lanterns: warm HDR values so ACES rolls them off and
-    // the bloom threshold picks them up without lighting up walls.
-    const glowMesh = new THREE.Mesh(
-      arena.glow,
-      new THREE.MeshBasicMaterial({
-        vertexColors: true,
-        fog: false,
-        toneMapped: false,
-        color: new THREE.Color().setRGB(1.42, 1.27, 1.1),
-      }),
-    );
-    glowMesh.matrixAutoUpdate = false;
-    this.scene.add(glowMesh);
-
-    // Flickering blue TV windows (animated colour in render()).
-    this.tvMaterial = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, toneMapped: false });
-    if (arena.tv) {
-      const tvMesh = new THREE.Mesh(arena.tv, this.tvMaterial);
-      tvMesh.matrixAutoUpdate = false;
-      this.scene.add(tvMesh);
-    }
-
-    // Street-level mist sheets (High preset): additive, cheap, one draw call.
-    if (arena.mists) {
-      const mistMesh = new THREE.Mesh(
-        arena.mists,
-        new THREE.MeshBasicMaterial({
-          map: this.arenaTextures.mist,
-          color: 0xb78ac6,
-          transparent: true,
-          opacity: 0.17,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-          fog: false,
-          toneMapped: false,
-        }),
-      );
-      mistMesh.matrixAutoUpdate = false;
-      mistMesh.renderOrder = 2;
-      mistMesh.visible = false;
-      this.mistMesh = mistMesh;
-      this.scene.add(mistMesh);
-    } else {
-      this.mistMesh = null;
-    }
-
-    // District capture rings: pushed over the bloom threshold so zones glow.
-    const ringsMesh = new THREE.Mesh(
-      arena.rings,
-      new THREE.MeshBasicMaterial({
-        vertexColors: true,
-        transparent: true,
-        opacity: 0.92,
-        depthWrite: false,
-        fog: false,
-        toneMapped: false,
-        color: new THREE.Color().setRGB(1.85, 1.85, 1.85),
-        polygonOffset: true,
-        polygonOffsetFactor: -3,
-        polygonOffsetUnits: -3,
-      }),
-    );
-    ringsMesh.matrixAutoUpdate = false;
-    ringsMesh.renderOrder = 3;
-    this.scene.add(ringsMesh);
-
+    const visual = buildMapleArenaVisual(this.arenaTextures);
+    this.scene.add(visual.group);
+    this.tvMaterial = visual.tvMaterial;
+    this.mistMesh = visual.mistMesh;
     this.addSigns();
     this.addZoneLabels();
   }
