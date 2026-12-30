@@ -47,7 +47,7 @@ import { OPINION, SPECIAL_TUNING, specialForPolitician, type SpecialDef } from "
 import { CTF, PICKUPS, botNeedsPickup, type PickupKind } from "./pickups";
 import { relocatePickup, rollPickupSpawns } from "./pickupSpawns";
 import type { PickupToastKind } from "./types";
-import { resolveCameraCollision, shoulderOffset } from "./camera";
+import { cameraPivot, resolveCameraCollision } from "./camera";
 import type {
   BotState,
   CameraPose,
@@ -130,7 +130,6 @@ const BOT_REACT_LINES = ["Noted.", "Bold move.", "I'll allow it.", "Cute routine
 // Camera collision lives in camera.ts (shared with the renderer): a 0.24 m sphere sweep from
 // the shoulder pivot and from the operative's body edges against map.cameraBlockers. Player
 // movement and weapon rays use sim.map.solids only.
-const BODY_RADIUS = 0.42; // radius kept around the operative so the camera stays outside it
 
 export const EMPTY_INPUT: SimulationInput = {
   moveX: 0,
@@ -984,18 +983,14 @@ function updateCamera(sim: SimulationState, dt: number, snap: boolean): void {
   const sinPitch = Math.sin(p.pitch);
   const fx = -Math.sin(p.yaw);
   const fz = -Math.cos(p.yaw);
-  const rx = Math.cos(p.yaw);
-  const rz = -Math.sin(p.yaw);
   const dirX = fx * cosPitch;
   const dirY = sinPitch;
   const dirZ = fz * cosPitch;
 
-  // Over-the-shoulder framing: the operative covers about 18-19% of screen height
+  // Over-the-shoulder framing (pivot, shoulder fallback and body-clearance floor from
+  // camera.ts, shared with the renderer): the operative covers about 18-19% of screen height
   // at 16:9 while idle or aiming, and sits left of the crosshair, so targets stay clear.
-  const eye = 1.56 - 0.5 * p.crouchBlend;
-  const pivotY = p.y + eye + 0.08;
-  const desiredShoulder = p.aiming ? 0.82 : p.sprinting ? 1.08 : 1.0;
-  const shoulder = shoulderOffset(sim.map, p.x, pivotY, p.z, rx, rz, desiredShoulder);
+  const { pivotX, pivotY, pivotZ, minDist } = cameraPivot(sim.map, p.x, p.y, p.z, p.yaw, p.crouchBlend, p.aiming, p.sprinting);
   // Keep the operative at 15-20% of screen height across the FOV slider. Aiming zooms
   // in, so its constant is smaller; sprint, crouch and slide have their own constants
   // (blended by crouchBlend) so every posture stays in the band.
@@ -1005,14 +1000,6 @@ function updateCamera(sim: SimulationState, dt: number, snap: boolean): void {
   const standDist = p.aiming ? 5.1 : p.sprinting ? 4.95 : 5.24;
   const heightDist = lerp(standDist, p.sliding ? 5.3 : 4.75, p.crouchBlend);
   const rawDist = heightDist / Math.tan(p.aiming ? halfAim : halfBase);
-  const pivotX = p.x + rx * shoulder;
-  const pivotZ = p.z + rz * shoulder;
-
-  // Floor keeps the camera outside a 0.42 m body radius around the player. A shoulder
-  // offset of 0.42 m or more clears the body, so the camera may then collapse onto the
-  // pivot instead of stopping inside a blocker right behind it.
-  const minDist =
-    shoulder >= BODY_RADIUS ? 0.05 : Math.sqrt(BODY_RADIUS * BODY_RADIUS - shoulder * shoulder);
   // Run 2.8: a 0.24 m camera sphere sweeps from the pivot and from the operative's body
   // edges (shared solver, camera.ts). The camera pulls in on the same step a blocker cuts it
   // and eases back out, so running or sliding into a wall can never leave the lens behind it.

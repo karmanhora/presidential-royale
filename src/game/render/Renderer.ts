@@ -11,7 +11,7 @@ import { QUALITY_SPEC, type Quality } from "../../state/settings";
 import { getProfile } from "../../state/profile";
 import { levelFromXp } from "../../data/economy";
 import { eyeY } from "../aim";
-import { clampRenderCamera } from "../camera";
+import { BODY_RADIUS, clampRenderCamera } from "../camera";
 import type { GameMap, MapLighting, MapPickupKind } from "../maps/types";
 import type { DistrictZone } from "../map";
 import { clamp, lerp } from "../math";
@@ -2419,9 +2419,13 @@ export class Renderer {
     // Fade the own operative out over the second half of the dolly (no midpoint pop) and hide
     // it once the camera is at the eye. The contact-shadow disc stays in the arena.
     // While a first-person emote is live the body stays visible for the whole clip.
+    // Run 2.15: a wall on the shoulder side plus a wall behind the pivot can leave the clamped
+    // third-person lens inside the operative's body; hide the body then (as in first person)
+    // so the screen is not filled by the suit. The fade still belongs to the first-person dolly.
+    const nearBody = fpEase <= 0.01 && Math.hypot(cx - px, cz - pz) < BODY_RADIUS + 0.2;
     const fpFade = fpEase <= 0 ? 1 : clamp((0.88 - fpEase) / 0.36, 0, 1);
     this.operative.setFade(Math.round(fpFade * 100) / 100);
-    const hideBody = fpEase > 0.88 && !(emoteOn && this.firstPerson);
+    const hideBody = (fpEase > 0.88 || nearBody) && !(emoteOn && this.firstPerson);
     if (hideBody !== this.bodyHidden) {
       this.bodyHidden = hideBody;
       this.operative.setHidden(hideBody);

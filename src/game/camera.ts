@@ -107,9 +107,10 @@ export function resolveCameraCollision(
   }
 
   // The minDist floor keeps the camera off the operative's body, but it must never push the
-  // camera into a blocker that the sweep already found closer than minDist (a pivot squeezed
+  // camera into a blocker the sweep already found closer than minDist (a pivot squeezed
   // against a wall): in that case stay with the pulled-in hit distance.
-  allowed = blocker !== null && allowed < minDist ? Math.max(0.02, allowed) : Math.max(minDist, allowed);
+  const keepOffBody = (v: number): number => (blocker !== null && v < minDist ? Math.max(0.02, v) : Math.max(minDist, v));
+  allowed = keepOffBody(allowed);
 
   // Sight lines from the operative's centre and both body edges to the candidate camera.
   // Right vector in the XZ plane from the view direction.
@@ -151,9 +152,8 @@ export function resolveCameraCollision(
   }
 
   // A blocker closer than minDist (a pivot squeezed against a wall) already pulled `allowed`
-  // down to the hit distance; raising it back to minDist here pushed the lens into the wall.
-  const capped = Math.min(rawDist, allowed);
-  const dist = blocker !== null && allowed < minDist ? Math.max(0.02, capped) : Math.max(minDist, capped);
+  // down to the hit distance; the sight-line loop must not raise it back to minDist.
+  const dist = Math.min(rawDist, keepOffBody(allowed));
   return { dist, clipped: dist < rawDist - 0.01, blocker };
 }
 
@@ -225,6 +225,41 @@ export function cameraPivotBlocked(map: GameMap, x: number, y: number, z: number
   return false;
 }
 
+export interface CameraPivot {
+  pivotX: number;
+  pivotY: number;
+  pivotZ: number;
+  shoulder: number;
+  minDist: number;
+}
+
+/**
+ * Shoulder pivot and body-clearance floor, shared by the simulation camera (`updateCamera`) and
+ * the renderer's frame clamp so both orbit the same point. The pivot sits 0.08 m above eye
+ * height (1.56 m standing, 1.06 m crouched/sliding), offset by the widest clear shoulder
+ * (aiming 0.82 m, sprinting 1.08 m, idle 1.0 m). minDist keeps the camera outside a
+ * BODY_RADIUS sphere around the operative unless the shoulder alone already clears it.
+ */
+export function cameraPivot(
+  map: GameMap,
+  x: number,
+  y: number,
+  z: number,
+  yaw: number,
+  crouchBlend: number,
+  aiming: boolean,
+  sprinting: boolean,
+): CameraPivot {
+  const eye = 1.56 - 0.5 * crouchBlend;
+  const pivotY = y + eye + 0.08;
+  const rx = Math.cos(yaw);
+  const rz = -Math.sin(yaw);
+  const desired = aiming ? 0.82 : sprinting ? 1.08 : 1.0;
+  const shoulder = shoulderOffset(map, x, pivotY, z, rx, rz, desired);
+  const minDist = shoulder >= BODY_RADIUS ? 0.05 : Math.sqrt(BODY_RADIUS * BODY_RADIUS - shoulder * shoulder);
+  return { pivotX: x + rx * shoulder, pivotY, pivotZ: z + rz * shoulder, shoulder, minDist };
+}
+
 /**
  * Renderer-side wall-clip guard: clamps one frame's third-person camera candidate (after
  * interpolation, the first-person dolly mix, the emote pull-back and the opening push-in) with
@@ -244,14 +279,7 @@ export function clampRenderCamera(
   candY: number,
   candZ: number,
 ): { x: number; y: number; z: number; dist: number; clipped: boolean } {
-  const eye = 1.56 - 0.5 * crouchBlend;
-  const pivotY = py + eye + 0.08;
-  const rx = Math.cos(yaw);
-  const rz = -Math.sin(yaw);
-  const desired = aiming ? 0.82 : sprinting ? 1.08 : 1.0;
-  const shoulder = shoulderOffset(map, px, pivotY, pz, rx, rz, desired);
-  const pivotX = px + rx * shoulder;
-  const pivotZ = pz + rz * shoulder;
+  const { pivotX, pivotY, pivotZ, minDist } = cameraPivot(map, px, py, pz, yaw, crouchBlend, aiming, sprinting);
   const vx = candX - pivotX;
   const vy = candY - pivotY;
   const vz = candZ - pivotZ;
@@ -261,7 +289,6 @@ export function clampRenderCamera(
   const dirX = -vx / rawDist;
   const dirY = -vy / rawDist;
   const dirZ = -vz / rawDist;
-  const minDist = shoulder >= BODY_RADIUS ? 0.05 : Math.sqrt(BODY_RADIUS * BODY_RADIUS - shoulder * shoulder);
   const hit = resolveCameraCollision(map, pivotX, pivotY, pivotZ, dirX, dirY, dirZ, rawDist, minDist, px, pz, py);
   if (!hit.clipped) return { x: candX, y: candY, z: candZ, dist: rawDist, clipped: false };
   const d = Math.min(rawDist, hit.dist);
