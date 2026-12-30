@@ -88,10 +88,10 @@ export const SHIELD_REGEN_DELAY = 5;
 export const SHIELD_REGEN_RATE = 20;
 /** Health at or below which the low-health heartbeat and pulse warn the player. */
 export const LOW_HEALTH = 35;
-/** Head hitbox on a bot target: radius and feet-relative band above the body cylinder, tuned in feel.ts to the Run 2.13 1.5x head. */
-export const BOT_HEAD_RADIUS = FEEL.character.headHitbox.radius;
-export const BOT_HEAD_BOTTOM = FEEL.character.headHitbox.bottom;
-export const BOT_HEAD_TOP = FEEL.character.headHitbox.top;
+/** Head hitbox on a bot target: radius and feet-relative band above the body cylinder. */
+export const BOT_HEAD_RADIUS = 0.27;
+export const BOT_HEAD_BOTTOM = 1.5;
+export const BOT_HEAD_TOP = 1.85;
 /** Marksman headshots are an instant knockout: 200 damage = full 100 shield + 100 health. */
 export const MARKSMAN_HEADSHOT_DAMAGE = 200;
 const GRAVITY = -19.5;

@@ -1779,6 +1779,8 @@ export class Renderer {
       jewel.position.set(Math.cos(ja) * 0.28, 0.085, Math.sin(ja) * 0.28);
       crown.add(jewel);
     }
+    // Fit the crown to the original 1.8 m head (Run 2.13 sized it for the 1.5x head).
+    crown.scale.setScalar(0.68);
     crown.visible = false;
     this.scene.add(crown);
     this.cineCrown = crown;

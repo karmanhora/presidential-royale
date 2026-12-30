@@ -12,19 +12,6 @@ export const FEEL = {
     /** Maple Heights preset: "day" (bright warm daytime, Run 2.13) or "dusk" (Run 2.1 look). Add ?lighting=dusk or ?lighting=day to the URL to compare without editing this file. */
     maplePreset: "day" as "day" | "dusk",
   },
-  /** Run 2.13 bigger presidents: head scale, caricature size, hitbox and overhead label heights. */
-  character: {
-    /** Uniform scale on the Head bone (every animation clip keys Head.scale; feel.ts wins). */
-    headScale: 1.5,
-    /** Extra size multiplier for the procedural caricature features attached to the head. */
-    caricatureScale: 1,
-    /** Bot head hitbox: cylinder radius and feet-relative band, matched to the 1.5x head. */
-    headHitbox: { radius: 0.34, bottom: 1.46, top: 2.01 },
-    /** Overhead label heights above the feet (nameplate, redacted plate, speech bubble). */
-    nameplateY: 2.36,
-    redactedPlateY: 2.31,
-    bubbleY: 2.98,
-  },
   /** Run 2.13 cinematic special: Ronald Grump's "The Rally King" opens with a widescreen moment. */
   cinematic: {
     /** Only this president gets the cinematic before his special. */
@@ -41,8 +28,8 @@ export const FEEL = {
       heightStart: 1.32,
       heightEnd: 1.62,
       lookAtY: 1.5,
-      /** Gold crown: landing height above the feet, drop height and drop length (with bounce). */
-      crownHeight: 2.02,
+      /** Gold crown: landing height above the feet (fitted to the original 1.8 m head), drop height and drop length (with bounce). */
+      crownHeight: 1.79,
       crownDropFrom: 1.6,
       crownDropSeconds: 0.85,
       /** \"HUGE!\" billboard: delay, pop length, side offset, depth behind the player, height above feet and width. */
@@ -134,8 +121,8 @@ export const FEEL = {
       sizePerMeter: 0.05,
       minSize: 0.5,
       maxSize: 2.8,
-      /** Metres above the bot's feet (matches FEEL.character.markerHeight). */
-      height: 3.2,
+      /** Metres above the bot's feet. */
+      height: 2.96,
       /** Enemies beyond this distance keep no marker. */
       maxDistance: 80,
     },
