@@ -2584,7 +2584,48 @@
   }
 }
 
-/* Results screen: match stats grid and the two action buttons. */
+/* Results screen: match highlight line, stats grid and the two action buttons. */
+.match-highlight {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px 10px;
+  max-width: 360px;
+  margin: 0 auto 12px;
+  padding: 7px 12px;
+  border: 1px solid var(--ink);
+  border-radius: 6px;
+  background: var(--paper);
+}
+
+.match-highlight-label {
+  font-family: var(--font-sans);
+  font-size: 9.5px;
+  font-weight: 750;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--label-ink);
+}
+
+.match-highlight-text {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 16px;
+  line-height: 1.2;
+  color: var(--ink);
+}
+
+.match-stat-note {
+  font-family: var(--font-sans);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--label-ink);
+  font-variant-numeric: tabular-nums;
+}
+
 .match-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

@@ -6,6 +6,7 @@ import {
   SPLIT_GAG_LABEL,
 } from "../game/meme";
 import { FEEL } from "../game/feel";
+import { matchResultSummary } from "../game/results";
 import {
   getDamageSnapshot,
   getHitSnapshot,
@@ -453,7 +454,7 @@ export function Hud({ onPlayAgain, onReturnToLobby, onSkipIntro, onSkipCinematic
         : `FIRST TO ${hud.targetScore}`;
   const hurtOpacity = Math.min(1, hud.hurtTimer / 0.5);
   const regenActive = hud.shield < hud.maxShield && hud.shieldRegenTimer <= 0 && !hud.dead;
-  const shotAcc = hud.stats.shotsFired > 0 ? Math.round((hud.stats.shotsHit / hud.stats.shotsFired) * 100) : 0;
+  const result = hud.matchOver && hud.winner ? matchResultSummary(hud.stats, hud.mode, win) : null;
   const flagLabel = (state: string): string =>
     state === "carried" ? "CARRIED" : state === "dropped" ? "DROPPED" : "AT HQ";
 
@@ -771,32 +772,41 @@ export function Hud({ onPlayAgain, onReturnToLobby, onSkipIntro, onSkipCinematic
                 : `The rival ticket took ${hud.mapName}. Call for a recount and run it back.`}
             </p>
             <ResultsTicket />
-            <div className="match-stats" aria-label="Your match stats">
-              <div className="match-stat">
-                <span className="match-stat-label">Accuracy</span>
-                <span className="match-stat-value">{shotAcc}%</span>
-              </div>
-              <div className="match-stat">
-                <span className="match-stat-label">Headshots</span>
-                <span className="match-stat-value">{hud.stats.headshots}</span>
-              </div>
-              <div className="match-stat">
-                <span className="match-stat-label">Damage</span>
-                <span className="match-stat-value">{Math.round(hud.stats.damageDealt)}</span>
-              </div>
-              <div className="match-stat">
-                <span className="match-stat-label">Deaths</span>
-                <span className="match-stat-value">{hud.stats.deaths}</span>
-              </div>
-              <div className="match-stat">
-                <span className="match-stat-label">Cash drops</span>
-                <span className="match-stat-value">{hud.stats.cashPickups}</span>
-              </div>
-              <div className="match-stat">
-                <span className="match-stat-label">Shots fired</span>
-                <span className="match-stat-value">{hud.stats.shotsFired}</span>
-              </div>
-            </div>
+            {result && (
+              <>
+                <p className="match-highlight" data-testid="match-highlight" aria-label={`Match highlight: ${result.highlight}`}>
+                  <span className="match-highlight-label">Highlight</span>
+                  <span className="match-highlight-text">{result.highlight}</span>
+                </p>
+                <div className="match-stats" aria-label="Your match results">
+                  <div className="match-stat" data-stat="place">
+                    <span className="match-stat-label">Place</span>
+                    <span className="match-stat-value">{result.placing.label}</span>
+                  </div>
+                  <div className="match-stat" data-stat="accuracy">
+                    <span className="match-stat-label">Accuracy</span>
+                    <span className="match-stat-value">{result.accuracy}%</span>
+                    <span className="match-stat-note">{result.accuracyDetail}</span>
+                  </div>
+                  <div className="match-stat" data-stat="knockouts">
+                    <span className="match-stat-label">Knockouts</span>
+                    <span className="match-stat-value">{result.knockouts}</span>
+                  </div>
+                  <div className="match-stat" data-stat="captures">
+                    <span className="match-stat-label">Captures</span>
+                    <span className="match-stat-value">{result.captures}</span>
+                  </div>
+                  <div className="match-stat" data-stat="headshots">
+                    <span className="match-stat-label">Headshots</span>
+                    <span className="match-stat-value">{hud.stats.headshots}</span>
+                  </div>
+                  <div className="match-stat" data-stat="deaths">
+                    <span className="match-stat-label">Deaths</span>
+                    <span className="match-stat-value">{hud.stats.deaths}</span>
+                  </div>
+                </div>
+              </>
+            )}
             <MatchPayout />
             <div className="match-over-actions">
               <button type="button" className="match-over-btn" onClick={onPlayAgain} data-testid="play-again">
