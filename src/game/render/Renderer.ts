@@ -28,6 +28,7 @@ import type {
 import { RESPAWN_TIME } from "../simulation";
 import { hasLineOfSight } from "../bot";
 import { FEEL } from "../feel";
+import { BOBBLEHEAD_POLITICIAN_ID, isBobbleheadTestActive } from "./bobbleheadGrump";
 import { RIFLE } from "../weapons";
 import { ArsenalWorldFx } from "./arsenalFx";
 import { buildArenaGeometries } from "./buildArena";
@@ -666,6 +667,12 @@ export class Renderer {
 
   // Player operative.
   private readonly operative: OperativeRig;
+  // Bobblehead test mode (?bobble=1): swap the player's Grump for the test model and stand the
+  // default Grump beside it for comparison. Never active in the default game.
+  private bobbleTest = false;
+  private bobbleCompare: OperativeRig | null = null;
+  private bobbleCompareClock = 0;
+  private bobbleShowcase = false;
 
   // First-person mode: separate viewmodel scene/camera drawn over the world pass. Toggling
   // dollies the camera between the third-person rig and the eye over 250 ms. The simulation
@@ -819,9 +826,14 @@ export class Renderer {
 
     // Campaign operative: the selected president's GLB (the primitive fallback only covers the load).
     const teamColor = new THREE.Color(TEAM_HEX[this.team]).multiplyScalar(1.85);
-    this.operative = new OperativeRig(politician, { cosmetics: applied });
+    this.bobbleTest = isBobbleheadTestActive() && politician.id === BOBBLEHEAD_POLITICIAN_ID;
+    this.operative = new OperativeRig(politician, { cosmetics: applied, bobblehead: this.bobbleTest });
     this.scene.add(this.operative.root);
     this.scene.add(this.operative.nameplate);
+    if (this.bobbleTest) {
+      this.bobbleCompare = new OperativeRig(politician, { cosmetics: applied, fallback: false });
+      this.scene.add(this.bobbleCompare.root);
+    }
     // Equipped nameplate banner: the banner SVG with the player name and level title filled in.
     if (applied?.bannerId) {
       const banner = resolveBanner(applied.bannerId);
@@ -1744,6 +1756,12 @@ export class Renderer {
     if (this.cineGlow) this.cineGlow.visible = false;
   }
 
+  /** Bobblehead test only: hold the medium-range comparison camera (bobblehead + default Grump). */
+  setBobbleShowcase(enabled: boolean): void {
+    if (!this.bobbleTest) return;
+    this.bobbleShowcase = enabled;
+  }
+
   /** Build the cinematic props once (crown, HUGE! sprite, gold floor pool). */
   private ensureCinematicFx(): void {
     if (this.cineCrown) return;
@@ -2260,9 +2278,23 @@ export class Renderer {
       cy += Math.cos(ph * 1.31) * amp * 0.8;
       cz += Math.sin(ph * 0.77 + 1.1) * amp * 0.6;
     }
-    // Run 2.13: Grump rally cinematic. Front orbit camera around the player, pulling the lens in
-    // if a solid sits on the spot. The engine freezes the match while this plays.
-    if (this.cinematic === "grump-rally") {
+    if (this.bobbleShowcase && this.bobbleCompare) {
+      // Bobblehead test only: medium-range front camera on the bobblehead, with the default Grump
+      // standing beside it. The engine drives this from the capture script, never in normal play.
+      cx = px;
+      cy = py + 1.12;
+      cz = pz + 4.5;
+      dirX = px + 0.6 - cx;
+      dirY = py + 0.9 - cy;
+      dirZ = pz - cz;
+      const dl = Math.hypot(dirX, dirY, dirZ) || 1;
+      dirX /= dl;
+      dirY /= dl;
+      dirZ /= dl;
+      fov = 30;
+    } else if (this.cinematic === "grump-rally") {
+      // Run 2.13: Grump rally cinematic. Front orbit camera around the player, pulling the lens in
+      // if a solid sits on the spot. The engine freezes the match while this plays.
       const c = FEEL.cinematic.grumpRally;
       this.cinematicClock += frameDt;
       const k = clamp(this.cinematicClock / c.seconds, 0, 1);
@@ -2327,6 +2359,11 @@ export class Renderer {
       else this.operative.resetKnockout();
     }
     if (!hideBody) this.operative.update(sim, px, py, pz, renderYaw, frameDt);
+    if (this.bobbleCompare) {
+      this.bobbleCompareClock += frameDt;
+      this.bobbleCompare.updateInspect(0, 0, 0.9 + this.bobbleCompareClock);
+      this.bobbleCompare.root.position.set(px + 1.2, py, pz);
+    }
 
     // Viewmodel rises into frame during the second half of the dolly; hidden while knocked out.
     const reveal = clamp((this.fpBlend - 0.5) / 0.5, 0, 1);
@@ -2822,6 +2859,11 @@ export class Renderer {
       }
     });
     this.operative.dispose();
+    if (this.bobbleCompare) {
+      this.scene.remove(this.bobbleCompare.root);
+      this.bobbleCompare.dispose();
+      this.bobbleCompare = null;
+    }
     for (const entry of this.botRigs) {
       if (entry.marker) this.scene.remove(entry.marker);
       entry.rig.dispose();

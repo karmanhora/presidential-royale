@@ -17,6 +17,16 @@ import {
 import type { NameplateHandle } from "./nameplate";
 import { FEEL } from "../feel";
 import {
+  BOBBLEHEAD_BUBBLE_Y,
+  BOBBLEHEAD_CALLOUT_Y,
+  BOBBLEHEAD_HEAD_CENTER_Y,
+  BOBBLEHEAD_HEAD_FRONT_Z,
+  BOBBLEHEAD_NAMEPLATE_Y,
+  BOBBLEHEAD_REDACTED_Y,
+  BOBBLEHEAD_WEAPON_SCALE,
+  installBobbleheadGrump,
+} from "./bobbleheadGrump";
+import {
   GUN_IDS,
   MELEE_IDS,
   buildGunRigFromTemplate,
@@ -117,6 +127,17 @@ const POSE_NAMES: readonly PoseName[] = [
   "taunt_dance",
   "knockout",
 ];
+
+const BOBBLE_HOLD_LIFT: Partial<Record<PoseName, number>> = {
+  idle: 0.42,
+  run: 0.26,
+  sprint: 0.24,
+  aim_idle: 0.34,
+  aim_walk: 0.3,
+  crouch: 0.42,
+  jump: 0.3,
+  land: 0.38,
+};
 
 const LOOP_POSES = new Set<PoseName>([
   "idle",
@@ -389,6 +410,11 @@ export class GlbOperative {
   private readonly outlineThickness: { value: number } = { value: FEEL.outline.thickness };
   private hitFlashOverride = 0;
   private readonly outlineOn: boolean;
+  /** Bobblehead test mode (?bobble=1): replaces the Grump meshes on the same skeleton and clips. */
+  private readonly bobblehead: boolean;
+  private bobbleTime = 0;
+  private readonly bobbleHeadBase = new THREE.Quaternion();
+  private bobbleHeadPosed = false;
 
   // Meme FX.
   private readonly fx = new THREE.Group();
@@ -490,15 +516,27 @@ export class GlbOperative {
     nameplate: NameplateHandle,
     cosmetics: AppliedCosmetics | null = null,
     outline = false,
+    bobblehead = false,
   ) {
     this.politician = politician;
     this.cosmetics = cosmetics;
     this.outlineOn = outline;
+    this.bobblehead = bobblehead;
     this.teamWord = politician.team === "red" ? "Red" : "Blue";
     this.teamHex = TEAM_HEX[politician.team];
     this.nameplate = nameplate.sprite;
 
-    const { scene, animations } = instantiateOperative(template);
+    const instantiated = instantiateOperative(template);
+    const scene = instantiated.scene;
+    // Bobblehead test mode: swap the original meshes for one head, one hair shape and one body
+    // mesh on the same skeleton, and re-base the 14 clips onto the new bone rest offsets.
+    const bobble = bobblehead ? installBobbleheadGrump(scene, instantiated.animations) : null;
+    const animations = bobble ? bobble.animations : instantiated.animations;
+    if (bobble) {
+      this.ownGeometries.push(...bobble.geometries);
+      this.ownMaterials.push(...bobble.materials);
+      this.ownTextures.push(...bobble.textures);
+    }
     this.model = scene;
     this.root.name = "GlbOperative";
     this.root.add(scene);
@@ -620,7 +658,7 @@ export class GlbOperative {
     this.flashMesh.visible = false;
 
     // Equipped cosmetics (suit, tie) go on before the FX layer collects the body materials.
-    applyOperativeCosmetics(this.model, this.cosmetics, this.politician.team);
+    if (!this.bobblehead) applyOperativeCosmetics(this.model, this.cosmetics, this.politician.team);
     // Meme layer props, then team colour and weapon-slot visibility.
     this.flashAnchor = this.rifleMuzzle;
     this.buildMemeFx();
@@ -734,7 +772,12 @@ export class GlbOperative {
     this.redactBars = new THREE.Mesh(bars, this.redactMat);
     this.redactBars.castShadow = false;
     this.redactBars.receiveShadow = false;
-    this.redactBars.position.set(0, 0.142, -0.196);
+    if (this.bobblehead) {
+      this.redactBars.position.set(0, BOBBLEHEAD_HEAD_CENTER_Y + 0.034, BOBBLEHEAD_HEAD_FRONT_Z + 0.012);
+      this.redactBars.scale.setScalar(1.5);
+    } else {
+      this.redactBars.position.set(0, 0.142, -0.196);
+    }
     this.redactBars.visible = false;
     this.redactBars.renderOrder = 2;
     this.bones.Head.add(this.redactBars);
@@ -744,7 +787,7 @@ export class GlbOperative {
     this.ownTextures.push(this.redactedTex);
     this.nameplateRedacted = createRedactedPlateSprite(this.redactedTex);
     this.ownMaterials.push(this.nameplateRedacted.material as THREE.Material);
-    this.nameplateRedacted.position.set(0, REDACTED_PLATE_Y, 0);
+    this.nameplateRedacted.position.set(0, this.bobblehead ? BOBBLEHEAD_REDACTED_Y : REDACTED_PLATE_Y, 0);
     this.fx.add(this.nameplateRedacted);
 
     // Deadpan reading speech bubble (cream pill with ink text, two lines).
@@ -752,7 +795,7 @@ export class GlbOperative {
     this.ownTextures.push(this.speechTex);
     this.speechBubble = createSpeechBubbleSprite(this.speechTex);
     this.ownMaterials.push(this.speechBubble.material as THREE.Material);
-    this.speechBubble.position.set(0, BUBBLE_Y, 0);
+    this.speechBubble.position.set(0, this.bobblehead ? BOBBLEHEAD_BUBBLE_Y : BUBBLE_Y, 0);
     this.fx.add(this.speechBubble);
 
     // Callout pill above the nameplate: "♪ RALLY DANCE" on the player, a deadpan line on the bot.
@@ -766,7 +809,7 @@ export class GlbOperative {
       new THREE.SpriteMaterial({ map: this.calloutTex, transparent: true, depthWrite: false, toneMapped: false }),
     );
     this.calloutSprite.scale.set(1.56, 0.293, 1);
-    this.calloutSprite.position.set(0, BUBBLE_Y + 0.05, 0);
+    this.calloutSprite.position.set(0, this.bobblehead ? BOBBLEHEAD_CALLOUT_Y : BUBBLE_Y + 0.05, 0);
     this.calloutSprite.renderOrder = 6;
     this.calloutSprite.visible = false;
     this.ownMaterials.push(this.calloutSprite.material as THREE.Material);
@@ -784,7 +827,12 @@ export class GlbOperative {
     halo.receiveShadow = false;
     halo.renderOrder = 2;
     this.laserEyes.add(eyesMesh, halo);
-    this.laserEyes.position.set(0, 0.146, -0.2);
+    if (this.bobblehead) {
+      this.laserEyes.position.set(0, BOBBLEHEAD_HEAD_CENTER_Y + 0.036, BOBBLEHEAD_HEAD_FRONT_Z + 0.006);
+      this.laserEyes.scale.setScalar(1.45);
+    } else {
+      this.laserEyes.position.set(0, 0.146, -0.2);
+    }
     this.laserEyes.visible = false;
     this.bones.Head.add(this.laserEyes);
 
@@ -923,11 +971,21 @@ export class GlbOperative {
     const rig = this.gunRigs.get(gunId);
     const useBlaster = !swinging && gunId === "talking-point" && !rig;
 
-    this.accentRed.visible = mine === "Red";
-    this.accentBlue.visible = mine === "Blue";
-    for (const part of this.blasterParts) part.visible = useBlaster && !emoteHidden;
-    this.stripeRed.visible = mine === "Red" && useBlaster && !emoteHidden;
-    this.stripeBlue.visible = mine === "Blue" && useBlaster && !emoteHidden;
+    if (this.bobblehead) {
+      // The bobblehead has its own suit, armband and tie: keep the original accents and built-in
+      // blaster meshes hidden, including while an attached gun GLB is still loading.
+      this.accentRed.visible = false;
+      this.accentBlue.visible = false;
+      for (const part of this.blasterParts) part.visible = false;
+      this.stripeRed.visible = false;
+      this.stripeBlue.visible = false;
+    } else {
+      this.accentRed.visible = mine === "Red";
+      this.accentBlue.visible = mine === "Blue";
+      for (const part of this.blasterParts) part.visible = useBlaster && !emoteHidden;
+      this.stripeRed.visible = mine === "Red" && useBlaster && !emoteHidden;
+      this.stripeBlue.visible = mine === "Blue" && useBlaster && !emoteHidden;
+    }
     for (const [id, other] of this.gunRigs) other.root.visible = !swinging && !emoteHidden && id === gunId;
     const skin: MeleeSkinId | null = this.inspectMode ? null : this.meleeSkinNow;
     for (const [id, other] of this.meleeRigs) other.root.visible = swinging && !emoteHidden && id === skin;
@@ -1345,9 +1403,51 @@ export class GlbOperative {
 
   /** Restore the reload-swung bones to their clip poses, apply action weights, then step the mixer. */
   private stepMixer(dt: number): void {
+    // Bobblehead test: restore the clip pose before the mixer runs, so the wobble below never stacks.
+    if (this.bobblehead && this.bobbleHeadPosed) {
+      this.bones.Head.quaternion.copy(this.bobbleHeadBase);
+      this.bobbleHeadPosed = false;
+    }
     this.restoreReloadPose();
     this.applyWeights();
     this.mixer.update(dt);
+    if (this.bobblehead) {
+      // Keep the bobblehead's own scale (the clips' constant 1 track), scale the held weapon to
+      // suit the big hands, then add a small collectible head wobble on top of the clip pose.
+      this.bones.Head.scale.setScalar(1);
+      this.bones.WeaponSocket.scale.setScalar(BOBBLEHEAD_WEAPON_SCALE);
+      this.bobbleTime += dt;
+      this.bobbleHeadBase.copy(this.bones.Head.quaternion);
+      this.bobbleHeadPosed = true;
+      const t = this.bobbleTime;
+      this.rotateBoneRoot(this.bones.Head, AXIS_X, 0.02 * Math.sin(t * 2.3 + 0.5));
+      this.rotateBoneRoot(this.bones.Head, AXIS_Z, 0.016 * Math.sin(t * 2.9));
+      // The short arms and deep round torso would bury the held gun and both hands in the tie in
+      // the two-hand carry clips, so swing both upper arms forward a little while carrying.
+      const lift = this.bobbleHoldLift();
+      if (lift > 0.001) {
+        this.rotateBoneRoot(this.bones.LeftUpperArm, AXIS_X, lift);
+        this.rotateBoneRoot(this.bones.RightUpperArm, AXIS_X, lift);
+      }
+      return;
+    }
+  }
+
+  /**
+   * Bobblehead test only: how far (radians) to swing the upper arms forward in the current pose
+   * so the hands and held gun clear the deep round torso and the long tie.
+   */
+  private bobbleHoldLift(): number {
+    const s = this.state;
+    const base = 1 - this.emoteW;
+    if (base <= 0.001) return 0;
+    const cur = (s.cur && BOBBLE_HOLD_LIFT[s.cur]) || 0;
+    const prev = (s.prev && BOBBLE_HOLD_LIFT[s.prev]) || cur;
+    const t = s.prev ? smoothstep(0, 1, clamp(s.blend, 0, 1)) : 1;
+    // Fire, reload and aim overlays own the upper body; ease the swing off so their arm
+    // poses and the reload swap keep their authored shape.
+    const overlay = this.overlay.cur ? clamp(this.overlay.w, 0, 1) : 0;
+    return (prev + (cur - prev) * t) * base * (1 - 0.6 * overlay);
   }
 
   /** Run 2.12 hit flinch: a quick backward snap of spine, chest and head while flashTimer runs. */
@@ -1654,7 +1754,7 @@ export class GlbOperative {
       }
     }
 
-    this.nameplate.position.set(px, py + NAMEPLATE_Y, pz);
+    this.nameplate.position.set(px, py + (this.bobblehead ? BOBBLEHEAD_NAMEPLATE_Y : NAMEPLATE_Y), pz);
     this.updateMemeFx(sim, this.tauntW, this.tauntW > 0.001 ? this.tauntKind : 0);
 
     // --- Emote name above the nameplate while the clip is up (brief, self-clearing).
@@ -1720,7 +1820,8 @@ export class GlbOperative {
     const showRead = tk === 4 && tw > 0.06;
     this.book.visible = showRead;
     if (showRead) {
-      this.book.position.copy(BOOK_POS);
+      if (this.bobblehead) this.book.position.set(0, 0.68, -0.38);
+      else this.book.position.copy(BOOK_POS);
       this.book.scale.setScalar(1);
       this.book.rotation.set(BOOK_PITCH + Math.sin(time * 2.2) * 0.025, BOOK_YAW, 0.1);
     } else {
@@ -1805,6 +1906,7 @@ export class GlbOperative {
     const t = ((time % dur) + dur) % dur;
     acts.lower.time = t;
     acts.upper.time = t;
+    if (this.bobblehead) this.bobbleTime = time;
     this.restoreReloadPose();
     this.stepMixer(0);
     this.root.position.set(0, 0, 0);

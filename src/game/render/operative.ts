@@ -23,6 +23,8 @@ export interface OperativeOptions {
   role?: NameplateRole;
   /** Run 2.12: bright team-colour inverted-hull outline on rivals only. */
   outline?: boolean;
+  /** Bobblehead test model: use the restyled Grump meshes on the same skeleton and clips. */
+  bobblehead?: boolean;
 }
 
 export type OperativeReadyState = "glb" | "fallback" | "failed";
@@ -101,7 +103,14 @@ export class OperativeRig {
           }
           let rig: GlbOperative;
           try {
-            rig = new GlbOperative(politician, template, this.plate, options.cosmetics ?? null, options.outline === true);
+            rig = new GlbOperative(
+              politician,
+              template,
+              this.plate,
+              options.cosmetics ?? null,
+              options.outline === true,
+              options.bobblehead === true,
+            );
           } catch (error) {
             console.warn("Operative GLB rig could not start; keeping the fallback.", error);
             resolve(this.fallback ? "fallback" : "failed");

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#efe5d5" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23f6eee0'/%3E%3Ctext x='32' y='45' font-family='Georgia,serif' font-style='italic' font-weight='700' font-size='42' text-anchor='middle' fill='%23b3232a'%3ER%3C/text%3E%3C/svg%3E"
+    />
+    <title>Ronald Grump — Bobblehead test model</title>
+  </head>
+  <body>
+    <div class="bobble-stage">
+      <canvas id="bobble-canvas" aria-label="Ronald Grump bobblehead test model"></canvas>
+    </div>
+    <div class="bobble-controls" role="group" aria-label="View">
+      <button type="button" data-view="front">Front</button>
+      <button type="button" data-view="side">Side</button>
+      <button type="button" data-view="threequarter">Three-quarter</button>
+      <button type="button" data-view="back">Back</button>
+    </div>
+    <div class="bobble-caption">
+      <span class="bobble-caption-kicker">Ronald Grump · Bobblehead test model</span>
+      <span class="bobble-caption-view" id="caption-view">Three-quarter</span>
+      <span class="bobble-caption-meta" id="caption-meta"></span>
+    </div>
+    <script type="module" src="/src/bobbleheadMain.ts"></script>
+  </body>
+</html>
