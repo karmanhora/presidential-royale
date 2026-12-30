@@ -37,6 +37,12 @@ export function isBobbleheadTestActive(): boolean {
 export interface BobbleheadInstall {
   /** Animation clips with translation tracks re-based onto the bobblehead rest pose. */
   animations: THREE.AnimationClip[];
+  /**
+   * Re-base another clip from the original operative skeleton (for example the shared emote
+   * clips in operative-emotes.glb) onto the bobblehead rest pose, so its bone position tracks
+   * do not stretch the short legs or pull the shoes off the ankles.
+   */
+  rebaseClip: (clip: THREE.AnimationClip) => THREE.AnimationClip;
   /** Per-rig resources created by the install; the owner must dispose them with the rig. */
   geometries: THREE.BufferGeometry[];
   materials: THREE.Material[];
@@ -101,11 +107,20 @@ const BOBBLE_CLIP_LIFT: Record<string, number> = {
 
 /** Test-model display scale of the attached weapon in GlbOperative. */
 export const BOBBLEHEAD_WEAPON_SCALE = 1.15;
-/** Nameplate heights for the shorter figure. */
-export const BOBBLEHEAD_NAMEPLATE_Y = 2.04;
-export const BOBBLEHEAD_REDACTED_Y = 1.99;
-export const BOBBLEHEAD_BUBBLE_Y = 2.56;
-export const BOBBLEHEAD_CALLOUT_Y = 2.61;
+/**
+ * Shared emote clips (operative-emotes.glb) Hips lift in metres. Measured without it: the shoes
+ * sank up to 3.5 cm below the floor during Rally Dance on the bobblehead's shorter legs.
+ */
+export const BOBBLE_EMOTE_LIFT = 0.033;
+/**
+ * Nameplate heights for the shorter figure. The stack sits 0.14 m higher than the first pass so
+ * raised emote hands and hair (peak top about 1.74 m) never cover the GRUMP pill (plate bottom
+ * about 2.01 m).
+ */
+export const BOBBLEHEAD_NAMEPLATE_Y = 2.18;
+export const BOBBLEHEAD_REDACTED_Y = 2.13;
+export const BOBBLEHEAD_BUBBLE_Y = 2.70;
+export const BOBBLEHEAD_CALLOUT_Y = 2.75;
 /** Height of the painted eyes / treated as head centre above the Head bone pivot. */
 export const BOBBLEHEAD_HEAD_CENTER_Y = 0.315;
 export const BOBBLEHEAD_HEAD_FRONT_Z = -0.3;
@@ -918,8 +933,7 @@ export function installBobbleheadGrump(scene: THREE.Object3D, animations: THREE.
   // 5. Re-base the clips: translation tracks keep their animated offset from rest, applied to
   //    the new rest pose. Hips vertical motion is scaled with the shorter legs.
   const mappedNames = new Set(Object.keys(BOBBLE_REST));
-  const clips = animations.map((clip) => {
-    const clipLift = BOBBLE_CLIP_LIFT[clip.name] ?? 0;
+  const rebase = (clip: THREE.AnimationClip, clipLift: number): THREE.AnimationClip => {
     const tracks = clip.tracks.map((track) => {
       const dot = track.name.lastIndexOf(".");
       if (dot < 0) return track.clone();
@@ -941,7 +955,8 @@ export function installBobbleheadGrump(scene: THREE.Object3D, animations: THREE.
       return new THREE.VectorKeyframeTrack(track.name, Array.from(track.times), Array.from(dst));
     });
     return new THREE.AnimationClip(clip.name, clip.duration, tracks);
-  });
+  };
+  const clips = animations.map((clip) => rebase(clip, BOBBLE_CLIP_LIFT[clip.name] ?? 0));
 
   // 6. Measure rest pose proportions.
   headWrapped.computeBoundingBox();
@@ -965,6 +980,7 @@ export function installBobbleheadGrump(scene: THREE.Object3D, animations: THREE.
 
   return {
     animations: clips,
+    rebaseClip: (clip: THREE.AnimationClip) => rebase(clip, BOBBLE_EMOTE_LIFT),
     metrics,
     geometries: [headWrapped, hairWrapped, bodyGeo],
     materials: [headMat, hairMat, bodyMat],
