@@ -150,18 +150,72 @@ export function resolveCameraCollision(
     if (cutBlocker) blocker = cutBlocker;
   }
 
-  const dist = Math.max(minDist, Math.min(rawDist, allowed));
+  // A blocker closer than minDist (a pivot squeezed against a wall) already pulled `allowed`
+  // down to the hit distance; raising it back to minDist here pushed the lens into the wall.
+  const capped = Math.min(rawDist, allowed);
+  const dist = blocker !== null && allowed < minDist ? Math.max(0.02, capped) : Math.max(minDist, capped);
   return { dist, clipped: dist < rawDist - 0.01, blocker };
 }
+
+/** True when any camera blocker crosses the segment between two points (no padding). */
+function segmentBlocked(map: GameMap, ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const dz = bz - az;
+  const len = Math.hypot(dx, dy, dz);
+  if (len < 1e-4) return false;
+  const ux = dx / len;
+  const uy = dy / len;
+  const uz = dz / len;
+  for (const s of map.cameraBlockers) {
+    if (rayAABB(ax, ay, az, ux, uy, uz, s, len) < len) return true;
+  }
+  return false;
+}
+
+/**
+ * Shoulder offset from the operative to the camera pivot. Takes the widest candidate that is
+ * clear of every blocker and whose straight line from the body centre does not cross one:
+ * testing the endpoint alone let the 1 m shoulder jump across a thin wall hugged by the
+ * operative, which put the camera - and with it the third-person shot origin - on the far
+ * side of the wall.
+ */
+export function shoulderOffset(
+  map: GameMap,
+  x: number,
+  y: number,
+  z: number,
+  rx: number,
+  rz: number,
+  desired: number,
+): number {
+  for (const scale of [1, 0.65, 0.3, 0]) {
+    const candidate = desired * scale;
+    const px = x + rx * candidate;
+    const pz = z + rz * candidate;
+    if (cameraPivotBlocked(map, px, y, pz)) continue;
+    if (candidate > 0 && segmentBlocked(map, x, y, z, px, y, pz)) continue;
+    return candidate;
+  }
+  return 0;
+}
+
+/**
+ * Horizontal clearance a shoulder pivot keeps from a blocker: the camera sphere radius plus its
+ * pad, so a pivot the shoulder test accepts always leaves the camera sphere clear of the wall.
+ * A smaller pad let the sweep start inside the padded blocker, which pinned the camera to the
+ * pivot closer to the wall than CAMERA_RADIUS.
+ */
+const PIVOT_PAD = CAMERA_RADIUS + CAMERA_PAD + 0.02;
 
 /** True when a shoulder pivot point sits inside any camera blocker's padded volume. */
 export function cameraPivotBlocked(map: GameMap, x: number, y: number, z: number): boolean {
   for (const s of map.cameraBlockers) {
     if (
-      x > s.minX - 0.18 &&
-      x < s.maxX + 0.18 &&
-      z > s.minZ - 0.18 &&
-      z < s.maxZ + 0.18 &&
+      x > s.minX - PIVOT_PAD &&
+      x < s.maxX + PIVOT_PAD &&
+      z > s.minZ - PIVOT_PAD &&
+      z < s.maxZ + PIVOT_PAD &&
       y > s.minY - 0.05 &&
       y < s.maxY + 0.2
     ) {
@@ -195,14 +249,7 @@ export function clampRenderCamera(
   const rx = Math.cos(yaw);
   const rz = -Math.sin(yaw);
   const desired = aiming ? 0.82 : sprinting ? 1.08 : 1.0;
-  let shoulder = 0;
-  for (const scale of [1, 0.65, 0.3, 0]) {
-    const candidate = desired * scale;
-    if (!cameraPivotBlocked(map, px + rx * candidate, pivotY, pz + rz * candidate)) {
-      shoulder = candidate;
-      break;
-    }
-  }
+  const shoulder = shoulderOffset(map, px, pivotY, pz, rx, rz, desired);
   const pivotX = px + rx * shoulder;
   const pivotZ = pz + rz * shoulder;
   const vx = candX - pivotX;

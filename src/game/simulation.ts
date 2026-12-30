@@ -47,7 +47,7 @@ import { OPINION, SPECIAL_TUNING, specialForPolitician, type SpecialDef } from "
 import { CTF, PICKUPS, botNeedsPickup, type PickupKind } from "./pickups";
 import { relocatePickup, rollPickupSpawns } from "./pickupSpawns";
 import type { PickupToastKind } from "./types";
-import { cameraPivotBlocked, resolveCameraCollision } from "./camera";
+import { resolveCameraCollision, shoulderOffset } from "./camera";
 import type {
   BotState,
   CameraPose,
@@ -995,14 +995,7 @@ function updateCamera(sim: SimulationState, dt: number, snap: boolean): void {
   const eye = 1.56 - 0.5 * p.crouchBlend;
   const pivotY = p.y + eye + 0.08;
   const desiredShoulder = p.aiming ? 0.82 : p.sprinting ? 1.08 : 1.0;
-  let shoulder = 0;
-  for (const scale of [1, 0.65, 0.3, 0]) {
-    const candidate = desiredShoulder * scale;
-    if (!cameraPivotBlocked(sim.map, p.x + rx * candidate, pivotY, p.z + rz * candidate)) {
-      shoulder = candidate;
-      break;
-    }
-  }
+  const shoulder = shoulderOffset(sim.map, p.x, pivotY, p.z, rx, rz, desiredShoulder);
   // Keep the operative at 15-20% of screen height across the FOV slider. Aiming zooms
   // in, so its constant is smaller; sprint, crouch and slide have their own constants
   // (blended by crouchBlend) so every posture stays in the band.
