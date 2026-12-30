@@ -18,9 +18,10 @@ export class CinematicOperative {
   private readonly actions = new Map<string, THREE.AnimationAction>();
   private current: THREE.AnimationAction | null = null;
   private currentName: string | null = null;
-  private pendingPlay: { name: string; loop: boolean; fade: number; startAt: number } | null = null;
+  private pendingPlay: { name: string; loop: boolean; fade: number; startAt: number; speed: number } | null = null;
   private disposed = false;
   private readonly ownedGeometries: THREE.BufferGeometry[] = [];
+  private readonly boneMap = new Map<string, THREE.Bone>();
 
   constructor(
     readonly politician: Politician,
@@ -36,6 +37,7 @@ export class CinematicOperative {
           // The GLB still carries its built-in blaster; story clips scale the weapon socket to
           // zero, so hide the blaster meshes for good and the rest pose never shows a gun.
           if (object.name && /blaster/i.test(object.name)) object.visible = false;
+          if ((object as THREE.Bone).isBone && object.name) this.boneMap.set(object.name, object as THREE.Bone);
           const mesh = object as THREE.Mesh;
           if (!mesh.isMesh) return;
           mesh.frustumCulled = false;
@@ -50,7 +52,7 @@ export class CinematicOperative {
         // A clip requested before the template arrived (first suite presenter) starts now.
         const pending = this.pendingPlay;
         this.pendingPlay = null;
-        if (pending) this.play(pending.name, pending.loop, pending.fade, pending.startAt);
+        if (pending) this.play(pending.name, pending.loop, pending.fade, pending.startAt, pending.speed);
         return true;
       })
       .catch((error) => {
@@ -63,14 +65,20 @@ export class CinematicOperative {
     return this.clips.has(name);
   }
 
+  /** Rig bone by name (null until the delivered GLB has loaded). Used by the intro motion layer. */
+  getBone(name: string): THREE.Bone | null {
+    return this.boneMap.get(name) ?? null;
+  }
+
   /**
    * Start (or restart) a named clip. Looping clips play forever; one-shots hold the last pose.
-   * `startAt` (seconds) skips the opening of a clip, e.g. the rise from the landing crouch.
+   * `startAt` (seconds) skips the opening of a clip, and `speed` scales its playback rate (the
+   * touchdown roll runs faster so it recovers before the handoff to gameplay).
    */
-  play(name: string, loop = true, fade = 0.12, startAt = 0): boolean {
+  play(name: string, loop = true, fade = 0.12, startAt = 0, speed = 1): boolean {
     if (!this.mixer) {
       // Template still loading: remember the request and start it as soon as the mixer exists.
-      this.pendingPlay = { name, loop, fade, startAt };
+      this.pendingPlay = { name, loop, fade, startAt, speed };
       return true;
     }
     let action = this.actions.get(name);
@@ -82,12 +90,14 @@ export class CinematicOperative {
       action.clampWhenFinished = !loop;
       this.actions.set(name, action);
     }
+    action.setEffectiveTimeScale(speed);
     if (this.current === action) {
       if (!action.isRunning()) action.play();
       return true;
     }
     const prev = this.current;
     action.reset();
+    action.setEffectiveTimeScale(speed);
     if (startAt > 0) action.time = startAt;
     action.setEffectiveWeight(1);
     action.play();
@@ -145,6 +155,7 @@ export class CinematicOperative {
     this.ownedGeometries.length = 0;
     this.clips.clear();
     this.actions.clear();
+    this.boneMap.clear();
     this.current = null;
   }
 }
