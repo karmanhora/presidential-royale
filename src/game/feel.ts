@@ -68,20 +68,26 @@ export const FEEL = {
   faceOff: {
     /** Intro length in seconds. Space, Enter, Esc or the Skip button end it at once. */
     seconds: 3,
-    /** 3D stage framing for the four presidents (Grump, Shrub | Byden, O'Bama from left to right). */
+    /**
+     * 3D stage framing for the four presidents (Grump, Shrub | Byden, O'Bama from left to right),
+     * matched to the loadout inspect preview: 26° lens, lean-back camera height, light bob.
+     */
     stage: {
-      fov: 28,
-      cameraZ: 6.8,
-      cameraY: 1.42,
-      lookAtY: 0.98,
+      fov: 26,
+      cameraZ: 10.8,
+      cameraY: 1.3,
+      lookAtY: 0.92,
+      /** Narrow canvases (portrait phones) pull the camera back to keep this half-width, so figures never overlap. */
+      minHalfWidth: 2.45,
       /** Slot x positions as a signed fraction of the half-width: [Grump, Shrub | Byden, O'Bama]. */
       slotFractions: [-0.76, -0.26, 0.26, 0.76],
-      /** Outer figures turn this far toward the centre (radians); idle sway and bob sizes. */
-      turnIn: 0.26,
-      sway: 0.09,
+      /** Outer figures turn this far toward the centre (radians); idle sway, bob and drop-in. */
+      turnIn: 0.24,
+      sway: 0.07,
       swayRate: 1.5,
-      bob: 0.025,
+      bob: 0.02,
       bobRate: 2.2,
+      drop: 0.12,
     },
   },
   /** Run 2.13 explosive knockouts: world flash, extra confetti, tiny camera shake and comic word. */

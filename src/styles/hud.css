@@ -739,10 +739,37 @@
   align-items: center;
   padding-bottom: 24px;
   color: #fff6e4;
+  /* Clear team split: Republican red on the left, Democratic blue on the right. */
   background:
-    radial-gradient(ellipse at 50% 40%, rgba(92, 52, 74, 0.55) 0%, rgba(24, 13, 26, 0.94) 60%, rgba(10, 6, 12, 0.99) 100%),
-    linear-gradient(90deg, #7c1b22 0%, #1b101c 34%, #1b101c 66%, #163a78 100%);
+    linear-gradient(90deg, #5f141d 0%, #8a1f29 26%, #6e1822 48.6%, #120b18 49.4%, #120b18 50.6%, #17336e 51.4%, #1e4aa4 74%, #112a63 100%);
   animation: faceoff-in 240ms var(--ease-out) both;
+}
+
+/* Vignette and bottom shade sit above the split backdrop and below the 3D canvas and cards. */
+.faceoff::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 46% 66% at 25% 54%, rgba(255, 116, 100, 0.26) 0%, rgba(255, 116, 100, 0) 70%),
+    radial-gradient(ellipse 46% 66% at 75% 54%, rgba(104, 152, 255, 0.28) 0%, rgba(104, 152, 255, 0) 70%),
+    linear-gradient(180deg, rgba(10, 6, 14, 0.52) 0%, rgba(10, 6, 14, 0) 22%, rgba(10, 6, 14, 0) 60%, rgba(8, 4, 12, 0.8) 100%);
+}
+
+/* Thin bright seam down the centre of the ticket split (below the canvas, so figures never sit under it). */
+.faceoff::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  z-index: 0;
+  width: 2px;
+  margin-left: -1px;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(255, 246, 228, 0.0) 0%, rgba(255, 246, 228, 0.42) 18%, rgba(255, 246, 228, 0.28) 70%, rgba(255, 246, 228, 0) 100%);
 }
 
 /* The face-off and the cinematic own the screen: hide the rest of the match HUD while they are up. */
@@ -960,8 +987,9 @@
   position: relative;
   z-index: 2;
   width: 100%;
+  min-height: 56px;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   padding: 16px 30px 0;
 }
 
@@ -1123,15 +1151,21 @@
 }
 
 @media (max-width: 900px) {
-  .faceoff-top { padding: 12px 14px 0; }
+  .faceoff-top { min-height: 44px; padding: 12px 14px 0; }
   .faceoff-teams { padding: 0 14px; }
   .faceoff-count { top: 14px; font-size: 10px; padding: 5px 10px; }
-  .faceoff-skip { right: 14px; top: 46px; }
+  /* Keep the skip button on the top row so it never covers the Democratic Ticket chip. */
+  .faceoff-skip { right: 14px; top: 10px; }
   .faceoff-hint { display: none; }
   .faceoff-skip-btn { font-size: 11px; padding: 6px 12px; }
   .faceoff-cards { gap: 6px; padding: 0 10px; }
   .faceoff-card { padding: 7px 5px 9px; }
   .faceoff-line { letter-spacing: 0.05em; }
+}
+
+@media (max-width: 560px) {
+  /* Very narrow screens: put Skip Intro on its own row under the team chips. */
+  .faceoff-skip { top: 76px; }
 }
 
 @media (max-height: 560px) {
