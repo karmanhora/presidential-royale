@@ -4,6 +4,22 @@ import type { NavGraph, NavWaypoint, Slope } from "./types";
 
 /* ------------------------------ shared path helpers ------------------------------ */
 
+/** The nav node nearest to a point, with the bot brain's metric (ground distance + vertical penalty). */
+export function nearestNavNode(nav: NavGraph, x: number, y: number, z: number): number {
+  let best = 0;
+  let bestD = Infinity;
+  const nodes = nav.waypoints;
+  for (let i = 0; i < nodes.length; i++) {
+    const w = nodes[i];
+    const d = Math.hypot(w.x - x, w.z - z) + Math.abs(w.y - y) * 1.5;
+    if (d < bestD) {
+      bestD = d;
+      best = i;
+    }
+  }
+  return best;
+}
+
 /** Route cost of one leg: ground distance plus a vertical penalty (same weights as before). */
 function edgeWeight(a: NavWaypoint, b: NavWaypoint): number {
   return Math.hypot(a.x - b.x, a.z - b.z) + Math.abs(a.y - b.y) * 2;
@@ -294,4 +310,54 @@ export function buildGridNav(input: GridNavInput): NavGraph {
     startRadius: START_RADIUS,
     coverRadius: COVER_RADIUS,
   };
+}
+
+/* ------------------------------ straight-walk check ------------------------------ */
+
+/** What a straight walking test needs from an arena (GameMap fits). */
+export interface WalkSurface {
+  solids: readonly Solid[];
+  supportHeightAt(x: number, z: number, feetY: number): number;
+  rampHeightAt(x: number, z: number): number | null;
+}
+
+/** Radius of the straight-walk test: 2 cm inside the body so a body flush against a wall still counts as clear. */
+const WALK_RADIUS = CAPSULE_RADIUS - 0.02;
+/** Sample spacing of the straight-walk test (m). */
+const WALK_SAMPLE = 0.25;
+
+/**
+ * True when a walking body (the bot capsule) can go in a straight line from one point to another.
+ * Samples the segment and applies the same rules as bot movement: no solid overlapping the body
+ * in its height band, no ledge or drop beyond the step height, no ramp face. `radius` defaults
+ * to the body radius and can be raised for a wider corridor.
+ */
+export function straightWalkClear(
+  surface: WalkSurface,
+  x0: number,
+  y0: number,
+  z0: number,
+  x1: number,
+  y1: number,
+  z1: number,
+  radius: number = WALK_RADIUS,
+): boolean {
+  const dist = Math.hypot(x1 - x0, z1 - z0);
+  const steps = Math.max(1, Math.ceil(dist / WALK_SAMPLE));
+  let cy = y0;
+  for (let k = 1; k <= steps; k++) {
+    const t = k / steps;
+    const x = x0 + (x1 - x0) * t;
+    const z = z0 + (z1 - z0) * t;
+    const support = surface.supportHeightAt(x, z, cy);
+    if (Math.abs(support - cy) > STEP_UP + 0.03) return false;
+    cy = support;
+    for (const s of surface.solids) {
+      if (s.maxY <= cy + STEP_UP || s.minY >= cy + BODY_HEIGHT - 0.04) continue;
+      if (circleOverlapsBox(x, z, radius, s.minX, s.maxX, s.minZ, s.maxZ)) return false;
+    }
+    const ramp = surface.rampHeightAt(x, z);
+    if (ramp !== null && ramp > cy + STEP_UP + 0.01) return false;
+  }
+  return Math.abs(cy - y1) <= STEP_UP + 0.03;
 }

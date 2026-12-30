@@ -928,6 +928,7 @@ export class GameEngine {
     return {
       models: pickupLoadLog.map((r) => ({ ...r })),
       poolSize: getPickupPool(this.map).length,
+      pool: getPickupPool(this.map).map((s) => ({ x: s.x, z: s.z })),
       spawns: this.sim.pickups.map((pk) => ({ id: pk.id, kind: pk.kind, x: pk.x, y: pk.y, z: pk.z, active: pk.active })),
       ...this.renderer.getPickupProbe(),
     };

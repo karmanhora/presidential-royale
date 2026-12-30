@@ -1,3 +1,4 @@
+import { nearestNavNode, straightWalkClear } from "./maps/nav";
 import type { GameMap, MapPickupKind, MapPickupSpot } from "./maps/types";
 import type { Solid } from "./map";
 import { PICKUPS } from "./pickups";
@@ -9,6 +10,10 @@ import type { PickupState, SimulationState } from "./types";
  * positions on the map, and every pickup that finishes its respawn timer moves to another free
  * spot. Meme power-up pads stay at the named districts (Library, Town Hall, Diner; Pool, Steps,
  * Garden; Pool, Vault, Dock).
+ *
+ * Run 2.11: every pool spot is also checked for bot reachability. A spot is kept only when a
+ * bot can path to it through the nav graph and walk the last metres straight to the pickup
+ * (see botCanCollectAt), so a rolled or relocated pickup is never somewhere bots cannot get to.
  */
 
 /** The eight pickups of a match: two of each kind. */
@@ -44,6 +49,10 @@ const RELOCATE_MIN_SHIFT = 5;
 const RELOCATE_ACTOR_CLEARANCE = 4;
 /** Respawn spacing from the other pickups (tried in steps, like the pairs at match start). */
 const RELOCATE_PAIR_DISTANCES = [6.5, 4, 3] as const;
+/** Clear corridor (m) of the straight final walk from the nearest nav node to a spot: bot body + reach slack. */
+const FINAL_LEG_RADIUS = 0.5;
+/** Highest nav node a bot can walk from to a ground pickup (m); raised nodes are ledges, not walk-offs. */
+const FINAL_NODE_MAX_Y = 0.5;
 
 export interface PickupSpot {
   x: number;
@@ -80,6 +89,69 @@ function onGround(map: GameMap, x: number, z: number): boolean {
   return Math.abs(h) <= 0.05;
 }
 
+const mainNavCache = new WeakMap<GameMap, Uint8Array>();
+
+/**
+ * Nav nodes of the component bots play on: the connected component that holds most of the team
+ * spawns and patrol stops (all of them on every shipped map). Cached per map.
+ */
+function mainNavNodes(map: GameMap): Uint8Array {
+  const cached = mainNavCache.get(map);
+  if (cached) return cached;
+  const nav = map.nav;
+  const n = nav.waypoints.length;
+  const comp = new Int32Array(n).fill(-1);
+  let count = 0;
+  for (let i = 0; i < n; i++) {
+    if (comp[i] !== -1) continue;
+    const stack = [i];
+    comp[i] = count;
+    while (stack.length > 0) {
+      const u = stack.pop() as number;
+      for (const v of nav.adj[u]) {
+        if (comp[v] === -1) {
+          comp[v] = count;
+          stack.push(v);
+        }
+      }
+    }
+    count += 1;
+  }
+  const sizes = new Array<number>(count).fill(0);
+  for (let i = 0; i < n; i++) sizes[comp[i]] += 1;
+  const votes = new Array<number>(count).fill(0);
+  const seeds = [
+    nearestNavNode(nav, map.spawns.red.x, map.spawns.red.y, map.spawns.red.z),
+    nearestNavNode(nav, map.spawns.blue.x, map.spawns.blue.y, map.spawns.blue.z),
+    ...nav.patrolRoute,
+  ];
+  for (const s of seeds) votes[comp[s]] += 1;
+  let main = 0;
+  for (let c = 1; c < count; c++) {
+    if (votes[c] > votes[main] || (votes[c] === votes[main] && sizes[c] > sizes[main])) main = c;
+  }
+  const mask = new Uint8Array(n);
+  for (let i = 0; i < n; i++) mask[i] = comp[i] === main ? 1 : 0;
+  mainNavCache.set(map, mask);
+  return mask;
+}
+
+/**
+ * Run 2.11: can a bot reach and collect a pickup at this spot? A bot paths to the nav node
+ * nearest the pickup (steerGoal picks nearestNavNode) and walks the last metres straight to it.
+ * The spot needs that node in the main walkable component, on the ground, with a straight final
+ * walk from the node to the spot clear for the bot body (no wall, parked car, fence, hedge solid,
+ * ledge or ramp face in between). Spots that fail are dropped from the pool.
+ */
+function botCanCollectAt(map: GameMap, x: number, z: number): boolean {
+  const nav = map.nav;
+  const ni = nearestNavNode(nav, x, 0, z);
+  if (mainNavNodes(map)[ni] !== 1) return false;
+  const w = nav.waypoints[ni];
+  if (Math.abs(w.y) > FINAL_NODE_MAX_Y) return false;
+  return straightWalkClear(map, w.x, w.y, w.z, x, 0, z, FINAL_LEG_RADIUS);
+}
+
 /** Inside the play bounds, clear of both team spawns / safe zones, the meme pads and the power pad. */
 function clearOfFixedSpots(map: GameMap, x: number, z: number, edgeMargin: number): boolean {
   const b = map.bounds;
@@ -107,6 +179,8 @@ function isOpenSpot(map: GameMap, x: number, z: number, solidClear: number, ring
   if (!clearOfFixedSpots(map, x, z, edgeMargin)) return false;
   if (clearanceAt(map, x, z) < solidClear) return false;
   if (!onGround(map, x, z)) return false;
+  // Run 2.11: bots must be able to path to the spot and walk up to the pickup.
+  if (!botCanCollectAt(map, x, z)) return false;
   // Open ground: the ring around the spot must be clear too, so bots and players can walk in.
   for (let k = 0; k < 8; k++) {
     const a = (k / 8) * Math.PI * 2;

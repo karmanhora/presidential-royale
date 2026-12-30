@@ -25,7 +25,8 @@ const WAYPOINTS: readonly NavWaypoint[] = [
   { x: -20, y: 0, z: 0 },
   { x: -13.5, y: 0, z: 0 },
   { x: -12.5, y: 0, z: 6.8 },
-  { x: 0, y: 0, z: 8.2 },
+  // Run 2.11: moved north from z 8.2 so the lane edge from the Library corner clears the debate table.
+  { x: 0, y: 0, z: 9.6 },
   { x: 12.5, y: 0, z: 6.8 },
   { x: 12.5, y: 0, z: 0 },
   { x: 20, y: 0, z: 0 },
@@ -54,6 +55,18 @@ const WAYPOINTS: readonly NavWaypoint[] = [
   { x: 16.6, y: 4.1625, z: -10 },
   { x: 20, y: 2.25, z: -10 },
   { x: 26, y: 0, z: -10 },
+  // Run 2.11: bypass nodes (36-41) so every graph edge is a walkable line around the Run 2.8
+  // props: the parked car and van by the Library, the car by the Diner, the hydrant and the
+  // two mailboxes on Maple Avenue.
+  { x: -7.4, y: 0, z: 9.6 }, // 36 westParkEntry
+  { x: -7.4, y: 0, z: 17.8 }, // 37 westParkAvenue
+  { x: 9.31, y: 0, z: 9.6 }, // 38 eastParkEntry
+  { x: 9.31, y: 0, z: 17.8 }, // 39 eastParkAvenue
+  { x: -8.4, y: 0, z: 18.0 }, // 40 southAvenueWest
+  { x: 8.4, y: 0, z: 18.0 }, // 41 southAvenueEast
+  // 42: the lane from northWestFar to the west ramp foot grazed the hydrant; this turns the
+  // corner early so the walked line stays clear of it.
+  { x: -29.6, y: 0, z: -13.2 }, // 42 westLaneTurn
 ];
 
 /** Named node indices, in the order of WAYPOINTS. */
@@ -94,6 +107,13 @@ const N = {
   roofTopE: 33,
   roofRampE: 34,
   roofFootE: 35,
+  westParkEntry: 36,
+  westParkAvenue: 37,
+  eastParkEntry: 38,
+  eastParkAvenue: 39,
+  southAvenueWest: 40,
+  southAvenueEast: 41,
+  westLaneTurn: 42,
 } as const;
 
 const EDGES: readonly [number, number][] = [
@@ -105,7 +125,9 @@ const EDGES: readonly [number, number][] = [
   [N.westHqGap, N.northWestFar],
   [N.greenWest, N.greenWestInner],
   [N.greenWest, N.roofFootW],
-  [N.roofFootW, N.northWestFar],
+  // Run 2.11: turn early so the lane stays 1.9 m off the hydrant at (-28.2, -14.9).
+  [N.northWestFar, N.westLaneTurn],
+  [N.westLaneTurn, N.roofFootW],
   [N.roofFootW, N.roofRampW],
   [N.roofRampW, N.roofTopW],
   [N.roofTopW, N.roofWest],
@@ -120,8 +142,14 @@ const EDGES: readonly [number, number][] = [
   [N.greenSouthWest, N.greenSouth],
   [N.greenSouth, N.greenSouthEast],
   [N.greenSouthEast, N.greenEastInner],
-  [N.greenSouthWest, N.southMidWest],
-  [N.greenSouthEast, N.southMidEast],
+  // Run 2.11: the direct lane edges through the parked car and van (Library), the car (Diner) and
+  // the hydrant are replaced by bypasses around them.
+  [N.greenSouthWest, N.westParkEntry],
+  [N.westParkEntry, N.westParkAvenue],
+  [N.westParkAvenue, N.southMidWest],
+  [N.greenSouthEast, N.eastParkEntry],
+  [N.eastParkEntry, N.eastParkAvenue],
+  [N.eastParkAvenue, N.southMidEast],
   [N.greenEastInner, N.greenEast],
   [N.greenEast, N.eastBypassIn],
   [N.eastBypassIn, N.eastBypass],
@@ -131,8 +159,11 @@ const EDGES: readonly [number, number][] = [
   [N.eastHqGap, N.northEastFar],
   [N.southWestFar, N.southWest],
   [N.southWest, N.southMidWest],
-  [N.southMidWest, N.southCentre],
-  [N.southCentre, N.southMidEast],
+  // Run 2.11: Maple Avenue leg steps north around the two mailboxes.
+  [N.southMidWest, N.southAvenueWest],
+  [N.southAvenueWest, N.southCentre],
+  [N.southCentre, N.southAvenueEast],
+  [N.southAvenueEast, N.southMidEast],
   [N.southMidEast, N.southEast],
   [N.southEast, N.southEastFar],
   [N.northWestFar, N.northWest],

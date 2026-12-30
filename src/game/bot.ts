@@ -1,11 +1,11 @@
 import type { CampaignClass, Team } from "../data/roster";
 import type { EmoteId } from "../data/emotes";
 import type { SfxName } from "./audio/synth";
-import { findPath, navDistances } from "./maps/nav";
+import { findPath, navDistances, nearestNavNode, straightWalkClear } from "./maps/nav";
 import type { Solid } from "./map";
 import type { GameMap, NavGraph } from "./maps/types";
 import { clamp, lerp, rayAABB, rayCylinder, resolveCircleAgainstSolids } from "./math";
-import type { BotEquipped, BotState, SimulationState } from "./types";
+import type { BotEquipped, BotState, PickupState, SimulationState } from "./types";
 import { reloadCuesFor, weaponById, type WeaponDef, type WeaponId } from "./weapons";
 import { CTF, PICKUPS, botNeedsPickup } from "./pickups";
 
@@ -184,18 +184,7 @@ function wrapAngle(angle: number): number {
 }
 
 function nearestNode(nav: NavGraph, x: number, y: number, z: number): number {
-  let best = 0;
-  let bestD = Infinity;
-  const nodes = nav.waypoints;
-  for (let i = 0; i < nodes.length; i++) {
-    const w = nodes[i];
-    const d = Math.hypot(w.x - x, w.z - z) + Math.abs(w.y - y) * 1.5;
-    if (d < bestD) {
-      bestD = d;
-      best = i;
-    }
-  }
-  return best;
+  return nearestNavNode(nav, x, y, z);
 }
 
 /** Clear line of sight between two points against the map solids and the ground. */
@@ -359,6 +348,7 @@ export function resetBot(sim: SimulationState, bot: BotState): void {
   bot.anchorZ = at.z;
   bot.facing = spawn.yaw + Math.PI;
   bot.active = true;
+  botPickupTarget.delete(bot);
   bot.hp = bot.maxHp;
   bot.shield = BOT_CONFIG.maxShield;
   bot.shieldRegenTimer = 0;
@@ -623,7 +613,17 @@ function steerGoal(
 ): [number, number] {
   const nav = map.nav;
   const straightDist = Math.hypot(gx - bot.x, gz - bot.z);
-  if (allowDirect && straightDist < 11 && Math.abs(gy - bot.y) < 1.6) {
+  // Run 2.11: the direct walk is only taken when the straight line is really walkable for the
+  // bot body on its own level. A pickup or target behind a wall inside the 11 m shortcut used
+  // to pull the bot straight into the wall: stuck and graph mode traded every other step and
+  // the bot never got around. Now it follows the waypoint graph until a clear straight walk
+  // opens up.
+  if (
+    allowDirect &&
+    straightDist < 11 &&
+    Math.abs(gy - bot.y) < 1.6 &&
+    straightWalkClear(map, bot.x, bot.y, bot.z, gx, gy, gz)
+  ) {
     bot.path = [];
     bot.pathGoal = -1;
     return [gx, gz];
@@ -667,12 +667,15 @@ function bestStartNode(map: GameMap, bx: number, by: number, bz: number, to: num
     // Start nodes must sit on the bot's own level; anything higher is climbed through the graph.
     if (first > nav.startRadius || Math.abs(w.y - by) > 0.9) continue;
     if (!Number.isFinite(dist[i])) continue;
-    if (first > 1.2 && !hasLineOfSight(map, bx, by + 1.0, bz, w.x, w.y + 1.0, w.z)) continue;
     const cost = first + dist[i];
-    if (cost < bestCost) {
-      bestCost = cost;
-      best = i;
-    }
+    if (cost >= bestCost) continue;
+    // Run 2.11: the first leg is a straight walk, so the whole body must fit along it. The thin
+    // line-of-sight test missed pole corners and wall edges, and a bot that picked such a start
+    // node jammed on the corner (stuck, same path again). A node that fails is skipped; if none
+    // passes, best stays the bot's own node (from), which needs no start leg.
+    if (first > 0.05 && !straightWalkClear(map, bx, by, bz, w.x, w.y, w.z)) continue;
+    bestCost = cost;
+    best = i;
   }
   return best;
 }
@@ -895,21 +898,45 @@ interface BotGoal {
   z: number;
 }
 
+/**
+ * Run 2.11: the pickup a bot has committed to (pickup id). A bot starts on the nearest needed
+ * pickup within PICKUPS.botSeekRange straight-line metres and keeps walking to it until it is
+ * collected, no longer needed, or out of PICKUP_COMMIT_DROP metres. Without the commit a pickup
+ * across a block (close on a straight line, long walk around) fell out of the 24 m range in the
+ * middle of the detour: the bot went back to patrol, saw it again, and paced at the 24 m line.
+ */
+const botPickupTarget = new WeakMap<BotState, number>();
+/** Straight-line distance at which a committed pickup goal is dropped (m). */
+const PICKUP_COMMIT_DROP = 48;
+
 /** Nearest active pickup this bot would use (health, shield, ammo) within reach, else null. */
 function botPickupGoal(sim: SimulationState, bot: BotState): BotGoal | null {
   const weapon = weaponById(bot.weaponId);
-  let best: BotGoal | null = null;
+  const needed = (pk: PickupState): boolean =>
+    pk.active && botNeedsPickup(pk.kind, bot.hp, bot.shield, bot.ammo, bot.reserve, weapon.magSize);
+  const committedId = botPickupTarget.get(bot);
+  if (committedId !== undefined) {
+    const pk = sim.pickups.find((p) => p.id === committedId);
+    if (pk && needed(pk) && Math.hypot(pk.x - bot.x, pk.z - bot.z) < PICKUP_COMMIT_DROP) {
+      return { x: pk.x, y: pk.y, z: pk.z };
+    }
+  }
+  let best: PickupState | null = null;
   let bestDist: number = PICKUPS.botSeekRange;
   for (const pk of sim.pickups) {
-    if (!pk.active) continue;
-    if (!botNeedsPickup(pk.kind, bot.hp, bot.shield, bot.ammo, bot.reserve, weapon.magSize)) continue;
+    if (!needed(pk)) continue;
     const d = Math.hypot(pk.x - bot.x, pk.z - bot.z);
     if (d < bestDist) {
       bestDist = d;
-      best = { x: pk.x, y: pk.y, z: pk.z };
+      best = pk;
     }
   }
-  return best;
+  if (best === null) {
+    botPickupTarget.delete(bot);
+    return null;
+  }
+  botPickupTarget.set(bot, best.id);
+  return { x: best.x, y: best.y, z: best.z };
 }
 
 /**
