@@ -504,7 +504,7 @@ export interface CtfState {
   eventTeam: Team | null;
 }
 
-/** Player match stats for the results screen (Run 2.8). */
+/** Player match stats for the results screen (Run 2.8; Run 2.15 adds knockouts, captures and the long shot). */
 export interface PlayerStats {
   shotsFired: number;
   shotsHit: number;
@@ -512,6 +512,12 @@ export interface PlayerStats {
   damageDealt: number;
   deaths: number;
   cashPickups: number;
+  /** Player knockouts (same count as SimulationState.playerKos). */
+  knockouts: number;
+  /** Player captures: flags in Capture the Flag, districts in Skirmish. */
+  captures: number;
+  /** Distance (m) of the player's longest knockout, 0 when none. */
+  longestKo: number;
 }
 
 export interface KnockoutBanner {

@@ -172,7 +172,7 @@ export interface DamageSnapshot {
 
 export const MAX_HP = 100;
 export const MAX_SHIELD = 100;
-const EMPTY_STATS: PlayerStats = { shotsFired: 0, shotsHit: 0, headshots: 0, damageDealt: 0, deaths: 0, cashPickups: 0 };
+const EMPTY_STATS: PlayerStats = { shotsFired: 0, shotsHit: 0, headshots: 0, damageDealt: 0, deaths: 0, cashPickups: 0, knockouts: 0, captures: 0, longestKo: 0 };
 
 const INITIAL_FEED: FeedEntry[] = [
   { id: -1, line: "O'Bama ▸ Shrub", team: "blue" },

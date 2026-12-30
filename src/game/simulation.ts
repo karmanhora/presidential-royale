@@ -320,7 +320,7 @@ export function createSimulation(
     ctf: mode === "ctf" ? makeCtfState(map, team) : null,
     toast: null,
     toastSerial: 0,
-    stats: { shotsFired: 0, shotsHit: 0, headshots: 0, damageDealt: 0, deaths: 0, cashPickups: 0 },
+    stats: { shotsFired: 0, shotsHit: 0, headshots: 0, damageDealt: 0, deaths: 0, cashPickups: 0, knockouts: 0, captures: 0, longestKo: 0 },
     lastHit: null,
     team,
     politicianId: loadout.politician.id,
@@ -1209,7 +1209,54 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
 
   // Lobbed projectiles (Red Tape glob, Pork Barrel) skip the hitscan path.
   if (weapon.projectile !== "none") {
-    launchProjectile(sim, weapon, muzzleX, muzzleY, muzzleZ, vdx, vdy, vdz);
+    // Aim the lob from the muzzle at the point under the crosshair (first solid or ground hit
+    // on the view ray, or the weapon's reach), not along the raw view direction: the muzzle sits
+    // below and beside the camera ray, so the old raw direction threw close-range lobs metres
+    // off the crosshair (worst in third person, where the camera is a whole shoulder away).
+    let aimT = weapon.range;
+    for (const s of sim.map.solids) {
+      const t = rayAABB(aimX, aimY, aimZ, vdx, vdy, vdz, s, aimT);
+      if (t < aimT) aimT = t;
+    }
+    if (vdy < -1e-6) {
+      const groundT = -aimY / vdy;
+      if (groundT > 0 && groundT < aimT) aimT = groundT;
+    }
+    // An enemy under the crosshair is the aim point too, so the lob heads straight at them
+    // instead of at the empty street far behind them.
+    for (const d of sim.bots) {
+      if (!d.active || d.team === sim.team) continue;
+      const bodyT = rayCylinder(
+        aimX,
+        aimY,
+        aimZ,
+        vdx,
+        vdy,
+        vdz,
+        d.anchorX,
+        d.anchorZ,
+        BOT_HIT_RADIUS,
+        d.anchorY + BOT_HIT_BOTTOM,
+        d.anchorY + BOT_HIT_TOP,
+        aimT,
+      );
+      if (Number.isFinite(bodyT) && bodyT < aimT) aimT = bodyT;
+    }
+    // Never aim behind or right at the muzzle: lobs at close walls or at the player's feet go
+    // at least 2.5 m ahead.
+    const toMuzzle = (muzzleX - aimX) * vdx + (muzzleY - aimY) * vdy + (muzzleZ - aimZ) * vdz;
+    aimT = Math.max(aimT, toMuzzle + 2.5);
+    const ax = aimX + vdx * aimT;
+    const ay = aimY + vdy * aimT;
+    const az = aimZ + vdz * aimT;
+    let ldx = ax - muzzleX;
+    let ldy = ay - muzzleY;
+    let ldz = az - muzzleZ;
+    const llen = Math.hypot(ldx, ldy, ldz) || 1;
+    ldx /= llen;
+    ldy /= llen;
+    ldz /= llen;
+    launchProjectile(sim, weapon, muzzleX, muzzleY, muzzleZ, ldx, ldy, ldz);
     applyRecoil(sim, weapon);
     return;
   }
@@ -1235,6 +1282,8 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
     pellets: number;
     /** Run 2.8: at least one pellet struck the head hitbox (x2, or 200 for the Marksman). */
     headshot: boolean;
+    /** Nearest pellet hit distance (m) from the shot origin, used for the long-shot highlight. */
+    dist: number;
     dirX: number;
     dirZ: number;
   };
@@ -1335,6 +1384,7 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
       if (existing) {
         existing.damage += damage;
         existing.pellets += 1;
+        existing.dist = Math.min(existing.dist, dummyT);
         existing.headshot = existing.headshot || hitHead;
         existing.dirX += dx / horiz;
         existing.dirZ += dz / horiz;
@@ -1344,6 +1394,7 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
           damage,
           pellets: 1,
           headshot: hitHead,
+          dist: dummyT,
           dirX: dx / horiz,
           dirZ: dz / horiz,
         });
@@ -1364,6 +1415,8 @@ function fireWeapon(sim: SimulationState, weapon: WeaponDef): void {
     const ko = damageDummy(sim, agg.dummy, agg.damage, agg.dirX / len, agg.dirZ / len, push, weapon.burstCount, {
       mark: true,
       headshot: agg.headshot,
+      // Shot distance is measured from the player, not the third-person camera behind them.
+      koDist: Math.hypot(agg.dummy.anchorX - sim.player.x, agg.dummy.anchorZ - sim.player.z),
     });
     hitAny = true;
     if (ko) knockoutAny = true;
@@ -1758,6 +1811,8 @@ function damageDummy(
     opinion?: boolean;
     credit?: KnockoutCredit;
     headshot?: boolean;
+    /** Distance from the player to the victim (m), for the long-shot highlight. */
+    koDist?: number;
   } = {},
 ): boolean {
   const len = Math.hypot(dirX, dirZ) || 1;
@@ -1801,6 +1856,8 @@ function damageDummy(
     knockout = true;
     const credit = opts.credit ?? playerCredit(sim);
     if (credit.byPlayer) {
+      sim.stats.knockouts += 1;
+      if (opts.koDist !== undefined && opts.koDist > sim.stats.longestKo) sim.stats.longestKo = opts.koDist;
       addOpinion(sim, OPINION.gainKnockout);
       // Economy: a knockout landed while one of the player's meme effects runs is a meme knockout.
       if (memeActive(sim)) sim.memeKos += 1;
@@ -2062,6 +2119,7 @@ function updateCtf(sim: SimulationState, dt: number): void {
       const home = ctf.home[enemy];
       if (Math.hypot(bx - home.x, bz - home.z) <= CTF.hqRadius && Math.abs(by - home.y) < 3) {
         ctf.captures[enemy] += 1;
+        if (flag.carrier === "player") sim.stats.captures += 1;
         const hs = ctf.home[owner];
         flag.state = "home";
         flag.carrier = null;
@@ -2231,6 +2289,7 @@ function updateCaptures(sim: SimulationState, dt: number): void {
         slot.hold = CAPTURE_HOLD_TIME;
         slot.captured = true;
         sim.captures += 1;
+        sim.stats.captures += 1;
         sim.captureSerial += 1;
         sim.captureFlash = {
           serial: sim.captureSerial,
@@ -2632,7 +2691,10 @@ function impactProjectile(
     hitDummy.slowTimer = Math.max(hitDummy.slowTimer, TAPE.slowTime);
     const ko = damageDummy(sim, hitDummy, def.damage, dx / hlen, dz / hlen, def.knockback * 3, 10, {
       mark: true,
+      koDist: Math.hypot(sim.player.x - hitDummy.anchorX, sim.player.z - hitDummy.anchorZ),
     });
+    // One trigger pull is one shot: a glob that sticks to a rival counts as a hit for that shot.
+    sim.stats.shotsHit += 1;
     sim.events.push({ type: "hitmarker", kind: ko ? "knockout" : "hit" });
   }
 }
@@ -2693,11 +2755,15 @@ function explodeBarrel(sim: SimulationState, x: number, y: number, z: number): v
     const ux = distH > 1e-3 ? dx / hlen : -Math.sin(sim.player.yaw);
     const uz = distH > 1e-3 ? dz / hlen : -Math.cos(sim.player.yaw);
     const push = BARREL.knockback * (1 - 0.55 * clamp(dist / BARREL.radius, 0, 1));
-    const ko = damageDummy(sim, d, dmg, ux, uz, push, 30, { mark: true, burstDy: 0.5 });
+    const ko = damageDummy(sim, d, dmg, ux, uz, push, 30, { mark: true, burstDy: 0.5, koDist: dist });
     hitAny = true;
     if (ko) knockoutAny = true;
   }
-  if (hitAny) sim.events.push({ type: "hitmarker", kind: knockoutAny ? "knockout" : "hit" });
+  if (hitAny) {
+    // One barrel is one shot: a blast that reaches at least one rival counts as one hit.
+    sim.stats.shotsHit += 1;
+    sim.events.push({ type: "hitmarker", kind: knockoutAny ? "knockout" : "hit" });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -2842,7 +2908,7 @@ function resolveMelee(sim: SimulationState): void {
     tz / dist,
     MELEE.knockback,
     blindside ? 28 : 14,
-    { feedLine, burstDy: 0.4, mark: true },
+    { feedLine, burstDy: 0.4, mark: true, koDist: dist },
   );
   // damageDummy already added the flat hit gain; top up to the melee rate (blindside pays more).
   addOpinion(sim, (blindside ? OPINION.gainMeleeBlindside : OPINION.gainMeleeHit) - OPINION.gainHit);
