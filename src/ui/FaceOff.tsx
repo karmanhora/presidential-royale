@@ -23,7 +23,7 @@ const PHASE_COPY: Record<Exclude<IntroPhase, "suite">, { kicker: string; title: 
   jump: { kicker: "Campaign plane · Jump door", title: "Jump!", sub: "The whole lobby hits the door." },
   skyfall: { kicker: "Free fall", title: "Skyfall", sub: "Ten operatives. Two tickets. One landing zone." },
   parachute: { kicker: "Canopies open", title: "Parachute", sub: "Red stripes and blue stripes, straight to spawn." },
-  land: { kicker: "Touchdown", title: "Boots on the ground", sub: "Squads land at their spawns. Match start." },
+  land: { kicker: "Touchdown", title: "Boots on the ground", sub: "Both squads touch down. Match start." },
 };
 
 function phaseAt(elapsed: number): IntroPhase {

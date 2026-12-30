@@ -1075,6 +1075,9 @@ export class GameEngine {
     this.renderer.setCinematic(null);
     this.introRemaining = FEEL.intro.seconds;
     this.publishIntroCast();
+    // The payout may have raised the level title: refresh the live nameplate banner so it
+    // matches the new IntroCast (intro card, ultimate strip and results ticket).
+    this.renderer.refreshPlayerBanner();
     this.armIntroAssets();
     resetHits();
     publishHud(snapshotFromSimulation(this.sim, this.viewSnapshot()));

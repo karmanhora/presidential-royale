@@ -8,6 +8,8 @@ import { CAMPAIGN_CLASSES, getPolitician, type Politician, type Team } from "../
 import { bannerDataUrl, resolveBanner, resolveKoEffect, resolveTrail, type KoEffectKind, type TrailKind } from "../../data/shop";
 import { resolveAppliedCosmetics, type AppliedCosmetics, type EquippedIds } from "../cosmetics/apply";
 import { QUALITY_SPEC, type Quality } from "../../state/settings";
+import { getProfile } from "../../state/profile";
+import { levelFromXp } from "../../data/economy";
 import { eyeY } from "../aim";
 import { clampRenderCamera } from "../camera";
 import type { GameMap, MapPickupKind, MapSky } from "../maps/types";
@@ -1895,6 +1897,21 @@ export class Renderer {
     this.shakeTime = FEEL.knockout.shake.seconds;
   }
 
+  /**
+   * Run 2.14: re-render the player's nameplate banner from the live profile. Called on Play
+   * Again because the match payout can change the level title that the nameplate prints.
+   */
+  refreshPlayerBanner(): void {
+    const profile = getProfile();
+    const banner = resolveBanner(profile.equipped.banner);
+    if (!banner) return;
+    void bannerDataUrl(banner, getPolitician(this.politicianId).lastName.toUpperCase(), levelFromXp(profile.xp).title)
+      .then((url) => {
+        if (!this.disposed) this.operative.setBanner(url);
+      })
+      .catch(() => undefined);
+  }
+
   /** Run 2.14: the current president's ultimate config (clip, title, camera, billboard). */
   private ultConfig() {
     return FEEL.ultimate.byPolitician[this.politicianId] ?? FEEL.ultimate.byPolitician["ronald-grump"];
@@ -2108,7 +2125,6 @@ export class Renderer {
 
   /** Animate the per-president ultimate props for the current shot clock. */
   private updateCinematicFx(kind: SpecialKind, px: number, py: number, pz: number, renderYaw: number): void {
-    const cfg = this.ultConfig();
     const t = this.cinematicClock;
     const b = FEEL.ultimate.billboard;
     if (!this.cineHuge || !this.cineGlow) return;
@@ -2222,7 +2238,6 @@ export class Renderer {
       if (this.cineRaysPivot) this.cineRaysPivot.visible = false;
       for (const ring of this.cineRings) ring.visible = false;
     }
-    void cfg;
   }
 
   /** True when a camera point sits inside a solid or outside the map (pull the lens in). */

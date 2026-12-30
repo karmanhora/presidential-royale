@@ -557,24 +557,24 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
     for (const entry of entries) {
       const op = entry.op;
       if (!op) continue;
-      if (next === "suite") {
+      // Fallback presenters exist only for a missing president's suite line. They stay hidden
+      // for every other phase so an 11th operative never appears in the jump or on the ground.
+      if (next === "suite" || entry.fallback) {
         op.setVisible(false);
-      } else if (next === "jump") {
+        continue;
+      }
+      if (next === "jump") {
         op.setVisible(false);
         op.play("story_skyfall", true, 0);
       } else if (next === "skyfall") {
         op.setVisible(true);
-        if (!entry.fallback) op.play("story_skyfall", true, skip);
+        op.play("story_skyfall", true, skip);
       } else if (next === "parachute") {
-        if (!entry.fallback) {
-          op.setVisible(true);
-          op.play("story_parachute", true, skip);
-        }
+        op.setVisible(true);
+        op.play("story_parachute", true, skip);
       } else if (next === "land") {
-        if (!entry.fallback) {
-          op.setVisible(true);
-          op.play("story_land_roll", false, 0.08, 1.2);
-        }
+        op.setVisible(true);
+        op.play("story_land_roll", false, 0.08, 1.2);
       }
     }
     for (const [index, chute] of chutes.entries()) {
@@ -678,7 +678,6 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
       camera.lookAt(-1.2, 31.25, planeZ + 3.2);
       camera.fov = 44;
       camera.updateProjectionMatrix();
-      let visibleCount = 0;
       entries.forEach((entry, index) => {
         const op = entry.op;
         if (!op || entry.fallback) return;
@@ -689,7 +688,6 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
           return;
         }
         op.setVisible(true);
-        visibleCount += 1;
         // Stream out of the port jump door, tip into skyfall, drop and trail aft.
         const out = 1.65 * et + 2.6 * et * et;
         const drop = 0.45 * et + 3.2 * et * et;
@@ -702,7 +700,6 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
         op.update(dt);
       });
       plane.visible = true;
-      void visibleCount;
       return;
     }
 

@@ -49,12 +49,9 @@ export function Cinematic({ seconds, total, kind = "rally", onSkip }: CinematicP
   const politician = getPolitician(player?.politicianId ?? "ronald-grump");
   const equipped = player?.equipped ?? null;
   const ratio = total > 0 ? Math.max(0, Math.min(1, seconds / total)) : 0;
-  const elapsed = Math.max(0, total - seconds);
-  const punch = Math.max(0, Math.min(1, elapsed / FEEL.ultimate.punchSeconds));
   const style = {
     "--cine-bar": `${FEEL.ultimate.letterboxPct}vh`,
     "--cine-accent": c.accent,
-    "--cine-punch": punch.toFixed(3),
   } as CSSProperties;
   const kindKey = Object.keys(KIND_BY_POLITICIAN).find((id) => KIND_BY_POLITICIAN[id] === kind) ?? "ronald-grump";
   return (

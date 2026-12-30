@@ -18,6 +18,7 @@ export class CinematicOperative {
   private readonly actions = new Map<string, THREE.AnimationAction>();
   private current: THREE.AnimationAction | null = null;
   private currentName: string | null = null;
+  private pendingPlay: { name: string; loop: boolean; fade: number; startAt: number } | null = null;
   private disposed = false;
   private readonly ownedGeometries: THREE.BufferGeometry[] = [];
 
@@ -32,6 +33,9 @@ export class CinematicOperative {
         const instance = instantiateOperative(template);
         const scene = instance.scene;
         scene.traverse((object) => {
+          // The GLB still carries its built-in blaster; story clips scale the weapon socket to
+          // zero, so hide the blaster meshes for good and the rest pose never shows a gun.
+          if (object.name && /blaster/i.test(object.name)) object.visible = false;
           const mesh = object as THREE.Mesh;
           if (!mesh.isMesh) return;
           mesh.frustumCulled = false;
@@ -43,6 +47,10 @@ export class CinematicOperative {
         this.root.add(scene);
         this.mixer = new THREE.AnimationMixer(scene);
         for (const clip of instance.animations) this.clips.set(clip.name, clip);
+        // A clip requested before the template arrived (first suite presenter) starts now.
+        const pending = this.pendingPlay;
+        this.pendingPlay = null;
+        if (pending) this.play(pending.name, pending.loop, pending.fade, pending.startAt);
         return true;
       })
       .catch((error) => {
@@ -60,7 +68,11 @@ export class CinematicOperative {
    * `startAt` (seconds) skips the opening of a clip, e.g. the rise from the landing crouch.
    */
   play(name: string, loop = true, fade = 0.12, startAt = 0): boolean {
-    if (!this.mixer) return false;
+    if (!this.mixer) {
+      // Template still loading: remember the request and start it as soon as the mixer exists.
+      this.pendingPlay = { name, loop, fade, startAt };
+      return true;
+    }
     let action = this.actions.get(name);
     if (!action) {
       const clip = this.clips.get(name);
