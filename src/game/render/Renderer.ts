@@ -53,7 +53,7 @@ import {
 import { FirstPersonViewModel } from "./viewmodel";
 
 /** Equipped shop items and level title handed to the arena renderer when a match starts. */
-export interface RendererCosmetics {
+interface RendererCosmetics {
   equipped: EquippedIds;
   title: string;
 }

@@ -16,7 +16,7 @@ export type MeleeSkinId = "letter-opener" | "golden-scissors" | "executive-pen";
 
 export type MeleeModelId = MeleeSkinId;
 
-export type WeaponFireSfx = "rifle" | "filibusterSmg" | "exitPoll" | "redTapeFire" | "scatter" | "porkThump";
+type WeaponFireSfx = "rifle" | "filibusterSmg" | "exitPoll" | "redTapeFire" | "scatter" | "porkThump";
 
 export interface WeaponDef {
   id: WeaponId;
@@ -183,7 +183,7 @@ export const SMG: WeaponDef = {
  * Exit Poll Marksman: slow semi-auto, high damage (2 hits = 120), tight aim zoom (0.58x FOV),
  * 5-round mag, 2.3 s reload. Hip fire is deliberately loose so it is an aim-down-sights gun.
  */
-export const MARKSMAN: WeaponDef = {
+const MARKSMAN: WeaponDef = {
   id: "marksman",
   slot: 1,
   name: "Exit Poll Marksman",
@@ -223,7 +223,7 @@ export const MARKSMAN: WeaponDef = {
  * Red Tape Launcher: lobbed sticky globs. 14 direct damage, 5 s tape patch that slows dummies
  * in 1.7 m. Low damage, area denial.
  */
-export const REDTAPE: WeaponDef = {
+const REDTAPE: WeaponDef = {
   id: "redtape",
   slot: 1,
   name: "Red Tape Launcher",
@@ -263,7 +263,7 @@ export const REDTAPE: WeaponDef = {
  * Pork Barrel Launcher: Town Hall power weapon, 3 barrels. Direct hit (1.3 m) 110 damage =
  * one-hit knockout; splash 70 at 2.5 m down to 20 at 6.5 m; knockback on every target in 6.5 m.
  */
-export const PORKBARREL: WeaponDef = {
+const PORKBARREL: WeaponDef = {
   id: "porkbarrel",
   slot: 1,
   name: "Pork Barrel Launcher",
@@ -328,7 +328,7 @@ export function secondaryWeaponFor(primary: WeaponId): WeaponId {
 }
 
 /** One reload sound cue: `at` is the reload progress (0..1) that matches the viewmodel hand pose. */
-export interface ReloadCue {
+interface ReloadCue {
   at: number;
   sfx: SfxName;
 }
@@ -379,7 +379,7 @@ export function weaponDisplayName(weapon: WeaponDef, team: Team): string {
 // Melee skins (same stats, three props) and melee tuning
 // ---------------------------------------------------------------------------
 
-export interface MeleeSkinDef {
+interface MeleeSkinDef {
   id: MeleeSkinId;
   name: string;
   kicker: string;

@@ -17,7 +17,7 @@ import obamaModelUrl from "../../assets/models/operative-obama.glb?url";
  * changes. Templates stay cached for the session so switching back does not fetch again.
  */
 
-export type OperativeKey = "grump" | "shrub" | "byden" | "obama";
+type OperativeKey = "grump" | "shrub" | "byden" | "obama";
 
 const KEY_BY_ID: Record<string, OperativeKey> = {
   "ronald-grump": "grump",
@@ -34,7 +34,7 @@ const URL_BY_KEY: Record<OperativeKey, string> = {
   obama: obamaModelUrl,
 };
 
-export function operativeKeyFor(politician: Politician): OperativeKey {
+function operativeKeyFor(politician: Politician): OperativeKey {
   return KEY_BY_ID[politician.id] ?? "grump";
 }
 
@@ -114,7 +114,7 @@ export function loadOperativeTemplate(politician: Politician): Promise<Operative
   return pending;
 }
 
-export interface OperativeInstance {
+interface OperativeInstance {
   scene: THREE.Object3D;
   animations: THREE.AnimationClip[];
 }

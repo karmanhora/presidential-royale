@@ -2056,7 +2056,7 @@ function buildPerimeter(): void {
   }
 }
 
-export interface ArenaGeometrySet {
+interface ArenaGeometrySet {
   opaque: THREE.BufferGeometry;
   gloss: THREE.BufferGeometry | null;
   glow: THREE.BufferGeometry;

@@ -34,7 +34,7 @@ export function isBobbleheadTestActive(): boolean {
   }
 }
 
-export interface BobbleheadInstall {
+interface BobbleheadInstall {
   /** Animation clips with translation tracks re-based onto the bobblehead rest pose. */
   animations: THREE.AnimationClip[];
   /**
@@ -111,7 +111,7 @@ export const BOBBLEHEAD_WEAPON_SCALE = 1.15;
  * Shared emote clips (operative-emotes.glb) Hips lift in metres. Measured without it: the shoes
  * sank up to 3.5 cm below the floor during Rally Dance on the bobblehead's shorter legs.
  */
-export const BOBBLE_EMOTE_LIFT = 0.033;
+const BOBBLE_EMOTE_LIFT = 0.033;
 /**
  * Nameplate heights for the shorter figure. The stack sits 0.14 m higher than the first pass so
  * raised emote hands and hair (peak top about 1.74 m) never cover the GRUMP pill (plate bottom

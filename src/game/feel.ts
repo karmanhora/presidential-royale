@@ -263,7 +263,6 @@ export function ultimateForPolitician(politicianId: string): UltimateConfig {
   return ultimateForKind(specialForPolitician(politicianId).kind);
 }
 
-export const VOTES_PER_KNOCKOUT = FEEL.votesPerKnockout;
 export const KNOCKOUT_VOTES = FEEL.votesPerKnockout;
 export const SCORE_TARGET = FEEL.scoreTarget;
 export const MATCH_START_SECONDS = FEEL.matchSeconds;

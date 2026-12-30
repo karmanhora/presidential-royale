@@ -11,7 +11,7 @@ import type { WeaponId } from "./weapons";
  * by rarity. Team-coloured goods follow the bot's team: Campaign Camo resolves to the team
  * variant, team trim and armbands stay team colours, and hats/back bling paint team colours.
  */
-export interface BotRecipe {
+interface BotRecipe {
   politicianId: string;
   classId: ClassId;
   weaponId: WeaponId;
@@ -23,7 +23,7 @@ export interface BotRecipe {
 }
 
 /** Weapons bots can carry: the hitscan primaries (the lobbed launchers stay player-only). */
-export const BOT_WEAPON_POOL: readonly WeaponId[] = ["rifle", "scattergun", "smg", "marksman"];
+const BOT_WEAPON_POOL: readonly WeaponId[] = ["rifle", "scattergun", "smg", "marksman"];
 
 function shuffle<T>(list: readonly T[], rng: () => number): T[] {
   const out = [...list];
@@ -35,7 +35,7 @@ function shuffle<T>(list: readonly T[], rng: () => number): T[] {
 }
 
 /** Pick one shop item with weight by rarity (common > rare > legendary > starter). */
-export function pickWeighted(items: readonly ShopItem[], rng: () => number = Math.random): ShopItem {
+function pickWeighted(items: readonly ShopItem[], rng: () => number = Math.random): ShopItem {
   if (items.length === 0) throw new Error("pickWeighted: empty pool");
   let total = 0;
   for (const item of items) total += RARITY_WEIGHT[item.rarity];

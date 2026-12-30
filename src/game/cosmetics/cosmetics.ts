@@ -121,7 +121,7 @@ function each(root: THREE.Object3D, fn: (o: PatchedMesh, m: THREE.Material) => T
   });
 }
 
-export interface SkinPattern {
+interface SkinPattern {
   type: string;
   typeId: number;
   colors: [string, string, string];
@@ -129,7 +129,7 @@ export interface SkinPattern {
   on: "all" | "light";
 }
 
-export interface SkinMaterialDef {
+interface SkinMaterialDef {
   dark: string;
   light: string;
   metalness: number;
@@ -164,7 +164,7 @@ export interface SuitDef {
 
 export type TiePattern = "stripes" | "stars" | "polka";
 
-export interface TiesDef {
+interface TiesDef {
   team: Record<"red" | "blue", string>;
   motif: string;
   patterns: Record<TiePattern, { typeId: number; rule: string }>;

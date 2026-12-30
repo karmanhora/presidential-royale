@@ -27,7 +27,7 @@ interface PreviewRig {
 let rig: PreviewRig | null = null;
 let chain: Promise<unknown> = Promise.resolve();
 
-export const shopPreviewDebug = {
+const shopPreviewDebug = {
   started: 0,
   done: 0,
   failed: 0,

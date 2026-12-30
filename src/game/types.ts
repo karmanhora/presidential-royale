@@ -52,7 +52,7 @@ export interface BurstEvent {
   knockout: boolean;
 }
 
-export interface MuzzleEvent {
+interface MuzzleEvent {
   type: "muzzle";
   x: number;
   y: number;
@@ -64,7 +64,7 @@ export interface MuzzleEvent {
   botId?: number;
 }
 
-export interface HitmarkerEvent {
+interface HitmarkerEvent {
   type: "hitmarker";
   kind: "hit" | "knockout";
   /** Run 2.8: the hit was a headshot (gold hitmarker + ding on knockout). */
@@ -72,7 +72,7 @@ export interface HitmarkerEvent {
 }
 
 /** Run 2.8: the player took damage, split into the shield and health parts for HUD numbers. */
-export interface DamageEvent {
+interface DamageEvent {
   type: "damage";
   shield: number;
   health: number;
@@ -84,7 +84,7 @@ export interface DamageEvent {
 export type MatchMode = "skirmish" | "ctf";
 
 /** Sound cue published by the simulation. The audio layer alone decides how it sounds. */
-export interface SfxEvent {
+interface SfxEvent {
   type: "sfx";
   name: SfxName;
   /** World position for attenuation (optional). */
@@ -127,7 +127,7 @@ export interface SpecialEvent {
 }
 
 /** An emote started on the taunt wheel (player) or by a bot after a knockout or capture. */
-export interface EmoteEvent {
+interface EmoteEvent {
   type: "emote";
   id: EmoteId;
   name: string;
@@ -141,7 +141,7 @@ export interface EmoteEvent {
 }
 
 /** A neutral district finished its hold timer and flipped to the player's campaign. */
-export interface CaptureEvent {
+interface CaptureEvent {
   type: "capture";
   district: string;
   x: number;
@@ -150,7 +150,7 @@ export interface CaptureEvent {
 }
 
 /** Run 2.13: one knockout happened, for the flash, extra confetti, comic word and camera shake. */
-export interface KnockoutFxEvent {
+interface KnockoutFxEvent {
   type: "knockoutFx";
   x: number;
   y: number;
@@ -281,7 +281,7 @@ export interface LastHit {
   team: Team;
 }
 
-export interface DummyState {
+interface DummyState {
   id: number;
   anchorX: number;
   anchorY: number;
@@ -411,7 +411,7 @@ export interface TapeZoneState {
   dummyId: number;
 }
 
-export interface ProjectileState {
+interface ProjectileState {
   id: number;
   kind: "tape" | "barrel";
   x: number;
@@ -424,7 +424,7 @@ export interface ProjectileState {
   spin: number;
 }
 
-export interface PowerPadState {
+interface PowerPadState {
   x: number;
   y: number;
   z: number;
@@ -432,7 +432,7 @@ export interface PowerPadState {
   respawnTimer: number;
 }
 
-export interface MemePadState {
+interface MemePadState {
   id: PadId;
   label: string;
   x: number;
@@ -470,7 +470,7 @@ export interface PickupState {
 export type PickupToastKind = MapPickupKind | "item";
 
 /** Latest player pickup toast (Run 2.9). */
-export interface PickupToast {
+interface PickupToast {
   kind: PickupToastKind;
   text: string;
   /** Seconds left on screen. */
@@ -478,7 +478,7 @@ export interface PickupToast {
 }
 
 /** One team flag in Capture the Flag (Run 2.8). */
-export interface CtfFlagState {
+interface CtfFlagState {
   state: "home" | "carried" | "dropped";
   /** "player" or a bot id while carried; null otherwise. */
   carrier: "player" | number | null;
@@ -527,7 +527,7 @@ export interface KnockoutBanner {
   maxTimer: number;
 }
 
-export interface GrenadeState {
+interface GrenadeState {
   active: boolean;
   flying: boolean;
   x: number;
@@ -543,7 +543,7 @@ export interface GrenadeState {
 }
 
 /** Hold timer for one neutral district (captured once per match). */
-export interface DistrictHold {
+interface DistrictHold {
   id: string;
   label: string;
   hold: number;
@@ -551,7 +551,7 @@ export interface DistrictHold {
 }
 
 /** HUD flash when a district finishes its hold (campaign payout line: district capture). */
-export interface CaptureFlash {
+interface CaptureFlash {
   serial: number;
   label: string;
   timer: number;
@@ -559,7 +559,7 @@ export interface CaptureFlash {
 }
 
 /** A rival bot noticed the player's emote: short deadpan bubble above its head. */
-export interface BotReact {
+interface BotReact {
   serial: number;
   text: string;
   timer: number;

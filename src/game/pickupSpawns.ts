@@ -17,7 +17,7 @@ import type { PickupState, SimulationState } from "./types";
  */
 
 /** The eight pickups of a match: two of each kind. */
-export const PICKUP_SPAWN_KINDS: readonly MapPickupKind[] = [
+const PICKUP_SPAWN_KINDS: readonly MapPickupKind[] = [
   "health",
   "health",
   "shield",
@@ -54,7 +54,7 @@ const FINAL_LEG_RADIUS = 0.5;
 /** Highest nav node a bot can walk from to a ground pickup (m); raised nodes are ledges, not walk-offs. */
 const FINAL_NODE_MAX_Y = 0.5;
 
-export interface PickupSpot {
+interface PickupSpot {
   x: number;
   z: number;
   y: number;

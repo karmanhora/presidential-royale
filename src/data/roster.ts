@@ -144,7 +144,3 @@ export function scattergunNameFor(team: Team): string {
   return team === "red" ? "Red Wave Scattergun" : "Blue Wave Scattergun";
 }
 
-export function teamColorFor(team: Team): string {
-  return team === "red" ? "#b3232a" : "#1d4e9e";
-}
-

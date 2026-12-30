@@ -4,8 +4,8 @@
  * never clips a lamp post, tree, bush, yard sign or Town Hall hedge.
  */
 
-export type MapleTreeType = "pine" | "round";
-export type MapleYardSign = [cell: number, x: number, z: number, ry: number];
+type MapleTreeType = "pine" | "round";
+type MapleYardSign = [cell: number, x: number, z: number, ry: number];
 
 /** Yard signs across lawns and HQ greens (fictional parody slogans only). */
 export const MAPLE_YARD_SIGNS: readonly MapleYardSign[] = [
@@ -95,7 +95,7 @@ export const MAPLE_TOWN_HALL_HEDGES: readonly [x: number, z: number][] = [
 ];
 
 /** A visual-only obstacle as a keep-clear circle: pickup centres stay at least r metres from (x, z). */
-export interface PickupDecorBlocker {
+interface PickupDecorBlocker {
   x: number;
   z: number;
   r: number;

@@ -17,7 +17,7 @@ import type { CinematicOperative } from "./cinematicOperative";
  * timing and nothing here changes simulation state.
  */
 
-export interface CraftDebug {
+interface CraftDebug {
   grip: number;
   gripErr: number;
   grounded: number;

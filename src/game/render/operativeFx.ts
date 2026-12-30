@@ -12,7 +12,7 @@ import { READING_TAUNT_LINE } from "../meme";
  * geometry, materials and textures for its owning rig to dispose.
  */
 
-export type BoxBuilder = (
+type BoxBuilder = (
   w: number,
   h: number,
   d: number,
@@ -192,7 +192,7 @@ export const MIC_FLASH_TIME = 0.7;
 export const BOOK_PITCH = -0.95;
 export const BOOK_YAW = 0.2;
 /** Alter-ego speed lines: x, y, z, length, z-tilt (root space, behind and beside the operative). */
-export const SPEED_STREAKS: readonly (readonly [number, number, number, number, number])[] = [
+const SPEED_STREAKS: readonly (readonly [number, number, number, number, number])[] = [
   [-0.55, 1.5, 0.35, 2.4, 0.06],
   [0.58, 1.2, 0.32, 2.2, -0.05],
   [-0.42, 0.9, -0.15, 1.9, 0.1],
@@ -250,7 +250,7 @@ export function createConfettiPuffMesh(teamHex: number): THREE.Mesh {
   return mesh;
 }
 
-export interface ScattergunParts {
+interface ScattergunParts {
   cream: THREE.BufferGeometry[];
   dark: THREE.BufferGeometry[];
   team: THREE.BufferGeometry[];

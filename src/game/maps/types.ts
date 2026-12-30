@@ -113,18 +113,18 @@ export interface MapLighting {
   exposure?: number;
 }
 
-export interface ProceduralWorld {
+interface ProceduralWorld {
   kind: "procedural";
 }
 
 /** GLB arenas (Capitol Hill Plaza, Redacted Island): the visual scene as-is, plus spinning pickup meshes (may be empty). */
-export interface GltfWorld {
+interface GltfWorld {
   kind: "gltf";
   scene: THREE.Group;
   spinners: readonly THREE.Object3D[];
 }
 
-export type MapWorld = ProceduralWorld | GltfWorld;
+type MapWorld = ProceduralWorld | GltfWorld;
 
 /** Everything the simulation, bot, HUD and renderer need to run one arena. */
 export interface GameMap {

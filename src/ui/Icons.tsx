@@ -18,16 +18,6 @@ function base(props: IconProps): IconProps {
   };
 }
 
-export function LockIcon(props: IconProps) {
-  return (
-    <svg {...base(props)} aria-hidden={props["aria-hidden"] ?? true}>
-      <rect x="5" y="10.5" width="14" height="9.5" rx="2" />
-      <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" />
-      <path d="M12 14.5v2" />
-    </svg>
-  );
-}
-
 export function CheckIcon(props: IconProps) {
   return (
     <svg {...base(props)} aria-hidden={props["aria-hidden"] ?? true}>
@@ -60,15 +50,6 @@ export function ArrowLeftIcon(props: IconProps) {
     <svg {...base(props)} aria-hidden={props["aria-hidden"] ?? true}>
       <path d="M19 12H5" />
       <path d="m11 6-6 6 6 6" />
-    </svg>
-  );
-}
-
-export function StarPinIcon(props: IconProps) {
-  return (
-    <svg {...base(props)} aria-hidden={props["aria-hidden"] ?? true}>
-      <circle cx="12" cy="12" r="8.5" />
-      <circle cx="12" cy="12" r="3.2" />
     </svg>
   );
 }

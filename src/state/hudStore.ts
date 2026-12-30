@@ -147,7 +147,7 @@ export interface HudSnapshot {
 
 export type HitKind = "hit" | "knockout";
 
-export interface HitSnapshot {
+interface HitSnapshot {
   id: number;
   kind: HitKind;
   /** Run 2.8: the hit was a headshot (headshot colour and ding). */
@@ -155,14 +155,14 @@ export interface HitSnapshot {
 }
 
 /** Run 2.13: one explosive knockout by the player, for the screen flash and comic word. */
-export interface KnockoutPulseSnapshot {
+interface KnockoutPulseSnapshot {
   id: number;
   word: string;
   seconds: number;
 }
 
 /** One damage event on the player, for the split shield / health floating numbers. */
-export interface DamageSnapshot {
+interface DamageSnapshot {
   id: number;
   shield: number;
   health: number;
@@ -170,8 +170,8 @@ export interface DamageSnapshot {
   fatal: boolean;
 }
 
-export const MAX_HP = 100;
-export const MAX_SHIELD = 100;
+const MAX_HP = 100;
+const MAX_SHIELD = 100;
 const EMPTY_STATS: PlayerStats = { shotsFired: 0, shotsHit: 0, headshots: 0, damageDealt: 0, deaths: 0, cashPickups: 0, knockouts: 0, captures: 0, longestKo: 0 };
 
 const INITIAL_FEED: FeedEntry[] = [
@@ -295,7 +295,7 @@ const hudListeners = new Set<Listener>();
 const hitListeners = new Set<Listener>();
 const damageListeners = new Set<Listener>();
 
-export function formatMatchTime(seconds: number): string {
+function formatMatchTime(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds + 0.0001));
   const m = Math.floor(total / 60);
   const s = total % 60;
@@ -307,7 +307,7 @@ function tenths(value: number): number {
   return Math.max(0, Math.ceil(value * 10) / 10);
 }
 
-export interface ViewSnapshot {
+interface ViewSnapshot {
   firstPerson: boolean;
   scoped: boolean;
   /** Run 2.13 face-off intro clock (remaining seconds and full length). */
@@ -600,11 +600,6 @@ function hudEqual(a: HudSnapshot, b: HudSnapshot): boolean {
 export function publishHud(next: HudSnapshot): void {
   if (hudEqual(hudSnapshot, next)) return;
   hudSnapshot = next;
-  for (const listener of hudListeners) listener();
-}
-
-export function resetHud(initial?: Partial<HudSnapshot>): void {
-  hudSnapshot = { ...INITIAL_HUD, ...initial };
   for (const listener of hudListeners) listener();
 }
 

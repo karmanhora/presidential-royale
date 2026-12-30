@@ -1,4 +1,4 @@
-export interface ControlLegendItem {
+interface ControlLegendItem {
   keys: string;
   action: string;
   detail: string;

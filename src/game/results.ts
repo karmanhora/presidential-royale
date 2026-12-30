@@ -5,7 +5,7 @@ import type { MatchMode, PlayerStats } from "./types";
  * Pure helpers so the results card, the README and the tests read the same numbers.
  */
 
-export interface MatchPlacing {
+interface MatchPlacing {
   /** 1 for the winning ticket, 2 for the losing ticket (two tickets per match). */
   place: 1 | 2;
   /** Short label for the stats grid, e.g. "1st of 2". */
@@ -70,7 +70,7 @@ export function matchHighlight(
 }
 
 /** Everything the results card prints, from one stats snapshot. */
-export interface MatchResultSummary {
+interface MatchResultSummary {
   placing: MatchPlacing;
   accuracy: number;
   accuracyDetail: string;

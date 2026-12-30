@@ -8,7 +8,7 @@ import { createArenaTextures, type ArenaTextureKey, type ArenaTextures } from ".
  * signs, decals, light pools and cones, glow, TV screens, mist, rings). Shared by the live
  * arena renderer and the match intro.
  */
-export interface MapleArenaVisual {
+interface MapleArenaVisual {
   group: THREE.Group;
   tvMaterial: THREE.MeshBasicMaterial;
   mistMesh: THREE.Mesh | null;

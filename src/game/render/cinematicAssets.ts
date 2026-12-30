@@ -120,7 +120,6 @@ export async function loadParachuteProp(team: Team): Promise<THREE.Object3D> {
 }
 
 let preloadPromise: Promise<void> | null = null;
-let preloadDone = false;
 
 /**
  * Warm every asset the match intro needs: the plane interior (first frame), then the exterior,
@@ -136,17 +135,10 @@ export function preloadCinematicAssets(): Promise<void> {
       loadBannerProp(),
       ...POLITICIANS.map((politician) => loadOperativeTemplate(politician)),
     ])
-      .then(() => {
-        preloadDone = true;
-      })
+      .then(() => undefined)
       .catch((error) => {
         console.warn("Cinematic assets failed to preload.", error);
-        preloadDone = true;
       });
   }
   return preloadPromise;
-}
-
-export function cinematicAssetsReady(): boolean {
-  return preloadDone;
 }

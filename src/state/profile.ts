@@ -20,10 +20,10 @@ import { shopItem, SHOP_ITEMS, STARTER_ITEMS, type ShopCategory, type ShopItem }
  * versioned key; every read is sanitised so older or hand-edited saves migrate safely.
  */
 
-export const PROFILE_STORAGE_KEY = "rvd.profile.v1";
-export const PROFILE_VERSION = 1;
+const PROFILE_STORAGE_KEY = "rvd.profile.v1";
+const PROFILE_VERSION = 1;
 
-export interface EquippedCosmetics {
+interface EquippedCosmetics {
   emote: EmoteId;
   weaponSkin: string | null;
   suit: string | null;
@@ -76,11 +76,11 @@ export interface MatchSummary {
   at: number;
 }
 
-export type BuyResult =
+type BuyResult =
   | { ok: true; item: ShopItem; balance: number }
   | { ok: false; reason: "unknown" | "owned" | "poor" | "premium"; item?: ShopItem };
 
-export type ClaimResult =
+type ClaimResult =
   | { ok: true; tier: number; reward: PassReward; label: string }
   | { ok: false; reason: "tier" | "locked" | "claimed" };
 
@@ -257,10 +257,6 @@ export function useProfile(): ProfileState {
   return useSyncExternalStore(subscribeProfile, getProfile, getProfile);
 }
 
-export function todayKey(now = new Date()): string {
-  return dayKey(now);
-}
-
 /** Today's "TODAY'S RALLY" row: 3 featured items seeded by the local calendar date. */
 export function dailyRow(now = new Date()): ShopItem[] {
   const ids = dailyRotation(dayKey(now), SHOP_ITEMS);
@@ -399,7 +395,7 @@ export function recordMatch(input: PayoutInput, now = new Date()): MatchSummary 
 // QA / debug hooks (window.__RVD_PROFILE__)
 // ---------------------------------------------------------------------------
 
-export interface ProfileDebugApi {
+interface ProfileDebugApi {
   get(): ProfileState;
   lastMatch(): MatchSummary | null;
   /** Replace fields for screenshots and probes (persists immediately). */
@@ -416,7 +412,7 @@ export interface ProfileDebugApi {
   dailyRow(): string[];
 }
 
-export const profileDebug: ProfileDebugApi = {
+const profileDebug: ProfileDebugApi = {
   get: () => state,
   lastMatch: () => lastMatch,
   seed(partial) {

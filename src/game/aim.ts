@@ -9,15 +9,15 @@ import type { WeaponDef } from "./weapons";
  */
 
 /** Eye height above the player's feet when standing (m). */
-export const EYE_HEIGHT_STANDING = 1.66;
+const EYE_HEIGHT_STANDING = 1.66;
 /** How far the eye drops at a full crouch or slide (m). */
-export const EYE_HEIGHT_CROUCH_DROP = 0.5;
+const EYE_HEIGHT_CROUCH_DROP = 0.5;
 
 /** Forward speed at which the movement spread term reaches its cap (m/s). */
 export const SPRINT_SPEED = 7.8;
 
 /** First-person eye height above the feet for a crouch blend in 0..1. */
-export function eyeHeight(crouchBlend: number): number {
+function eyeHeight(crouchBlend: number): number {
   const blend = Math.min(1, Math.max(0, crouchBlend));
   return EYE_HEIGHT_STANDING - EYE_HEIGHT_CROUCH_DROP * blend;
 }
@@ -28,10 +28,10 @@ export function eyeY(y: number, crouchBlend: number): number {
 }
 
 /** The player fields that decide shot spread. */
-export type SpreadState = Pick<PlayerState, "aiming" | "speed" | "grounded" | "crouching" | "sliding">;
+type SpreadState = Pick<PlayerState, "aiming" | "speed" | "grounded" | "crouching" | "sliding">;
 
 /** The weapon fields that decide shot spread. */
-export type SpreadWeapon = Pick<WeaponDef, "spreadHip" | "spreadAim" | "spreadMoveMax">;
+type SpreadWeapon = Pick<WeaponDef, "spreadHip" | "spreadAim" | "spreadMoveMax">;
 
 /**
  * Angular spread of one shot in radians for the current player state and weapon. Used by the

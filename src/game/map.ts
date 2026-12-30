@@ -37,15 +37,6 @@ export interface DistrictZone {
   maxY?: number;
 }
 
-export interface DummySpawn {
-  id: number;
-  x: number;
-  y: number;
-  z: number;
-  team: Team;
-  facing: number;
-}
-
 export const DECK = { minX: -16, maxX: 16, minZ: -13, maxZ: -7, y: 4.5 };
 export const PLAY_BOUNDS = { minX: -47.4, maxX: 47.4, minZ: -27.4, maxZ: 27.4 };
 
@@ -59,34 +50,12 @@ export const SPAWNS = {
   red: { x: 37, y: 0, z: 0, yaw: Math.PI / 2 },
 } as const;
 
-export const SPAWN_SAFE_ZONE: DistrictZone = {
-  id: "blue-hq",
-  label: "Blue HQ",
-  x: -37,
-  z: 0,
-  radius: 4.8,
-  team: "blue",
-};
-
 export const ZONES: readonly DistrictZone[] = [
   { id: "blue-hq", label: "Blue HQ", x: -37, z: 0, radius: 4.8, team: "blue" },
   { id: "library", label: "Library", x: -20, z: 18.4, radius: 3.4 },
   { id: "town-hall", label: "Town Hall", x: 0, z: 0, radius: 10.6 },
   { id: "diner", label: "Diner", x: 20, z: 18.4, radius: 3.4 },
   { id: "red-hq", label: "Red HQ", x: 37, z: 0, radius: 4.8, team: "red" },
-];
-
-export const DUMMY_SPAWNS: readonly DummySpawn[] = [
-  { id: 0, x: -27, y: 0, z: 0, team: "red", facing: Math.PI / 2 },
-  { id: 1, x: 27, y: 0, z: 0, team: "blue", facing: Math.PI / 2 },
-  { id: 2, x: -20, y: 0, z: -19, team: "red", facing: Math.PI / 2 },
-  { id: 3, x: 20, y: 0, z: -19, team: "blue", facing: Math.PI / 2 },
-  { id: 4, x: -20, y: 0, z: 18.4, team: "blue", facing: Math.PI / 2 },
-  { id: 5, x: 20, y: 0, z: 18.4, team: "red", facing: Math.PI / 2 },
-  { id: 6, x: -11.5, y: 0, z: 4.1, team: "red", facing: Math.PI / 2 },
-  { id: 7, x: 11.5, y: 0, z: 4.1, team: "blue", facing: Math.PI / 2 },
-  { id: 8, x: -4, y: DECK.y, z: -10, team: "red", facing: Math.PI / 2 },
-  { id: 9, x: 4, y: DECK.y, z: -10, team: "blue", facing: Math.PI / 2 },
 ];
 
 function solid(
@@ -247,7 +216,7 @@ export const SOLIDS: readonly Solid[] = [...buildSolids(), ...canopyColumnSolids
 /** Canopy columns are part of SOLIDS now; no extra camera-only blockers remain. */
 export const CAMERA_OCCLUDERS: readonly Solid[] = [];
 
-export function insideDeck(x: number, z: number): boolean {
+function insideDeck(x: number, z: number): boolean {
   return x >= DECK.minX && x <= DECK.maxX && z >= DECK.minZ && z <= DECK.maxZ;
 }
 

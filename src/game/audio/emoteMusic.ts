@@ -354,7 +354,7 @@ const PLANS: Record<GrooveStyle, GroovePlan> = {
   },
 };
 
-export interface EmoteGrooveOptions {
+interface EmoteGrooveOptions {
   bpm: number;
   style: GrooveStyle;
   /** Clip length in seconds. The beat fills the clip and stops there. */

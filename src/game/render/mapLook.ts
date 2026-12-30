@@ -3,7 +3,7 @@ import { mapleLightingFor, resolveMapleLightingPreset, type MapleLightingPreset 
 import type { GameMap, MapLighting } from "../maps/types";
 
 /** The live arena look for one map: Maple Heights swaps between its day and dusk presets. */
-export interface MapLook {
+interface MapLook {
   lighting: MapLighting;
   lightingPreset: MapleLightingPreset | null;
 }

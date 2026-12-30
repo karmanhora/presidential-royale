@@ -22,7 +22,7 @@ export type ShopCategory =
   | "trails"
   | "ko";
 
-export interface CategoryDef {
+interface CategoryDef {
   id: ShopCategory;
   label: string;
   kicker: string;
@@ -69,12 +69,12 @@ export const RARITY_WEIGHT: Record<Rarity, number> = {
   legendary: 1,
 };
 
-export interface BannerDef {
+interface BannerDef {
   slug: string;
   file: string;
 }
 
-export const BANNERS: Record<string, BannerDef> = {
+const BANNERS: Record<string, BannerDef> = {
   "banner-ballot-paper": { slug: "ballot_paper", file: "cosmetics/banners/ballot_paper.svg" },
   "banner-breaking-news": { slug: "breaking_news", file: "cosmetics/banners/breaking_news.svg" },
   "banner-rally-poster": { slug: "rally_poster", file: "cosmetics/banners/rally_poster.svg" },
@@ -83,7 +83,7 @@ export const BANNERS: Record<string, BannerDef> = {
   "banner-marble-plaque": { slug: "marble_plaque", file: "cosmetics/banners/marble_plaque.svg" },
 };
 
-export type WeaponSkinKey = "newsprint" | "camo" | "glitter-confetti" | "gold-standard";
+type WeaponSkinKey = "newsprint" | "camo" | "glitter-confetti" | "gold-standard";
 
 export interface ShopItem {
   id: string;
@@ -383,7 +383,7 @@ export const STARTER_ITEMS: readonly string[] = SHOP_ITEMS.filter(
 ).map((item) => item.id);
 
 /** Items that are only previewed on the locked premium pass lane. */
-export const PREMIUM_PREVIEW_ITEMS: Record<string, ShopItem> = {
+const PREMIUM_PREVIEW_ITEMS: Record<string, ShopItem> = {
   "premium-golden-era": {
     id: "premium-golden-era",
     category: "suits",
@@ -500,7 +500,7 @@ export function publicAsset(path: string): string {
 // Banner SVG text: replace {PLAYER} / {TITLE}, escaped
 // ---------------------------------------------------------------------------
 
-export function escapeXml(text: string): string {
+function escapeXml(text: string): string {
   return text
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -511,7 +511,7 @@ export function escapeXml(text: string): string {
 
 const svgCache = new Map<string, Promise<string>>();
 
-export function loadBannerSvg(banner: BannerDef): Promise<string> {
+function loadBannerSvg(banner: BannerDef): Promise<string> {
   let pending = svgCache.get(banner.slug);
   if (!pending) {
     pending = fetch(publicAsset(banner.file))
@@ -528,7 +528,7 @@ export function loadBannerSvg(banner: BannerDef): Promise<string> {
   return pending;
 }
 
-export function fillBannerSvg(svg: string, player: string, title: string): string {
+function fillBannerSvg(svg: string, player: string, title: string): string {
   return svg.replace(/\{PLAYER\}/g, escapeXml(player)).replace(/\{TITLE\}/g, escapeXml(title));
 }
 

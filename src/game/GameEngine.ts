@@ -69,7 +69,7 @@ import type { CtfState, MatchMode, PlayerStats } from "./types";
 const HUD_INTERVAL = 1 / 20;
 
 /** QA snapshot of one bot (allied or rival) in the 5v5 squads. */
-export interface BotDebugStats {
+interface BotDebugStats {
   id: number;
   team: string;
   slot: number;
@@ -169,13 +169,13 @@ function botDebugStats(sim: SimulationState, bot: BotState): BotDebugStats {
   };
 }
 
-export interface EngineCallbacks {
+interface EngineCallbacks {
   onPauseRequest: () => void;
   onLockChange: (locked: boolean) => void;
   onHit?: (kind: HitKind) => void;
 }
 
-export interface EngineDebugStats {
+interface EngineDebugStats {
   fps: number;
   frameMs: number;
   drawCalls: number;

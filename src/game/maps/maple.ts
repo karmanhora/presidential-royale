@@ -202,7 +202,7 @@ function buildNav(): NavGraph {
 }
 
 /** Maple Heights dusk lighting (unchanged from Run 2.1). */
-export const MAPLE_LIGHTING: MapLighting = {
+const MAPLE_LIGHTING: MapLighting = {
   background: 0x6b586d,
   fogColor: 0xa5708f,
   hemiSky: 0x9f97dc,
@@ -231,7 +231,7 @@ export const MAPLE_LIGHTING: MapLighting = {
  * Run 2.13 daytime Maple Heights: warm high sun, blue sky, light haze and crisp shadows.
  * Same shadow frustum as dusk so the two presets only differ in light, sky and fog.
  */
-export const MAPLE_DAY_LIGHTING: MapLighting = {
+const MAPLE_DAY_LIGHTING: MapLighting = {
   background: 0x7fb9ee,
   fogColor: 0xc6def2,
   fogDensityScale: 0.5,

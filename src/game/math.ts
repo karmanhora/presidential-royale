@@ -11,7 +11,7 @@ export function damp(rate: number, dt: number): number {
   return 1 - Math.exp(-rate * dt);
 }
 
-export interface RayBox {
+interface RayBox {
   minX: number;
   maxX: number;
   minY: number;
@@ -120,35 +120,6 @@ export function rayCylinder(
   return best;
 }
 
-/** Ray vs sphere. Returns entry distance or Infinity. */
-export function raySphere(
-  ox: number,
-  oy: number,
-  oz: number,
-  dx: number,
-  dy: number,
-  dz: number,
-  cx: number,
-  cy: number,
-  cz: number,
-  radius: number,
-  maxDist: number,
-): number {
-  const fx = ox - cx;
-  const fy = oy - cy;
-  const fz = oz - cz;
-  const b = 2 * (fx * dx + fy * dy + fz * dz);
-  const c = fx * fx + fy * fy + fz * fz - radius * radius;
-  const disc = b * b - 4 * c;
-  if (disc < 0) return Infinity;
-  const s = Math.sqrt(disc);
-  const t0 = (-b - s) / 2;
-  const t1 = (-b + s) / 2;
-  if (t0 >= 0 && t0 <= maxDist) return t0;
-  if (t1 >= 0 && t1 <= maxDist) return t1;
-  return Infinity;
-}
-
 /** Circle vs AABB distance test in the XZ plane. */
 export function circleOverlapsBox(
   x: number,
@@ -167,7 +138,7 @@ export function circleOverlapsBox(
 }
 
 /** XZ footprint and vertical span of a solid collider. */
-export interface CircleBox {
+interface CircleBox {
   minX: number;
   maxX: number;
   minY: number;

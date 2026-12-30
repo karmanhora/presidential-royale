@@ -6,7 +6,7 @@
 import { PICKUPS } from "../game/pickups";
 
 /** Earn table (Campaign Cash / XP). Every match is settled once, when it ends. */
-export const EARN = {
+const EARN = {
   matchComplete: { cash: 100, xp: 200 },
   win: { cash: 100, xp: 150 },
   ko: { cash: 10, xp: 25 },
@@ -111,14 +111,14 @@ export function computePayout(input: PayoutInput): PayoutResult {
 // XP and levels
 // ---------------------------------------------------------------------------
 
-export const LEVEL_CAP = 50;
+const LEVEL_CAP = 50;
 
 /** XP needed to advance from `level` to `level + 1`. Level N needs 500 + (N - 1) * 250. */
-export function xpToNext(level: number): number {
+function xpToNext(level: number): number {
   return 500 + (Math.max(1, level) - 1) * 250;
 }
 
-export interface LevelInfo {
+interface LevelInfo {
   level: number;
   /** XP earned inside the current level. */
   into: number;
@@ -140,7 +140,7 @@ export const LEVEL_TITLES: readonly { from: number; title: string; line: string 
   { from: 25, title: "President", line: "Hail to the chief." },
 ];
 
-export function titleForLevel(level: number): string {
+function titleForLevel(level: number): string {
   let title = LEVEL_TITLES[0].title;
   for (const entry of LEVEL_TITLES) {
     if (level >= entry.from) title = entry.title;
@@ -170,13 +170,6 @@ export function levelFromXp(xp: number): LevelInfo {
     level++;
   }
   return { level: LEVEL_CAP, into: 1, need: 1, floor, capped: true, title: titleForLevel(LEVEL_CAP) };
-}
-
-/** Total XP needed to reach a level (level 1 = 0). */
-export function xpForLevel(level: number): number {
-  let floor = 0;
-  for (let l = 1; l < Math.min(LEVEL_CAP, Math.max(1, level)); l++) floor += xpToNext(l);
-  return floor;
 }
 
 // ---------------------------------------------------------------------------
@@ -267,7 +260,7 @@ export function passTierFromXp(passXp: number): number {
   return Math.min(PASS_TIERS, Math.floor(total / PASS_XP_PER_TIER) + 1);
 }
 
-export interface PassProgress {
+interface PassProgress {
   tier: number;
   /** XP inside the current tier (0..1000). */
   into: number;

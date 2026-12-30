@@ -54,10 +54,10 @@ const SKIN_HEX: Record<string, number> = {
 };
 
 /** Viewmodel camera: fixed 55° vertical so the gun does not stretch at the wide world FOV. */
-export const VIEW_FOV = 55;
+const VIEW_FOV = 55;
 
 /** Viewmodel camera near plane (v3 REPORT.md: 0.01 or less so close sights never clip). */
-export const VIEW_NEAR = 0.01;
+const VIEW_NEAR = 0.01;
 
 /** ADS blend rate: 95 % of the move in ~176 ms, 99 % in ~270 ms. */
 const ADS_BLEND_RATE = 17;

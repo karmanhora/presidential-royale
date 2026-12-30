@@ -145,7 +145,7 @@ const FOOTPRINT_SAMPLES: readonly (readonly [number, number])[] = [
 ];
 const HASH_CELL = 3;
 
-export interface GridNavInput {
+interface GridNavInput {
   solids: readonly Solid[];
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   slopes: readonly Slope[];
@@ -315,7 +315,7 @@ export function buildGridNav(input: GridNavInput): NavGraph {
 /* ------------------------------ straight-walk check ------------------------------ */
 
 /** What a straight walking test needs from an arena (GameMap fits). */
-export interface WalkSurface {
+interface WalkSurface {
   solids: readonly Solid[];
   supportHeightAt(x: number, z: number, feetY: number): number;
   rampHeightAt(x: number, z: number): number | null;

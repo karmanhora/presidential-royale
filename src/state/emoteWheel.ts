@@ -5,7 +5,7 @@ import { EMOTES } from "../data/emotes";
  * Taunt-wheel UI state shared by the engine (input) and the HUD (rendering). Kept outside the
  * 20 Hz HUD snapshot because the highlighted wedge follows the mouse every frame.
  */
-export interface EmoteWheelState {
+interface EmoteWheelState {
   open: boolean;
   /** Highlighted wheel slot, 1..8. */
   highlight: number;
@@ -20,7 +20,7 @@ export function getEmoteWheel(): EmoteWheelState {
   return state;
 }
 
-export function subscribeEmoteWheel(listener: () => void): () => void {
+function subscribeEmoteWheel(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }

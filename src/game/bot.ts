@@ -14,7 +14,7 @@ import { CTF, PICKUPS, botNeedsPickup } from "./pickups";
  * Bots run inside the fixed-step simulation, pick their own target (the nearest enemy combatant
  * in view: the player or an opposing bot), carry their own random weapon and move as a squad.
  */
-export const BOT_CONFIG = {
+const BOT_CONFIG = {
   /** Max approval (HP). */
   maxHp: 100,
   /** Walk speed while patrolling between districts (m/s). */
@@ -136,7 +136,7 @@ const PLAYER_HEAD_TOP_CROUCH = 1.12;
 const MARKSMAN_HEADSHOT_DAMAGE = 200;
 
 /** Capture the Flag roles by squad slot: three attackers, one defender, one escort. */
-export function ctfRoleForSlot(slot: number, ctf: boolean): BotState["ctfRole"] {
+function ctfRoleForSlot(slot: number, ctf: boolean): BotState["ctfRole"] {
   if (!ctf) return "skirmish";
   switch (slot % 5) {
     case 1:
@@ -212,7 +212,7 @@ export function hasLineOfSight(map: GameMap, x0: number, y0: number, z0: number,
 
 /* ------------------------------ bot lifecycle ------------------------------ */
 
-export interface BotSpawnSpec {
+interface BotSpawnSpec {
   id: number;
   /** Slot within its own team (0..4): spawn offset and patrol seed. */
   slot: number;
@@ -225,7 +225,7 @@ export interface BotSpawnSpec {
 }
 
 /** HQ spawn point for one squad slot, snapped to the floor. */
-export function botSpawnPoint(map: GameMap, team: Team, slot: number): { x: number; y: number; z: number } {
+function botSpawnPoint(map: GameMap, team: Team, slot: number): { x: number; y: number; z: number } {
   const spawn = map.spawns[team];
   const off = SPAWN_OFFSETS[slot % SPAWN_OFFSETS.length];
   const x = clamp(spawn.x + off[0], map.bounds.minX + 0.6, map.bounds.maxX - 0.6);
@@ -1001,7 +1001,7 @@ export function stepBots(sim: SimulationState, dt: number, ctx: BotContext): voi
   for (const bot of sim.bots) stepBot(sim, bot, dt, ctx);
 }
 
-export function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContext): void {
+function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContext): void {
   const cfg = BOT_CONFIG;
   const p = sim.player;
   bot.prevX = bot.x;

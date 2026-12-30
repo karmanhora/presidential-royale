@@ -12,17 +12,17 @@ import type { Solid } from "./map";
  */
 
 /** Sphere radius kept clear around the camera. */
-export const CAMERA_RADIUS = 0.24;
+const CAMERA_RADIUS = 0.24;
 /** Extra gap kept between the camera sphere and a blocker face. */
-export const CAMERA_PAD = 0.03;
+const CAMERA_PAD = 0.03;
 /** Gap kept under the ground plane. */
 const GROUND_CLEAR = 0.28;
 /** Half width of the operative body used for the sight-line casts. */
-export const BODY_HALF_WIDTH = 0.34;
+const BODY_HALF_WIDTH = 0.34;
 /** Radius kept around the operative so the camera stays outside the body. */
 export const BODY_RADIUS = 0.42;
 
-export interface CameraCollision {
+interface CameraCollision {
   /** Safe camera distance along the view direction from the pivot (0..rawDist). */
   dist: number;
   /** True when a blocker (or the ground) cut the distance below rawDist. */
@@ -180,7 +180,7 @@ function segmentBlocked(map: GameMap, ax: number, ay: number, az: number, bx: nu
  * operative, which put the camera - and with it the third-person shot origin - on the far
  * side of the wall.
  */
-export function shoulderOffset(
+function shoulderOffset(
   map: GameMap,
   x: number,
   y: number,
@@ -209,7 +209,7 @@ export function shoulderOffset(
 const PIVOT_PAD = CAMERA_RADIUS + CAMERA_PAD + 0.02;
 
 /** True when a shoulder pivot point sits inside any camera blocker's padded volume. */
-export function cameraPivotBlocked(map: GameMap, x: number, y: number, z: number): boolean {
+function cameraPivotBlocked(map: GameMap, x: number, y: number, z: number): boolean {
   for (const s of map.cameraBlockers) {
     if (
       x > s.minX - PIVOT_PAD &&
@@ -225,7 +225,7 @@ export function cameraPivotBlocked(map: GameMap, x: number, y: number, z: number
   return false;
 }
 
-export interface CameraPivot {
+interface CameraPivot {
   pivotX: number;
   pivotY: number;
   pivotZ: number;

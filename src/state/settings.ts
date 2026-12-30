@@ -10,7 +10,7 @@ export interface GameSettings {
   muted: boolean;
 }
 
-export const DEFAULT_SETTINGS: GameSettings = {
+const DEFAULT_SETTINGS: GameSettings = {
   sensitivity: 1,
   fov: 78,
   quality: "medium",
@@ -65,7 +65,7 @@ export const QUALITY_LABEL: Record<Quality, string> = {
 };
 
 /** One preset table for the renderer and the pause-card copy, so they cannot drift. */
-export interface QualitySpec {
+interface QualitySpec {
   /** Pixel ratio cap; 0 means native device pixel ratio. */
   pixelRatioCap: number;
   shadows: boolean;

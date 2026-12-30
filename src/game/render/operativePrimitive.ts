@@ -54,7 +54,7 @@ import {
  * Facing is -Z in the arena; character right is +X. Root origin sits at the feet.
  */
 
-export interface OperativeIdentity {
+interface OperativeIdentity {
   skin: number;
   hair: number;
   hairStyle: HairStyle;

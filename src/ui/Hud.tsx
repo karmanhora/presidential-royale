@@ -125,7 +125,7 @@ function FpRedactionBars() {
   );
 }
 
-export function HitMarker() {
+function HitMarker() {
   const hit = useSyncExternalStore(subscribeHits, getHitSnapshot);
   if (hit.id === 0) return null;
   return (

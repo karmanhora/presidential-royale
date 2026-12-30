@@ -11,7 +11,7 @@ import type { CharacterDebugStats } from "./operativeTypes";
 
 export type { CharacterDebugStats, HairStyle } from "./operativeTypes";
 
-export interface OperativeOptions {
+interface OperativeOptions {
   /**
    * Build the primitive operative while the GLB loads (arena). It is removed as soon as the GLB
    * is in. The inspect stage sets this false so it never shows the primitive figure.
@@ -27,7 +27,7 @@ export interface OperativeOptions {
   bobblehead?: boolean;
 }
 
-export type OperativeReadyState = "glb" | "fallback" | "failed";
+type OperativeReadyState = "glb" | "fallback" | "failed";
 
 const EMPTY_DEBUG: CharacterDebugStats = {
   pose: "idle",

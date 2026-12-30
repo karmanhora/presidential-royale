@@ -21,11 +21,11 @@ function emit(): void {
   for (const listener of listeners) listener();
 }
 
-export function getLevelUp(): LevelUpNotice | null {
+function getLevelUp(): LevelUpNotice | null {
   return notice;
 }
 
-export function subscribeLevelUp(listener: () => void): () => void {
+function subscribeLevelUp(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }

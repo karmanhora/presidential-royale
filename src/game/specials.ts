@@ -10,7 +10,7 @@
 
 export type SpecialKind = "rally" | "banner" | "train" | "orator";
 
-export type SpecialSfx = "specialRally" | "specialBanner" | "specialTrain" | "specialOrator";
+type SpecialSfx = "specialRally" | "specialBanner" | "specialTrain" | "specialOrator";
 
 export interface SpecialDef {
   kind: SpecialKind;
@@ -73,7 +73,7 @@ const ORATOR: SpecialDef = {
   sfx: "specialOrator",
 };
 
-export const SPECIAL_BY_POLITICIAN: Record<string, SpecialDef> = {
+const SPECIAL_BY_POLITICIAN: Record<string, SpecialDef> = {
   "ronald-grump": RALLY,
   "george-shrub": BANNER,
   "joel-byden": TRAIN,

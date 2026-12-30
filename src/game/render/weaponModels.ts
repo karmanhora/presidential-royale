@@ -45,7 +45,7 @@ export const GUN_IDS: readonly GunModelId[] = [
 export const MELEE_IDS: readonly MeleeModelId[] = ["letter-opener", "golden-scissors", "executive-pen"];
 
 /** Melee prop scale factors so each skin sits at a readable size in the hand. */
-export const MELEE_SCALE: Record<MeleeModelId, number> = {
+const MELEE_SCALE: Record<MeleeModelId, number> = {
   "letter-opener": 1.0,
   "golden-scissors": 1.12,
   "executive-pen": 1.45,
@@ -167,7 +167,7 @@ function teamWordOf(team: Team): "Red" | "Blue" {
  * (Team_Red / Team_Blue) and flags it for recompile. Shared by the third-person and loadout
  * rigs (env 0.95) and the first-person viewmodel (env 0.95; 0.55 for the Talking Point Rifle).
  */
-export function cloneWeaponMaterial(
+function cloneWeaponMaterial(
   source: THREE.Material,
   env: THREE.Texture | null,
   envMapIntensity: number,

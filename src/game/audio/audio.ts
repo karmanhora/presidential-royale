@@ -14,7 +14,7 @@ import { SOUND_DEFS, SOUND_NAMES, type SfxName, type SfxOptions, type SoundDef }
 export type ImpactSurface = "marble" | "sand" | "wood" | "metal" | "water" | "grass";
 
 /** Detail of the most recently started voice (for QA probes and tuning). */
-export interface VoiceLog {
+interface VoiceLog {
   name: SfxName;
   gain: number;
   pan: number;
@@ -52,7 +52,7 @@ export interface AudioDebug {
   lastEmoteBeat: { bpm: number; style: GrooveStyle; duration: number; gain: number } | null;
 }
 
-export interface SoundProbe {
+interface SoundProbe {
   name: SfxName;
   rms: number;
   peak: number;
@@ -61,7 +61,7 @@ export interface SoundProbe {
 }
 
 /** Offline stress render of the real mix chain: full auto + specials + memes at gain 1. */
-export interface MixStressProbe {
+interface MixStressProbe {
   seconds: number;
   voicesScheduled: number;
   /** Highest absolute sample after the limiter, master (volume 100) and soft clip. */

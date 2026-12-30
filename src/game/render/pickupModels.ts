@@ -27,7 +27,7 @@ export type PickupModelName =
   | "filibuster"
   | "laser_eyes";
 
-export const PICKUP_MODEL_FILES: Record<PickupModelName, string> = {
+const PICKUP_MODEL_FILES: Record<PickupModelName, string> = {
   health: "pickup_health.glb",
   shield: "pickup_shield.glb",
   ammo: "pickup_ammo.glb",
@@ -43,8 +43,8 @@ export const PICKUP_MODEL_FILES: Record<PickupModelName, string> = {
 };
 
 /** Map pickup kinds (health / shield / ammo / cash) name their GLB directly. */
-export const MAP_PICKUP_MODELS: readonly PickupModelName[] = ["health", "shield", "ammo", "cash"];
-export const FLAG_PICKUP_MODELS: readonly PickupModelName[] = ["flag_red", "flag_blue"];
+const MAP_PICKUP_MODELS: readonly PickupModelName[] = ["health", "shield", "ammo", "cash"];
+const FLAG_PICKUP_MODELS: readonly PickupModelName[] = ["flag_red", "flag_blue"];
 
 /** Meme pad item → power-up GLB. */
 export const MEME_PICKUP_MODEL: Record<MemeItemId, PickupModelName> = {
@@ -64,7 +64,7 @@ export const MEME_PICKUP_MODELS: readonly PickupModelName[] = [
   "laser_eyes",
 ];
 
-export const ALL_PICKUP_MODELS: readonly PickupModelName[] = [
+const ALL_PICKUP_MODELS: readonly PickupModelName[] = [
   ...MAP_PICKUP_MODELS,
   ...FLAG_PICKUP_MODELS,
   ...MEME_PICKUP_MODELS,
@@ -73,7 +73,7 @@ export const ALL_PICKUP_MODELS: readonly PickupModelName[] = [
 /** Pack report: the flag pole sits at prop-local x = -0.27, so +0.27 puts the pole on the pivot axis. */
 const FLAG_POLE_OFFSET = 0.27;
 /** World Y of the ring / glow marker above the visual's root anchor (m). */
-export const PICKUP_RING_LIFT = 0.045;
+const PICKUP_RING_LIFT = 0.045;
 
 /** Pickup GLB props are ~0.4 m; 2.4× makes the medkit ~1 m and its ring (~1.4 m across) matches the 1.35 m pickup radius. The slim shield, flat ammo box and cash stack get a little more size to read from range. */
 export const MAP_PICKUP_SCALES: Record<MapPickupKind, number> = {
@@ -93,7 +93,7 @@ export const MEME_PAD_SCALE: Record<MemeItemId, number> = {
 /** CTF flags: 1.13 m prop × 1.85 = 2.09 m pole-and-banner. */
 export const FLAG_PICKUP_SCALE = 1.85;
 
-export interface PickupLoadRecord {
+interface PickupLoadRecord {
   name: PickupModelName;
   url: string;
   ms: number;
@@ -222,7 +222,7 @@ export function preloadPickupModels(names: readonly PickupModelName[] = ALL_PICK
   for (const name of names) void loadPickupTemplate(name).catch(() => undefined);
 }
 
-export interface PickupModelOptions {
+interface PickupModelOptions {
   scale: number;
   /** Flags: put the prop at +0.27 inside the pivot so the pivot axis runs through the pole. */
   poleSpin?: boolean;
@@ -231,7 +231,7 @@ export interface PickupModelOptions {
   ringLift?: number;
 }
 
-export interface PickupModelUpdate {
+interface PickupModelUpdate {
   /** Spin speed around Y in rad/s (ignored when `sway` is set). */
   spin?: number;
   /** Flag sway: half-angle in rad around `yaw` (replaces the continuous spin). */

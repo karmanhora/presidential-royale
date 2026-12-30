@@ -24,7 +24,7 @@ const CAPSULE_RADIUS = 0.38;
 const STEP_UP = 0.55;
 
 /** COL_Ramp_* prisms (verified against the collision GLB bounds in the Run 2.2 probes). */
-export const CAPITOL_SLOPES: readonly Slope[] = [
+const CAPITOL_SLOPES: readonly Slope[] = [
   { minX: -10, maxX: 10, minZ: 4, maxZ: 9.417, axis: "z", low: 9.417, high: 4.417, yLow: 0, yHigh: 1.5, tag: "steps-south" },
   { minX: -10, maxX: 10, minZ: -6, maxZ: -1.667, axis: "z", low: -1.667, high: -5.667, yLow: 1.5, yHigh: 3.0, tag: "steps-terrace" },
   { minX: -17.5, maxX: -10, minZ: -1, maxZ: 3, axis: "x", low: -17.5, high: -10, yLow: 0, yHigh: 1.5, tag: "steps-west" },
@@ -52,7 +52,7 @@ const SUN_ELEVATION = (25 * Math.PI) / 180;
 const SUN_DIR: readonly [number, number, number] = [0, Math.sin(SUN_ELEVATION), Math.cos(SUN_ELEVATION)];
 
 /** REPORT.md suggested starting light: warm sun from the south (+Z), lavender sky, rose horizon. */
-export const CAPITOL_LIGHTING: MapLighting = {
+const CAPITOL_LIGHTING: MapLighting = {
   background: 0x6f5468,
   fogColor: 0xc9707a,
   hemiSky: 0x6a66a8,

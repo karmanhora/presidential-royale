@@ -10,7 +10,7 @@ import { installBobbleheadGrump } from "./bobbleheadGrump";
 
 export type StudioView = "front" | "side" | "threequarter" | "back";
 
-export interface StudioMetrics {
+interface StudioMetrics {
   totalHeight: number;
   headHeight: number;
   headFraction: number;
@@ -19,7 +19,7 @@ export interface StudioMetrics {
   footY: number;
 }
 
-export interface ClipDiagnostic {
+interface ClipDiagnostic {
   name: string;
   duration: number;
   minY: number;
@@ -27,7 +27,7 @@ export interface ClipDiagnostic {
   worstTime: number;
 }
 
-export interface StudioHandle {
+interface StudioHandle {
   ready: Promise<StudioMetrics>;
   setView(view: StudioView): void;
   setPose(name: string): void;

@@ -1,4 +1,3 @@
-import type { CampaignClass, Politician } from "../data/roster";
 import { getPolitician, type Team } from "../data/roster";
 import { EMOTE_COOLDOWN, emoteById } from "../data/emotes";
 import type { SfxName } from "./audio/synth";
@@ -76,18 +75,18 @@ import {
 
 export const FIXED_DT = 1 / 60;
 export const PLAYER_RADIUS = 0.38;
-export const PLAYER_HEIGHT_STAND = 1.8;
-export const PLAYER_HEIGHT_CROUCH = 1.12;
+const PLAYER_HEIGHT_STAND = 1.8;
+const PLAYER_HEIGHT_CROUCH = 1.12;
 export const STEP_UP = 0.55;
 /** Run 2.8 health model: 100 shield over 100 health. */
-export const HEALTH_MAX = 100;
+const HEALTH_MAX = 100;
 export const SHIELD_MAX = 100;
 /** Seconds without taking damage before the shield starts to regenerate. */
 export const SHIELD_REGEN_DELAY = 5;
 /** Shield points restored per second once regeneration starts. */
 export const SHIELD_REGEN_RATE = 20;
 /** Health at or below which the low-health heartbeat and pulse warn the player. */
-export const LOW_HEALTH = 35;
+const LOW_HEALTH = 35;
 /** Head hitbox on a bot target: radius and feet-relative band above the body cylinder. */
 export const BOT_HEAD_RADIUS = 0.27;
 export const BOT_HEAD_BOTTOM = 1.5;
@@ -116,9 +115,9 @@ const FILIBUSTER_BOT_SHOVE = 55;
 /** Seconds a knocked-out player or bot stays out before respawning at its own HQ. */
 export const RESPAWN_TIME = 3;
 /** Match size: the player + 4 allied bots against 5 rival bots. */
-export const SQUAD_SIZE = 5;
+const SQUAD_SIZE = 5;
 export const ALLY_BOT_COUNT = SQUAD_SIZE - 1;
-export const RIVAL_BOT_COUNT = SQUAD_SIZE;
+const RIVAL_BOT_COUNT = SQUAD_SIZE;
 const SLIDE_DURATION = 0.78;
 /** Neutral district hold time (s) before the campaign captures it: one capture per district per match. */
 const CAPTURE_HOLD_TIME = 2;
@@ -439,7 +438,7 @@ export function slotWeaponId(p: PlayerState, slot: 0 | 1): WeaponId {
 }
 
 /** True while the player carries the enemy flag in Capture the Flag (speed penalty applies). */
-export function playerCarryingFlag(sim: SimulationState): boolean {
+function playerCarryingFlag(sim: SimulationState): boolean {
   if (!sim.ctf) return false;
   const enemy: Team = sim.team === "red" ? "blue" : "red";
   const flag = sim.ctf.flags[enemy];
@@ -1956,7 +1955,7 @@ const PICKUP_SFX: Record<PickupKind, SfxName> = {
 };
 
 /** Run 2.9: seconds a pickup toast stays on the HUD. */
-export const PICKUP_TOAST_TIME = 2.8;
+const PICKUP_TOAST_TIME = 2.8;
 
 /** Show a pickup toast (player pickups only: map pickups and meme power-up pads). */
 function pushPickupToast(sim: SimulationState, kind: PickupToastKind, text: string): void {
@@ -3067,17 +3066,6 @@ function updateSpecials(sim: SimulationState, input: SimulationInput, dt: number
       cue(sim, "crowdOoh", p.x, p.z);
     }
   }
-}
-
-export function dummyShotHeight(d: BotState): number {
-  return d.anchorY + 1.5;
-}
-
-export function playerClassLine(
-  politician: Politician,
-  classDef: CampaignClass,
-): string {
-  return `${politician.name} · ${classDef.name}`;
 }
 
 /** QA hook: hurt the player from a fixed side (checks that damage never cancels an emote). */

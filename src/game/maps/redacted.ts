@@ -57,7 +57,7 @@ const SUN_DIR: readonly [number, number, number] = (() => {
 })();
 
 /** Sunset lighting from the arena-redacted render palette: orange horizon, rose band, indigo top. */
-export const REDACTED_LIGHTING: MapLighting = {
+const REDACTED_LIGHTING: MapLighting = {
   background: 0x5e3a52,
   fogColor: 0xd9785c,
   hemiSky: 0x7c6cba,

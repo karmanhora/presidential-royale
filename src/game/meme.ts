@@ -1,5 +1,3 @@
-import type { Team } from "../data/roster";
-
 /** Pickup meme items. Each one has a visual gag and a paired synthesized sound. */
 export type MemeItemId =
   | "debate-mic"
@@ -16,7 +14,7 @@ export type BannerKind = "phone" | "split" | "cards" | "mic-drop";
 
 export type PadId = "library" | "town-hall" | "diner" | "pool" | "steps" | "garden" | "vault" | "dock";
 
-export interface MemeItemDef {
+interface MemeItemDef {
   id: MemeItemId;
   name: string;
   cue: string;
@@ -89,14 +87,6 @@ export const PAD_PICKUP_RADIUS = 1.35;
 export const PAD_RESPAWN_TIME = 6;
 export const PAD_ROTATE_TIME = 16;
 
-/** Rotating knockout feed lines. Parody names only. */
-export const KO_FEED_LINES: readonly { line: string; team: Team }[] = [
-  { line: "Grump ratio'd Byden", team: "red" },
-  { line: "Byden got fact-checked", team: "blue" },
-  { line: "Shrub filibustered the timeline", team: "red" },
-  { line: "O'Bama dropped the mic.", team: "blue" },
-];
-
 /** Knockout banners rotate through these three gags. */
 export const KNOCKOUT_BANNER_KINDS = ["phone", "split", "cards"] as const;
 
@@ -139,7 +129,5 @@ export const SLEEPY_RADIUS = 4.8;
 export const SLEEPY_NAP_TIME = 3;
 export const MIC_CONE_RANGE = 12;
 export const MIC_CONE_COS = Math.cos(0.62);
-export const MIC_KNOCKBACK = 11;
 export const FILIBUSTER_RANGE = 17;
 export const FILIBUSTER_CONE_COS = Math.cos(0.38);
-export const FILIBUSTER_PUSH = 46;
