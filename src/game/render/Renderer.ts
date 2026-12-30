@@ -29,7 +29,7 @@ import type {
 } from "../types";
 import { RESPAWN_TIME } from "../simulation";
 import { hasLineOfSight } from "../bot";
-import { FEEL } from "../feel";
+import { FEEL, ultimateForPolitician } from "../feel";
 import { BOBBLEHEAD_POLITICIAN_ID, isBobbleheadTestActive } from "./bobbleheadGrump";
 import { RIFLE } from "../weapons";
 import { ArsenalWorldFx } from "./arsenalFx";
@@ -1913,13 +1913,9 @@ export class Renderer {
   }
 
   /** Run 2.14: the current president's ultimate config (clip, title, camera, billboard). */
-  private ultConfig() {
-    return FEEL.ultimate.byPolitician[this.politicianId] ?? FEEL.ultimate.byPolitician["ronald-grump"];
-  }
-
   /** Run 2.14: true when the live rig carries the president's ult clip (X shot availability). */
   canPlayUltCinematic(): boolean {
-    return this.operative.hasClip(this.ultConfig().clip);
+    return this.operative.hasClip(ultimateForPolitician(this.politicianId).clip);
   }
 
   /** Bobblehead test only: hold the medium-range comparison camera (bobblehead + default Grump). */
@@ -1971,7 +1967,7 @@ export class Renderer {
       return;
     }
     this.ensureCinematicFx();
-    const cfg = this.ultConfig();
+    const cfg = ultimateForPolitician(this.politicianId);
     this.operative.startUltCinematicClip(cfg.clip);
     this.hideCinematicProps();
     if (this.cineHuge) {
@@ -2023,7 +2019,7 @@ export class Renderer {
     this.scene.add(crown);
     this.cineCrown = crown;
 
-    const cfg = this.ultConfig();
+    const cfg = ultimateForPolitician(this.politicianId);
     const initialKind = this.cinematic ?? cfg.kind;
     const hugeMat = new THREE.SpriteMaterial({
       map: this.billboardTexture(initialKind, cfg.billboard, cfg.accent),
@@ -2663,7 +2659,7 @@ export class Renderer {
       // (fovStart, far distance) and snaps in toward the caster over punchSeconds, with a small
       // handheld shake once the punch lands. Reduced motion keeps a calm mid frame.
       this.cinematicClock += frameDt;
-      const c = this.ultConfig().camera;
+      const c = ultimateForPolitician(this.politicianId).camera;
       const k = clamp(this.cinematicClock / FEEL.ultimate.seconds, 0, 1);
       const beat = clamp(this.cinematicClock / FEEL.ultimate.punchSeconds, 0, 1);
       const punch = this.reducedMotion ? 0.75 : 1 - Math.pow(1 - beat, 3);

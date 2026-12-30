@@ -20,8 +20,8 @@ import {
  *   6.35 - 8.05  Skyfall: ten operatives in two team clusters belly-to-earth.
  *   8.05 - 10.35 Parachute: team-coloured canopies (prop_parachute.glb, red / blue panels and
  *                stripe rings) descend toward the landing zone.
- *  10.35 - 11.60 Touchdown: both squads play story_land_roll at their landing rings; the live
- *                arena then takes over with the player at map.spawns[team].
+ *  10.35 - 11.60 Touchdown: both squads land on the real spawn points of the map (rings, pads
+ *                and spawn yaw all come from map.spawns); the live arena then takes over there.
  * The DOM overlay (FaceOff.tsx) draws the lines, timer, banners and Skip control on top.
  * The scene owns its clock so it stays smooth at 60 fps; FaceOff feeds paused/sync hints.
  */
@@ -404,32 +404,32 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
   ground.position.y = 0;
   groundGroup.add(ground);
 
-  // Landing rings at each squad's landing pad.
-  const ringGeo = new THREE.RingGeometry(3.7, 4.05, 64);
+  // Real spawn points of the map: the rings, pads and touchdown spots sit exactly here.
+  const teamIds: readonly Team[] = ["red", "blue"];
+  const spawnOf = (team: Team) => cast.spawns[team];
+  const homeSpawn = spawnOf(cast.playerTeam);
+  const rivalTeam: Team = cast.playerTeam === "red" ? "blue" : "red";
+  const rivalSpawn = spawnOf(rivalTeam);
+  const midSpawnX = (homeSpawn.x + rivalSpawn.x) / 2;
+  const midSpawnZ = (homeSpawn.z + rivalSpawn.z) / 2;
+  const spawnGap = Math.max(24, Math.hypot(homeSpawn.x - rivalSpawn.x, homeSpawn.z - rivalSpawn.z));
+
+  // Landing rings on the real spawn points, in team colours.
+  const ringGeo = new THREE.RingGeometry(2.75, 3.05, 64);
   const ringMat: Record<Team, THREE.MeshBasicMaterial> = {
     red: new THREE.MeshBasicMaterial({ color: 0xc2262e, transparent: true, opacity: 0.85, side: THREE.DoubleSide, toneMapped: false }),
     blue: new THREE.MeshBasicMaterial({ color: 0x2457c5, transparent: true, opacity: 0.85, side: THREE.DoubleSide, toneMapped: false }),
   };
-  const homeBaseZ = 3.0;
-  const awayBaseZ = homeBaseZ - SKY.landRivalGap;
-  const homeRing = new THREE.Mesh(ringGeo, ringMat[cast.playerTeam]);
-  homeRing.rotation.x = -Math.PI / 2;
-  homeRing.position.set(0, 0.03, homeBaseZ - 0.1);
-  groundGroup.add(homeRing);
-  const rivalTeam: Team = cast.playerTeam === "red" ? "blue" : "red";
-  const awayRing = new THREE.Mesh(ringGeo, ringMat[rivalTeam]);
-  awayRing.rotation.x = -Math.PI / 2;
-  awayRing.position.set(0, 0.03, awayBaseZ + 0.1);
-  groundGroup.add(awayRing);
-
-  // Soft landing pads (lighter ground glow) inside each ring.
   const padGlowTex = makeRadialTexture("rgba(255, 245, 220, 0.28)", "rgba(255, 245, 220, 0.06)");
-  for (const [z, team] of [
-    [homeBaseZ - 0.1, cast.playerTeam],
-    [awayBaseZ + 0.1, rivalTeam],
-  ] as const) {
+  for (const team of teamIds) {
+    const spawn = spawnOf(team);
+    const ring = new THREE.Mesh(ringGeo, ringMat[team]);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(spawn.x, spawn.y + 0.03, spawn.z);
+    groundGroup.add(ring);
+    // Soft landing pad (lighter ground glow) inside the ring.
     const pad = new THREE.Mesh(
-      new THREE.PlaneGeometry(8.2, 8.2),
+      new THREE.PlaneGeometry(6.4, 6.4),
       new THREE.MeshBasicMaterial({
         map: padGlowTex,
         color: team === "red" ? 0xff8a7e : 0x8ab4ff,
@@ -441,7 +441,7 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
       }),
     );
     pad.rotation.x = -Math.PI / 2;
-    pad.position.set(0, 0.02, z);
+    pad.position.set(spawn.x, spawn.y + 0.02, spawn.z);
     groundGroup.add(pad);
   }
 
@@ -461,7 +461,7 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
     const mesh = new THREE.Mesh(streakGeo, streakMat);
     const data = {
       mesh,
-      x: (streakRand() - 0.5) * 16,
+      x: (streakRand() - 0.5) * 110,
       y: -1 + streakRand() * 8,
       z: streakRand() * 18,
       speed: 16 + streakRand() * 16,
@@ -517,6 +517,9 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
       t: 0,
       clip: null as string | null,
       visible: false,
+      x: 0,
+      z: 0,
+      yaw: 0,
     })),
   };
   const debugHost = window as unknown as { __RVD_INTRO_DEBUG__?: unknown };
@@ -530,13 +533,20 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
     [-0.72, -0.4],
     [0.72, -0.4],
   ];
-  const sideFor = (team: Team): number => (team === cast.playerTeam ? -1 : 1);
+  // Each operative lands on its team's real spawn point: the leader stands on the spawn itself
+  // and the squad fans out across the spawn's facing, all turned to the map's spawn yaw.
   const landSpot = (entry: OpEntry): { x: number; z: number; yaw: number } => {
     const [ox, oz] = FORMATION[Math.min(entry.teamSlot, 4)];
-    const home = entry.team === cast.playerTeam;
-    return home
-      ? { x: ox * 1.15, z: homeBaseZ + oz * 1.25, yaw: 0 }
-      : { x: ox * 1.15, z: awayBaseZ - oz * 1.25, yaw: Math.PI };
+    const spawn = spawnOf(entry.team);
+    const fx = -Math.sin(spawn.yaw);
+    const fz = -Math.cos(spawn.yaw);
+    const rx = Math.cos(spawn.yaw);
+    const rz = -Math.sin(spawn.yaw);
+    return {
+      x: spawn.x + rx * ox * 1.15 - fx * oz * 1.05,
+      z: spawn.z + rz * ox * 1.15 - fz * oz * 1.05,
+      yaw: spawn.yaw,
+    };
   };
 
   const setPresenter = (index: number): void => {
@@ -656,7 +666,7 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
 
     // ---------- sky phases
     scene.background = skyTex;
-    scene.fog = new THREE.Fog(0xbfd8ee, 38, 160);
+    scene.fog = new THREE.Fog(0xbfd8ee, 60, 220);
     hemi.color.set(0xe4f1ff);
     hemi.groundColor.set(0x7a8a6a);
     hemi.intensity = 1.35;
@@ -712,20 +722,23 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
       for (const s of streakData) {
         s.mesh.position.set(s.x, s.y + 0.6, (((s.z + t * s.speed) % 22) + 22) % 22 - 10);
       }
+      // Wide shot: both squads fall in two clusters directly over their real spawn points.
       const bobT = reduced ? 0 : st;
-      camera.position.set(-0.2 + Math.sin(bobT * 0.9) * 0.5, 2.65 + Math.cos(bobT * 1.3) * 0.12, 8.8 - k * 0.9);
-      camera.lookAt(0, -0.35, -2.2);
-      camera.fov = 56 - k * 3;
+      const skyBack = spawnGap * 0.58 + 4;
+      camera.position.set(midSpawnX + Math.sin(bobT * 0.9) * 0.9, 2.9 + Math.cos(bobT * 1.3) * 0.12, midSpawnZ + skyBack - k * 1.6);
+      camera.lookAt(midSpawnX, 0.8, midSpawnZ - 1.5);
+      camera.fov = 56 - k * 2;
       camera.updateProjectionMatrix();
       entries.forEach((entry, index) => {
         const op = entry.op;
         if (!op || entry.fallback) return;
         const [ox, oz] = FORMATION[Math.min(entry.teamSlot, 4)];
-        const side = sideFor(entry.team);
-        const lateral = side * SKY.teamSpread + ox * 1.35;
-        const z = 2.0 + oz * 1.5;
+        const spawn = spawnOf(entry.team);
+        const side = spawn.x <= midSpawnX ? -1 : 1;
+        const x = spawn.x + ox * 1.35;
+        const z = spawn.z + oz * 1.5;
         const wobble = Math.sin(st * 2.1 + index * 1.3) * 0.06;
-        op.root.position.set(lateral + (reduced ? 0 : wobble), 0.55 + oz * 0.16 + (reduced ? 0 : Math.cos(st * 1.8 + index) * 0.05), z);
+        op.root.position.set(x + (reduced ? 0 : wobble), 0.55 + oz * 0.16 + (reduced ? 0 : Math.cos(st * 1.8 + index) * 0.05), z);
         op.root.rotation.set(0.04, side * 0.16 + entry.teamSlot * 0.05, side * -0.24 + (reduced ? 0 : Math.sin(st * 1.7 + index) * 0.05));
         op.root.visible = true;
         op.update(dt);
@@ -744,21 +757,23 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
       for (const s of streakData) {
         s.mesh.position.set(s.x, s.y + 0.6, (((s.z + t * s.speed * 0.55) % 22) + 22) % 22 - 10);
       }
-      // Camera hangs just above and behind the canopies, looking down the formation.
+      // Wide camera above and behind the canopies: both squads descend onto their real spawn points.
       streakMat.opacity = 0.16;
-      const camX = (reduced ? 0 : Math.sin(pt * 0.75) * 1.35) + 0.3;
-      camera.position.set(camX, baseY + 3.85, 9.4 - k * 1.1);
-      camera.lookAt(0, baseY + 2.25, -0.6);
+      const chuteBack = spawnGap * 0.61 + 6.5;
+      const camX = midSpawnX + (reduced ? 0 : Math.sin(pt * 0.75) * 1.4) + 0.4;
+      camera.position.set(camX, baseY + 4.2, midSpawnZ + chuteBack - k * 1.6);
+      camera.lookAt(midSpawnX, baseY + 1.15, midSpawnZ - 1.0);
       camera.fov = 52;
       camera.updateProjectionMatrix();
       entries.forEach((entry, index) => {
         const op = entry.op;
         if (!op || entry.fallback) return;
         const [ox, oz] = FORMATION[Math.min(entry.teamSlot, 4)];
-        const side = sideFor(entry.team);
+        const spawn = spawnOf(entry.team);
+        const side = spawn.x <= midSpawnX ? -1 : 1;
         const sway = reduced ? 0 : Math.sin(pt * 1.6 + index * 0.9);
-        const x = side * SKY.teamSpread * 1.12 + ox * 1.52 + sway * 0.16;
-        const z = 0.4 + oz * 1.8;
+        const x = spawn.x + ox * 1.52 + sway * 0.16;
+        const z = spawn.z + oz * 1.8;
         const y = baseY + (4 - entry.teamSlot) * 0.14 + (reduced ? 0 : Math.cos(pt * 1.4 + index) * 0.05);
         op.root.position.set(x, y, z);
         op.root.rotation.set(0.02, side * -0.06, sway * 0.035 + side * 0.02);
@@ -778,15 +793,18 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
     const lt = t - FEEL.intro.landStart;
     const lk = Math.min(1, Math.max(0, lt / (FEEL.intro.seconds - FEEL.intro.landStart)));
     const le = 1 - Math.pow(1 - lk, 3);
-    camera.position.set(6.4 - le * 1.6, 4.4 - le * 0.9, 12.6 - le * 2.0);
-    camera.lookAt(0, 0.65, -3.4 - le * 0.4);
-    camera.fov = 46 - le * 5;
+    // Wide touchdown: both rings sit on the real spawn points with the title card between them.
+    const landBack = spawnGap * 0.58 + 6.5;
+    const landCamY = 8.5 + spawnGap * 0.02;
+    camera.position.set(midSpawnX + 1.4 - le * 1.0, landCamY - le * 1.5, midSpawnZ + landBack - le * 2.2);
+    camera.lookAt(midSpawnX, 1.2, midSpawnZ - 2.2);
+    camera.fov = 54 - le * 1;
     camera.updateProjectionMatrix();
     entries.forEach((entry, index) => {
       const op = entry.op;
       if (!op || entry.fallback) return;
       const spot = landSpot(entry);
-      op.root.position.set(spot.x, 0, spot.z);
+      op.root.position.set(spot.x, spawnOf(entry.team).y, spot.z);
       op.root.rotation.set(0, spot.yaw, 0);
       op.setVisible(true);
       op.update(dt);
@@ -798,7 +816,7 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
         const dk = Math.min(1, lt / 0.55);
         dust.visible = dk < 1;
         if (dk < 1) {
-          const size = 0.55 + dk * 1.7;
+          const size = 0.8 + dk * 2.4;
           dust.scale.set(size, size * 0.8, 1);
           dust.position.set(spot.x, 0.35 + dk * 0.15, spot.z);
           (dust.material as THREE.SpriteMaterial).opacity = 0.72 * (1 - dk) * (1 - dk);
@@ -818,6 +836,9 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
       slot.clip = entry?.op?.clipName ?? null;
       slot.visible = entry?.op?.root.visible ?? false;
       slot.t = Number((entry?.op?.currentTime ?? 0).toFixed(2));
+      slot.x = Number((entry?.op?.root.position.x ?? 0).toFixed(2));
+      slot.z = Number((entry?.op?.root.position.z ?? 0).toFixed(2));
+      slot.yaw = Number((entry?.op?.root.rotation.y ?? 0).toFixed(3));
     });
     renderer.render(scene, camera);
   };

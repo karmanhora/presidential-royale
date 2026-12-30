@@ -61,7 +61,7 @@ import {
   stepSimulation,
 } from "./simulation";
 import type { PoliticianLoadout, SimulationState } from "./types";
-import { FEEL, KNOCKOUT_VOTES } from "./feel";
+import { FEEL, KNOCKOUT_VOTES, ultimateForPolitician } from "./feel";
 import { clamp } from "./math";
 import { cameraClearanceAt } from "./camera";
 import type { CtfState, MatchMode, PlayerStats } from "./types";
@@ -586,7 +586,7 @@ export class GameEngine {
   }
 
   private startCinematic(): void {
-    const cfg = FEEL.ultimate.byPolitician[this.sim.politicianId] ?? FEEL.ultimate.byPolitician["ronald-grump"];
+    const cfg = ultimateForPolitician(this.sim.politicianId);
     this.cinematicRemaining = FEEL.ultimate.seconds;
     this.cinematicKind = cfg.kind;
     this.pendingSpecial = false;

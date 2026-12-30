@@ -1,7 +1,7 @@
 import { useSyncExternalStore, type CSSProperties } from "react";
 import { getPolitician } from "../data/roster";
 import { shopItem } from "../data/shop";
-import { FEEL } from "../game/feel";
+import { FEEL, politicianForUltimateKind, ultimateForPolitician } from "../game/feel";
 import type { SpecialKind } from "../game/specials";
 import { getIntroCast, subscribeIntroCast } from "../state/introCast";
 import { BannerChip } from "./BannerChip";
@@ -14,18 +14,6 @@ import { BannerChip } from "./BannerChip";
  * player's equipped skin / suit / hat / back / banner (same look as loadout, locker and arena).
  * Skip with the button or with Space / Enter / Esc.
  */
-
-const KIND_BY_POLITICIAN: Record<string, SpecialKind> = {
-  "ronald-grump": "rally",
-  "george-shrub": "banner",
-  "joel-byden": "train",
-  "barry-obama": "orator",
-};
-
-function configFor(kind: SpecialKind) {
-  const entry = Object.entries(FEEL.ultimate.byPolitician).find(([, value]) => value.kind === kind);
-  return (entry?.[1] ?? FEEL.ultimate.byPolitician["ronald-grump"]);
-}
 
 function itemName(id: string | null | undefined, fallback: string): string {
   if (!id) return fallback;
@@ -43,7 +31,8 @@ interface CinematicProps {
 }
 
 export function Cinematic({ seconds, total, kind = "rally", onSkip }: CinematicProps) {
-  const c = configFor(kind);
+  const presidentId = politicianForUltimateKind(kind);
+  const c = ultimateForPolitician(presidentId);
   const cast = useSyncExternalStore(subscribeIntroCast, getIntroCast);
   const player = cast?.members.find((m) => m.isPlayer) ?? null;
   const politician = getPolitician(player?.politicianId ?? "ronald-grump");
@@ -53,7 +42,6 @@ export function Cinematic({ seconds, total, kind = "rally", onSkip }: CinematicP
     "--cine-bar": `${FEEL.ultimate.letterboxPct}vh`,
     "--cine-accent": c.accent,
   } as CSSProperties;
-  const kindKey = Object.keys(KIND_BY_POLITICIAN).find((id) => KIND_BY_POLITICIAN[id] === kind) ?? "ronald-grump";
   return (
     <section
       className={`cinematic cinematic--${c.kind}`}
@@ -61,7 +49,7 @@ export function Cinematic({ seconds, total, kind = "rally", onSkip }: CinematicP
       aria-label={`Ultimate cinematic: ${c.title}`}
       data-testid="cinematic"
       data-kind={c.kind}
-      data-president={kindKey}
+      data-president={presidentId}
       style={style}
     >
       <div className="cinematic-bar cinematic-bar--top">

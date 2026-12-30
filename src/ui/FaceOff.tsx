@@ -45,7 +45,17 @@ function IntroCanvas({ cast, elapsed, holding, paused }: IntroCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const handleRef = useRef<{ setPaused(p: boolean): void; syncTo(e: number): void; dispose(): void } | null>(null);
   const [failed, setFailed] = useState(false);
-  const castKey = cast ? `${cast.playerTeam}|${cast.playerId}|${cast.members.map((m) => m.id).join(",")}` : "none";
+  // Rebuild the 3D scene whenever the roster or any equipped look changes (Play Again rerolls
+  // bots and can raise the level title), not only when the member ids change.
+  const castKey = cast
+    ? `${cast.playerTeam}|${cast.playerId}|${cast.spawns.red.x},${cast.spawns.red.z}|${cast.spawns.blue.x},${cast.spawns.blue.z}|` +
+      cast.members
+        .map((m) => {
+          const e = m.equipped;
+          return `${m.id}:${m.politicianId}:${m.team}:${m.isPlayer ? 1 : 0}:${m.bannerTitle}:${e.weaponSkin}:${e.suit}:${e.tie}:${e.hat}:${e.backBling}:${e.banner}`;
+        })
+        .join(",")
+    : "none";
 
   useEffect(() => {
     let cancelled = false;

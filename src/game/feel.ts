@@ -1,4 +1,30 @@
+import type { SpecialKind } from "./specials";
 import type { GunModelId } from "./weapons";
+
+export type UltimatePresidentId = "ronald-grump" | "george-shrub" | "joel-byden" | "barry-obama";
+
+/** One ultimate cinematic: clip, title card, billboard, sting and camera move. */
+export interface UltimateConfig {
+  kind: SpecialKind;
+  clip: string;
+  sting: "ultGrump" | "ultShrub" | "ultByden" | "ultObama";
+  kicker: string;
+  title: string;
+  subtitle: string;
+  billboard: string;
+  accent: string;
+  camera: {
+    fovStart: number;
+    fovEnd: number;
+    orbitStart: number;
+    orbitEnd: number;
+    distanceStart: number;
+    distanceEnd: number;
+    heightStart: number;
+    heightEnd: number;
+    lookAtY: number;
+  };
+}
 
 /**
  * Run 2.12 "readability and game feel" tunables. Every presentation and pacing value the run
@@ -55,10 +81,8 @@ export const FEEL = {
     sky: {
       jumpSequence: 0.075,
       jumpDuration: 1.2,
-      teamSpread: 2.5,
       chuteStartY: 8.2,
       chuteEndY: 0.4,
-      landRivalGap: 15,
     },
   },
   /**
@@ -129,30 +153,7 @@ export const FEEL = {
         accent: "#7fb2ff",
         camera: { fovStart: 45, fovEnd: 29, orbitStart: -0.14, orbitEnd: 0.16, distanceStart: 5.1, distanceEnd: 3.0, heightStart: 1.28, heightEnd: 1.52, lookAtY: 1.44 },
       },
-    } as Record<
-      string,
-      {
-        kind: "rally" | "banner" | "train" | "orator";
-        clip: string;
-        sting: "ultGrump" | "ultShrub" | "ultByden" | "ultObama";
-        kicker: string;
-        title: string;
-        subtitle: string;
-        billboard: string;
-        accent: string;
-        camera: {
-          fovStart: number;
-          fovEnd: number;
-          orbitStart: number;
-          orbitEnd: number;
-          distanceStart: number;
-          distanceEnd: number;
-          heightStart: number;
-          heightEnd: number;
-          lookAtY: number;
-        };
-      }
-    >,
+    } as Record<UltimatePresidentId, UltimateConfig>,
   },
   /** Run 2.13 explosive knockouts: world flash, extra confetti, tiny camera shake and comic word. */
   knockout: {
@@ -257,6 +258,25 @@ export const FEEL = {
   /** Match clock in seconds (5 minutes). */
   matchSeconds: 300,
 } as const;
+
+/** Every president that owns an ultimate cinematic, in roster order. */
+export const ULTIMATE_PRESIDENT_IDS: readonly UltimatePresidentId[] = [
+  "ronald-grump",
+  "george-shrub",
+  "joel-byden",
+  "barry-obama",
+];
+const DEFAULT_ULTIMATE_PRESIDENT: UltimatePresidentId = "ronald-grump";
+
+/** The one lookup from a president id to its ultimate config (unknown ids fall back to Grump). */
+export function ultimateForPolitician(politicianId: string): UltimateConfig {
+  return FEEL.ultimate.byPolitician[politicianId as UltimatePresidentId] ?? FEEL.ultimate.byPolitician[DEFAULT_ULTIMATE_PRESIDENT];
+}
+
+/** The reverse lookup from a special kind to the president that owns it. */
+export function politicianForUltimateKind(kind: SpecialKind): UltimatePresidentId {
+  return ULTIMATE_PRESIDENT_IDS.find((id) => FEEL.ultimate.byPolitician[id].kind === kind) ?? DEFAULT_ULTIMATE_PRESIDENT;
+}
 
 export const VOTES_PER_KNOCKOUT = FEEL.votesPerKnockout;
 export const KNOCKOUT_VOTES = FEEL.votesPerKnockout;
