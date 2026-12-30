@@ -65,15 +65,119 @@ interface OpEntry {
 const SKY = FEEL.intro.sky;
 const CAM = FEEL.intro.suiteCamera;
 
-// Jump-door choreography: each operative crouches at the door, hands IK-braced on the upper
-// corners of the door panel, for DOOR_WINDOW seconds, then launches. The stream is spaced by
-// DOOR_GAP.
+// Jump-door choreography: each operative crouches at the real door opening of the plane
+// exterior, hands IK-braced on the two jambs, for DOOR_WINDOW seconds, then launches. The
+// stream is spaced by DOOR_GAP. The opening itself comes from the model's JumpPoint and
+// JumpDoor nodes (readDoorFrame); the values below only place the operative relative to it.
 const DOOR_WINDOW = 0.17;
 const DOOR_FIRST_LAUNCH = 0.2;
 const DOOR_GAP = 0.055;
-const DOOR_ROOT = new THREE.Vector3(-3.42, 1.03, 2.9); // plane-local, body just outside the sill
-const DOOR_GRIP_LEFT = new THREE.Vector3(-3.07, 1.98, 2.54); // plane-local, wrists on the door's upper corners
-const DOOR_GRIP_RIGHT = new THREE.Vector3(-3.07, 1.98, 3.26);
+const DOOR_STAND = -0.04; // body centre at the threshold, a hair inside the opening (m)
+const DOOR_HAND_OUT = 0.05; // wrists grip the jambs this far outside the wall (m)
+const DOOR_GRIP_INSET = 0.26; // hands sit this far in from each jamb (m)
+const DOOR_GRIP_HEIGHT = 0.56; // grip height as a fraction of the door height
+const DOOR_CAM_OUT = 4.4; // close-up camera: metres outside the door
+const DOOR_CAM_LATERAL = 2.6; // close-up camera: metres along the doorway toward the tail
+const DOOR_CAM_UP = 1.75; // close-up camera height above the sill
+
+interface DoorFrame {
+  source: "nodes" | "fallback";
+  /** Sill centre of the doorway (plane-local). */
+  center: THREE.Vector3;
+  /** Outward normal of the doorway (plane-local). */
+  outward: THREE.Vector3;
+  /** Where the operative crouches, feet on the sill (plane-local). */
+  root: THREE.Vector3;
+  /** Wrist targets on the two jambs (plane-local). */
+  gripLeft: THREE.Vector3;
+  gripRight: THREE.Vector3;
+  /** Close-up camera pose (plane-local). */
+  camPos: THREE.Vector3;
+  camLook: THREE.Vector3;
+}
+
+function buildDoorFrame(
+  source: DoorFrame["source"],
+  center: THREE.Vector3,
+  hinge: THREE.Vector3,
+  outward: THREE.Vector3,
+  halfWidth: number,
+  doorHeight: number,
+): DoorFrame {
+  const out = outward.clone().normalize();
+  const lateral = center.clone().sub(hinge);
+  lateral.addScaledVector(out, -lateral.dot(out));
+  if (lateral.lengthSq() < 1e-6) lateral.set(0, 0, 1);
+  lateral.normalize();
+  const sill = center.y;
+  const root = center.clone().addScaledVector(out, DOOR_STAND);
+  const gripY = sill + doorHeight * DOOR_GRIP_HEIGHT;
+  const inset = Math.min(DOOR_GRIP_INSET, halfWidth * 0.5);
+  // The operative faces out of the door, so its left hand is on the +lateral jamb.
+  const gripLeft = center
+    .clone()
+    .addScaledVector(out, DOOR_HAND_OUT)
+    .addScaledVector(lateral, halfWidth - inset);
+  gripLeft.y = gripY;
+  const gripRight = center
+    .clone()
+    .addScaledVector(out, DOOR_HAND_OUT)
+    .addScaledVector(lateral, -(halfWidth - inset));
+  gripRight.y = gripY;
+  const camPos = center.clone().addScaledVector(out, DOOR_CAM_OUT).addScaledVector(lateral, DOOR_CAM_LATERAL);
+  camPos.y = sill + DOOR_CAM_UP;
+  const camLook = center.clone().addScaledVector(out, 0.3);
+  camLook.y = sill + doorHeight * 0.48;
+  return { source, center: center.clone(), outward: out, root, gripLeft, gripRight, camPos, camLook };
+}
+
+// Used until the exterior loads, or if the model loses its nodes: the shipped JumpPoint
+// (-3.10, 0, 4.30, facing -X), JumpDoor hinge (-2.86, 0, 3.60) and 1.4 m x 2.2 m panel.
+const FALLBACK_DOOR_FRAME = buildDoorFrame(
+  "fallback",
+  new THREE.Vector3(-3.1, 0, 4.3),
+  new THREE.Vector3(-2.86, 0, 3.6),
+  new THREE.Vector3(-1, 0, 0),
+  0.7,
+  2.2,
+);
+
+/**
+ * Read the jump-door opening from the loaded plane exterior: JumpPoint marks the centre of the
+ * opening and faces out of the plane (local -Z), JumpDoor is the hinge of the open panel and
+ * its mesh gives the door width and height. Returned in plane-local space.
+ */
+function readDoorFrame(exterior: THREE.Object3D, plane: THREE.Object3D): DoorFrame | null {
+  const jumpPoint = exterior.getObjectByName("JumpPoint");
+  const jumpDoor = exterior.getObjectByName("JumpDoor");
+  if (!jumpPoint || !jumpDoor) return null;
+  exterior.updateMatrixWorld(true);
+  plane.updateMatrixWorld(true);
+  const intoPlane = (obj: THREE.Object3D): THREE.Vector3 => {
+    const p = new THREE.Vector3();
+    obj.getWorldPosition(p);
+    return plane.worldToLocal(p);
+  };
+  const center = intoPlane(jumpPoint);
+  const hinge = intoPlane(jumpDoor);
+  const q = new THREE.Quaternion();
+  jumpPoint.getWorldQuaternion(q);
+  const outward = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
+  plane.getWorldQuaternion(q);
+  outward.applyQuaternion(q.invert());
+  // Panel size in the JumpDoor node's own space: local Z runs across the panel, local Y up.
+  const box = new THREE.Box3();
+  jumpDoor.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.geometry) return;
+    mesh.geometry.computeBoundingBox();
+    if (mesh.geometry.boundingBox) box.union(mesh.geometry.boundingBox);
+  });
+  const width = box.isEmpty() ? 1.4 : box.max.z - box.min.z;
+  const height = box.isEmpty() ? 2.2 : box.max.y - box.min.y;
+  const halfWidth = Math.max(0.35, Math.min(1.2, width * 0.5));
+  return buildDoorFrame("nodes", center, hinge, outward, halfWidth, Math.max(1.2, Math.min(2.8, height)));
+}
 // The touchdown roll (story_land_roll, 1.8 s) plays at 1.4x so roll, rise and settle finish
 // inside the 1.25 s land shot, before the live match takes over on the same spot.
 const LAND_SPEED = 1.4;
@@ -92,6 +196,10 @@ const CAM_OMEGA = 8.5;
 const _doorPos = new THREE.Vector3();
 const _gripL = new THREE.Vector3();
 const _gripR = new THREE.Vector3();
+const _camPos = new THREE.Vector3();
+const _camLook = new THREE.Vector3();
+const _camWidePos = new THREE.Vector3();
+const _camWideLook = new THREE.Vector3();
 const _upAxis = new THREE.Vector3(0, 1, 0);
 const _qYaw = new THREE.Quaternion();
 const _qAlign = new THREE.Quaternion();
@@ -331,10 +439,14 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
   const plane = new THREE.Group();
   plane.name = "IntroPlane";
   skyGroup.add(plane);
+  let doorFrame: DoorFrame = FALLBACK_DOOR_FRAME;
   void loadPlaneExterior()
     .then((exterior) => {
       if (disposed) return;
       plane.add(exterior);
+      const frame = readDoorFrame(exterior, plane);
+      if (frame) doorFrame = frame;
+      else console.warn("Intro: plane exterior is missing JumpPoint / JumpDoor; using the fallback door frame.");
     })
     .catch((error) => console.warn("Intro: plane exterior failed to load.", error));
 
@@ -496,6 +608,13 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
       normalY: 0,
     })),
     camera: { x: 0, y: 0, z: 0, blend: 0, rot: 0, fov: 0 },
+    door: {
+      source: "fallback" as DoorFrame["source"],
+      jp: [0, 0, 0],
+      root: [0, 0, 0],
+      gripLeft: [0, 0, 0],
+      gripRight: [0, 0, 0],
+    },
   };
   const debugHost = window as unknown as { __RVD_INTRO_DEBUG__?: unknown };
   debugHost.__RVD_INTRO_DEBUG__ = debug;
@@ -784,18 +903,17 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
       plane.position.set(0, 30 + bob, planeZ);
       plane.rotation.set(Math.sin(jt * 2.2) * 0.012, 0, -0.035);
       plane.updateMatrixWorld(true);
-      // Camera opens close on the jump door so the crouch and the hand grip read, then pulls
+      // Camera opens on the real jump opening so the crouch and the hand grip read, then pulls
       // back to the high tail shot (behind and above the plane, map below) as the stream leaps.
+      const door = doorFrame;
       const pull = smooth01(0.24, 0.68, jt);
-      setCamBase(
-        -9.2 + 2.6 * pull + jt * 0.6 * pull,
-        32.5 + 5.0 * pull + jt * 0.2 * pull,
-        planeZ + 8.6 + (9.9 - jt * 2.2) * pull,
-        -3.6 + 2.4 * pull,
-        32.9 - 2.3 * pull,
-        planeZ + 1.6 + 1.6 * pull,
-        42 + 4 * pull,
-      );
+      // Both poses are plane-local, blended there and then carried into the world with the
+      // plane so the close-up stays locked to the opening while the plane flies.
+      _camPos.copy(door.camPos).lerp(_camWidePos.set(-6.6 + jt * 0.6, 7.5 + jt * 0.2, 18.5 - jt * 2.2), pull);
+      plane.localToWorld(_camPos);
+      _camLook.copy(door.camLook).lerp(_camWideLook.set(-1.2, 0.6, 3.2), pull);
+      plane.localToWorld(_camLook);
+      setCamBase(_camPos.x, _camPos.y, _camPos.z, _camLook.x, _camLook.y, _camLook.z, 42 + 4 * pull);
       entries.forEach((entry, index) => {
         const op = entry.op;
         const craft = entry.craft;
@@ -809,31 +927,34 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
           return;
         }
         if (jt < launch) {
-          // Anticipation at the door: deep crouch, both hands locked to the frame corners,
-          // loading the knees and rocking off the sill just before the leap.
+          // Anticipation at the door: crouch on the sill facing out, both hands locked to the
+          // two jambs, loading the knees and rocking out of the opening just before the leap.
           const u = (jt - doorStart) / DOOR_WINDOW;
           if (op.clipName !== "crouch") op.play("crouch", true, 0.02, 0, 1.15);
           op.setVisible(true);
           const coil = Math.sin(Math.PI * Math.min(1, u * 1.08));
           const lean = smooth01(0.12, 0.88, u);
           const tremble = reduced ? 0 : Math.sin(jt * 34 + slot * 2.1) * 0.012 * (0.35 + u);
-          _doorPos.copy(DOOR_ROOT);
-          _doorPos.x -= 0.04 * lean;
+          _doorPos.copy(door.root);
+          // Lean and coil go along the door's own outward axis, not a fixed world axis. The
+          // lean stays small enough that both hands keep their grip on the jambs (the arms
+          // reach the frame through the whole window; measured residual stays under 0.09 m).
+          _doorPos.addScaledVector(door.outward, 0.02 * lean);
           _doorPos.y += -0.05 * coil + 0.07 * lean * lean;
           _doorPos.z += zWobble;
           plane.localToWorld(_doorPos);
           op.root.position.copy(_doorPos);
           op.root.rotation.set(
-            -0.2 * lean + tremble,
-            -Math.PI / 2 + (slot % 3 - 1) * 0.05,
+            -0.11 * lean + tremble,
+            Math.PI / 2 + (slot % 3 - 1) * 0.05,
             0.05 * Math.sin(u * 5.2 + slot) + tremble,
           );
           op.update(dt);
           const grip = smooth01(0, 0.28, u) * (1 - smooth01(0.9, 1.0, u));
-          _gripL.copy(DOOR_GRIP_LEFT);
+          _gripL.copy(door.gripLeft);
           _gripL.z += zWobble;
           plane.localToWorld(_gripL);
-          _gripR.copy(DOOR_GRIP_RIGHT);
+          _gripR.copy(door.gripRight);
           _gripR.z += zWobble;
           plane.localToWorld(_gripR);
           craft?.doorGrip(grip, _gripL, _gripR);
@@ -846,11 +967,14 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
         const out = 2.0 * et + 3.1 * et * et;
         const drop = 0.3 * et + 3.4 * et * et;
         const aft = 0.45 * et + 1.05 * et * et;
-        _doorPos.set(DOOR_ROOT.x - out, DOOR_ROOT.y + 0.04 - drop, DOOR_ROOT.z + zWobble + aft);
+        _doorPos.copy(door.root);
+        _doorPos.addScaledVector(door.outward, out);
+        _doorPos.y += 0.04 - drop;
+        _doorPos.z += zWobble + aft;
         plane.localToWorld(_doorPos);
         op.root.position.copy(_doorPos);
         const turn = smooth01(0, 0.26, et);
-        const yaw0 = -Math.PI / 2 + (slot % 3 - 1) * 0.05;
+        const yaw0 = Math.PI / 2 + (slot % 3 - 1) * 0.05;
         const yaw1 = 0.22 + (index % 3) * 0.12;
         op.root.rotation.set(
           -0.28 * (1 - turn) + 0.12 * turn - 0.1 * Math.min(1, et * 1.4),
@@ -1150,6 +1274,19 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
     debug.camera.blend = Number(camPosOff.length().toFixed(3));
     debug.camera.rot = Number(camRotVec.length().toFixed(4));
     debug.camera.fov = Number(camera.fov.toFixed(2));
+    debug.door.source = doorFrame.source;
+    debug.door.jp[0] = Number(doorFrame.center.x.toFixed(2));
+    debug.door.jp[1] = Number(doorFrame.center.y.toFixed(2));
+    debug.door.jp[2] = Number(doorFrame.center.z.toFixed(2));
+    debug.door.root[0] = Number(doorFrame.root.x.toFixed(2));
+    debug.door.root[1] = Number(doorFrame.root.y.toFixed(2));
+    debug.door.root[2] = Number(doorFrame.root.z.toFixed(2));
+    debug.door.gripLeft[0] = Number(doorFrame.gripLeft.x.toFixed(2));
+    debug.door.gripLeft[1] = Number(doorFrame.gripLeft.y.toFixed(2));
+    debug.door.gripLeft[2] = Number(doorFrame.gripLeft.z.toFixed(2));
+    debug.door.gripRight[0] = Number(doorFrame.gripRight.x.toFixed(2));
+    debug.door.gripRight[1] = Number(doorFrame.gripRight.y.toFixed(2));
+    debug.door.gripRight[2] = Number(doorFrame.gripRight.z.toFixed(2));
     renderer.render(scene, camera);
   };
 

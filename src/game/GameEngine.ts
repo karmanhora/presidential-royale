@@ -1039,6 +1039,10 @@ export class GameEngine {
     if (summary.levelAfter > summary.levelBefore) {
       pushLevelUp(summary.levelAfter, summary.titleAfter, summary.titleUnlocked);
       playSfx("levelUp");
+      // The payout raised the level title: re-render the live nameplate banner and republish
+      // the intro cast so the results ticket and the next intro card show the new title.
+      this.renderer.refreshPlayerBanner();
+      this.publishIntroCast();
     }
   }
 

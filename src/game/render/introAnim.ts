@@ -5,7 +5,8 @@ import type { CinematicOperative } from "./cinematicOperative";
  * Run 2.14 intro motion layer ("animation words"). The delivered story clips give the base
  * poses; this layer runs after the mixer every frame and adds the craft that makes the jump and
  * the landing read as motion instead of pose-to-pose:
- *   - anticipation crouch at the plane door with both hands IK-braced on the door's upper corners;
+ *   - anticipation crouch on the sill of the plane's real jump opening (read from the JumpPoint
+ *     node) with both hands IK-braced on the two jambs;
  *   - hang time in skyfall (the fall eases in, then accelerates) and additive lean into the wind;
  *   - overlapping action: torso, head and arms lag the fall or the canopy sway on springs, which
  *     reads as the suit and tie dragging behind the body;
@@ -274,7 +275,7 @@ export class OperativeCraft {
 
   /* ------------------------------------------------------------------ jump door */
 
-  /** Both hands IK-braced on the upper corners of the plane's jump door (called after op.update). */
+  /** Both hands IK-braced on the two jambs of the plane's jump opening (called after op.update). */
   doorGrip(weight: number, gripLeft: THREE.Vector3, gripRight: THREE.Vector3): void {
     this.debug.grip = weight;
     this.debug.gripErr = 0;
@@ -283,7 +284,8 @@ export class OperativeCraft {
     _right.set(1, 0, 0).applyQuaternion(rootQ);
     _down.set(0, -1, 0).applyQuaternion(rootQ);
     _fwd.set(0, 0, -1).applyQuaternion(rootQ);
-    _aim.copy(_down).multiplyScalar(0.9).addScaledVector(_fwd, 0.3).addScaledVector(_right, 0.1).normalize();
+    // Fingers point down and curl slightly back into the opening (the operative faces outward).
+    _aim.copy(_down).multiplyScalar(0.9).addScaledVector(_fwd, -0.25).addScaledVector(_right, 0.1).normalize();
     _pole.copy(gripLeft).addScaledVector(_right, -0.55).addScaledVector(_down, 0.25);
     const errL = this.solveArm("Left", gripLeft, weight, _pole, _aim);
     _pole.copy(gripRight).addScaledVector(_right, 0.55).addScaledVector(_down, 0.25);
