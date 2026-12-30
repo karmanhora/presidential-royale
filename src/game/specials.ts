@@ -84,6 +84,11 @@ export function specialForPolitician(politicianId: string): SpecialDef {
   return SPECIAL_BY_POLITICIAN[politicianId] ?? RALLY;
 }
 
+/** The president that owns a special kind (unknown kinds fall back like specialForPolitician). */
+export function politicianForSpecialKind(kind: SpecialKind): string {
+  return Object.keys(SPECIAL_BY_POLITICIAN).find((id) => SPECIAL_BY_POLITICIAN[id].kind === kind) ?? "ronald-grump";
+}
+
 export const OPINION = {
   max: 100,
   gainHit: 4,

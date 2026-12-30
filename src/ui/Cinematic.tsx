@@ -1,8 +1,8 @@
 import { useSyncExternalStore, type CSSProperties } from "react";
 import { getPolitician } from "../data/roster";
 import { shopItem } from "../data/shop";
-import { FEEL, politicianForUltimateKind, ultimateForKind } from "../game/feel";
-import type { SpecialKind } from "../game/specials";
+import { FEEL, ultimateForKind } from "../game/feel";
+import { politicianForSpecialKind, type SpecialKind } from "../game/specials";
 import { getIntroCast, subscribeIntroCast } from "../state/introCast";
 import { BannerChip } from "./BannerChip";
 
@@ -31,7 +31,7 @@ interface CinematicProps {
 }
 
 export function Cinematic({ seconds, total, kind = "rally", onSkip }: CinematicProps) {
-  const presidentId = politicianForUltimateKind(kind);
+  const presidentId = politicianForSpecialKind(kind);
   const c = ultimateForKind(kind);
   const cast = useSyncExternalStore(subscribeIntroCast, getIntroCast);
   const player = cast?.members.find((m) => m.isPlayer) ?? null;

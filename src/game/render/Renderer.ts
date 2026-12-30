@@ -1912,7 +1912,6 @@ export class Renderer {
       .catch(() => undefined);
   }
 
-  /** Run 2.14: the current president's ultimate config (clip, title, camera, billboard). */
   /** Run 2.14: true when the live rig carries the president's ult clip (X shot availability). */
   canPlayUltCinematic(): boolean {
     return this.operative.hasClip(ultimateForPolitician(this.politicianId).clip);

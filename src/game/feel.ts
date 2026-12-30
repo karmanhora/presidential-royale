@@ -1,4 +1,4 @@
-import { SPECIAL_BY_POLITICIAN, specialForPolitician, type SpecialKind } from "./specials";
+import { specialForPolitician, type SpecialKind } from "./specials";
 import type { GunModelId } from "./weapons";
 
 /** One ultimate cinematic: clip, title card, billboard, sting and camera move. */
@@ -67,7 +67,6 @@ export const FEEL = {
     } as Record<string, "introGrump" | "introShrub" | "introByden" | "introObama">,
     /** Suite camera: doorway framing through the briefing-room partition, one angle per line. */
     suiteCamera: {
-      fov: 38,
       speaker: { x: 0, y: 0, z: -5.02 },
       base: { x: 0.3, y: 1.46, z: -2.4 },
       lookY: 1.03,
@@ -252,8 +251,6 @@ export const FEEL = {
   matchSeconds: 300,
 } as const;
 
-const DEFAULT_ULTIMATE_PRESIDENT = "ronald-grump";
-
 /** The ultimate config for one special kind. */
 export function ultimateForKind(kind: SpecialKind): UltimateConfig {
   return FEEL.ultimate.byKind[kind];
@@ -262,14 +259,6 @@ export function ultimateForKind(kind: SpecialKind): UltimateConfig {
 /** The one lookup from a president id to its ultimate config (unknown ids fall back like specialForPolitician). */
 export function ultimateForPolitician(politicianId: string): UltimateConfig {
   return ultimateForKind(specialForPolitician(politicianId).kind);
-}
-
-/** The president that owns a special kind (for labels and data attributes). */
-export function politicianForUltimateKind(kind: SpecialKind): string {
-  return (
-    Object.keys(SPECIAL_BY_POLITICIAN).find((id) => SPECIAL_BY_POLITICIAN[id].kind === kind) ??
-    DEFAULT_ULTIMATE_PRESIDENT
-  );
 }
 
 export const VOTES_PER_KNOCKOUT = FEEL.votesPerKnockout;
