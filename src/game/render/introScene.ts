@@ -54,6 +54,13 @@ interface OpEntry {
 const SKY = FEEL.intro.sky;
 const CAM = FEEL.intro.suiteCamera;
 
+// Wide sky/land shots are composed for 16:9. Narrower viewports (4:3, 16:10) pull the camera
+// back and raise it so both spawn rings and all ten operatives stay in frame.
+function wideFitFor(aspect: number): { back: number; vert: number } {
+  const back = Math.max(1, 16 / 9 / Math.max(0.1, aspect));
+  return { back, vert: 0.5 + 0.5 * back };
+}
+
 function seeded(seed: number): () => number {
   let s = seed >>> 0;
   return () => {
@@ -724,8 +731,9 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
       }
       // Wide shot: both squads fall in two clusters directly over their real spawn points.
       const bobT = reduced ? 0 : st;
-      const skyBack = spawnGap * 0.58 + 4;
-      camera.position.set(midSpawnX + Math.sin(bobT * 0.9) * 0.9, 2.9 + Math.cos(bobT * 1.3) * 0.12, midSpawnZ + skyBack - k * 1.6);
+      const fit = wideFitFor(camera.aspect);
+      const skyBack = (spawnGap * 0.58 + 4) * fit.back;
+      camera.position.set(midSpawnX + Math.sin(bobT * 0.9) * 0.9, 2.9 * fit.vert + Math.cos(bobT * 1.3) * 0.12, midSpawnZ + skyBack - k * 1.6);
       camera.lookAt(midSpawnX, 0.8, midSpawnZ - 1.5);
       camera.fov = 56 - k * 2;
       camera.updateProjectionMatrix();
@@ -759,9 +767,10 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
       }
       // Wide camera above and behind the canopies: both squads descend onto their real spawn points.
       streakMat.opacity = 0.16;
-      const chuteBack = spawnGap * 0.61 + 6.5;
-      const camX = midSpawnX + (reduced ? 0 : Math.sin(pt * 0.75) * 1.4) + 0.4;
-      camera.position.set(camX, baseY + 4.2, midSpawnZ + chuteBack - k * 1.6);
+      const fit = wideFitFor(camera.aspect);
+      const chuteBack = (spawnGap * 0.61 + 6.5) * fit.back;
+      const camX = midSpawnX + ((reduced ? 0 : Math.sin(pt * 0.75) * 1.4) + 0.4) * fit.back;
+      camera.position.set(camX, baseY + 4.2 * fit.vert, midSpawnZ + chuteBack - k * 1.6);
       camera.lookAt(midSpawnX, baseY + 1.15, midSpawnZ - 1.0);
       camera.fov = 52;
       camera.updateProjectionMatrix();
@@ -794,9 +803,10 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
     const lk = Math.min(1, Math.max(0, lt / (FEEL.intro.seconds - FEEL.intro.landStart)));
     const le = 1 - Math.pow(1 - lk, 3);
     // Wide touchdown: both rings sit on the real spawn points with the title card between them.
-    const landBack = spawnGap * 0.58 + 6.5;
-    const landCamY = 8.5 + spawnGap * 0.02;
-    camera.position.set(midSpawnX + 1.4 - le * 1.0, landCamY - le * 1.5, midSpawnZ + landBack - le * 2.2);
+    const fit = wideFitFor(camera.aspect);
+    const landBack = (spawnGap * 0.58 + 6.5) * fit.back;
+    const landCamY = (8.5 + spawnGap * 0.02) * fit.vert;
+    camera.position.set(midSpawnX + 1.4 - le * 1.0, landCamY - le * 1.5, midSpawnZ + landBack - le * 2.2 * fit.back);
     camera.lookAt(midSpawnX, 1.2, midSpawnZ - 2.2);
     camera.fov = 54 - le * 1;
     camera.updateProjectionMatrix();
@@ -813,13 +823,13 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast): In
       // Dust puff under each boot for the first 0.5 s.
       const dust = dustSprites[index];
       if (dust) {
-        const dk = Math.min(1, lt / 0.55);
+        const dk = Math.min(1, lt / 0.75);
         dust.visible = dk < 1;
         if (dk < 1) {
-          const size = 0.8 + dk * 2.4;
+          const size = 1.1 + dk * 3.0;
           dust.scale.set(size, size * 0.8, 1);
-          dust.position.set(spot.x, 0.35 + dk * 0.15, spot.z);
-          (dust.material as THREE.SpriteMaterial).opacity = 0.72 * (1 - dk) * (1 - dk);
+          dust.position.set(spot.x, 0.5 + dk * 0.25, spot.z);
+          (dust.material as THREE.SpriteMaterial).opacity = 0.85 * (1 - dk) * (1 - dk);
         }
       }
     });

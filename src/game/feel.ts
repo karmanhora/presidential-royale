@@ -1,7 +1,9 @@
-import type { SpecialKind } from "./specials";
+import { specialForPolitician, type SpecialKind } from "./specials";
 import type { GunModelId } from "./weapons";
 
-export type UltimatePresidentId = "ronald-grump" | "george-shrub" | "joel-byden" | "barry-obama";
+/** Every president that owns an ultimate cinematic, in roster order. */
+export const ULTIMATE_PRESIDENT_IDS = ["ronald-grump", "george-shrub", "joel-byden", "barry-obama"] as const;
+export type UltimatePresidentId = (typeof ULTIMATE_PRESIDENT_IDS)[number];
 
 /** One ultimate cinematic: clip, title card, billboard, sting and camera move. */
 export interface UltimateConfig {
@@ -80,7 +82,6 @@ export const FEEL = {
     /** Skyfall and parachute staging values (metres). */
     sky: {
       jumpSequence: 0.075,
-      jumpDuration: 1.2,
       chuteStartY: 8.2,
       chuteEndY: 0.4,
     },
@@ -110,7 +111,7 @@ export const FEEL = {
     },
     byPolitician: {
       "ronald-grump": {
-        kind: "rally" as const,
+        kind: specialForPolitician("ronald-grump").kind,
         clip: "ult_grump_rally",
         sting: "ultGrump" as const,
         kicker: "Public Opinion Special · Ronald Grump",
@@ -121,7 +122,7 @@ export const FEEL = {
         camera: { fovStart: 44, fovEnd: 30, orbitStart: -0.55, orbitEnd: 0.42, distanceStart: 5.3, distanceEnd: 3.2, heightStart: 1.25, heightEnd: 1.62, lookAtY: 1.46 },
       },
       "george-shrub": {
-        kind: "banner" as const,
+        kind: specialForPolitician("george-shrub").kind,
         clip: "ult_shrub_banner",
         sting: "ultShrub" as const,
         kicker: "Public Opinion Special · George Shrub",
@@ -132,7 +133,7 @@ export const FEEL = {
         camera: { fovStart: 44, fovEnd: 31, orbitStart: 0.72, orbitEnd: -0.32, distanceStart: 5.0, distanceEnd: 3.45, heightStart: 1.12, heightEnd: 1.4, lookAtY: 1.52 },
       },
       "joel-byden": {
-        kind: "train" as const,
+        kind: specialForPolitician("joel-byden").kind,
         clip: "ult_byden_train",
         sting: "ultByden" as const,
         kicker: "Public Opinion Special · Joel Byden",
@@ -143,7 +144,7 @@ export const FEEL = {
         camera: { fovStart: 45, fovEnd: 31, orbitStart: 0.38, orbitEnd: -0.5, distanceStart: 5.3, distanceEnd: 3.3, heightStart: 1.15, heightEnd: 1.42, lookAtY: 1.38 },
       },
       "barry-obama": {
-        kind: "orator" as const,
+        kind: specialForPolitician("barry-obama").kind,
         clip: "ult_obama_orator",
         sting: "ultObama" as const,
         kicker: "Public Opinion Special · Barry O'Bama",
@@ -153,7 +154,7 @@ export const FEEL = {
         accent: "#7fb2ff",
         camera: { fovStart: 45, fovEnd: 29, orbitStart: -0.14, orbitEnd: 0.16, distanceStart: 5.1, distanceEnd: 3.0, heightStart: 1.28, heightEnd: 1.52, lookAtY: 1.44 },
       },
-    } as Record<UltimatePresidentId, UltimateConfig>,
+    } satisfies Record<UltimatePresidentId, UltimateConfig>,
   },
   /** Run 2.13 explosive knockouts: world flash, extra confetti, tiny camera shake and comic word. */
   knockout: {
@@ -259,13 +260,6 @@ export const FEEL = {
   matchSeconds: 300,
 } as const;
 
-/** Every president that owns an ultimate cinematic, in roster order. */
-export const ULTIMATE_PRESIDENT_IDS: readonly UltimatePresidentId[] = [
-  "ronald-grump",
-  "george-shrub",
-  "joel-byden",
-  "barry-obama",
-];
 const DEFAULT_ULTIMATE_PRESIDENT: UltimatePresidentId = "ronald-grump";
 
 /** The one lookup from a president id to its ultimate config (unknown ids fall back to Grump). */

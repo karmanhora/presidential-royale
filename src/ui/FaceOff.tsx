@@ -45,28 +45,19 @@ function IntroCanvas({ cast, elapsed, holding, paused }: IntroCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const handleRef = useRef<{ setPaused(p: boolean): void; syncTo(e: number): void; dispose(): void } | null>(null);
   const [failed, setFailed] = useState(false);
-  // Rebuild the 3D scene whenever the roster or any equipped look changes (Play Again rerolls
-  // bots and can raise the level title), not only when the member ids change.
-  const castKey = cast
-    ? `${cast.playerTeam}|${cast.playerId}|${cast.spawns.red.x},${cast.spawns.red.z}|${cast.spawns.blue.x},${cast.spawns.blue.z}|` +
-      cast.members
-        .map((m) => {
-          const e = m.equipped;
-          return `${m.id}:${m.politicianId}:${m.team}:${m.isPlayer ? 1 : 0}:${m.bannerTitle}:${e.weaponSkin}:${e.suit}:${e.tie}:${e.hat}:${e.backBling}:${e.banner}`;
-        })
-        .join(",")
-    : "none";
 
+  // setIntroCast publishes a fresh cast object on every match start and Play Again, so the
+  // cast prop itself is the exact dependency: any roster, look, title or spawn change rebuilds
+  // the 3D scene.
   useEffect(() => {
     let cancelled = false;
     let handle: { setPaused(p: boolean): void; syncTo(e: number): void; dispose(): void } | null = null;
-    const activeCast = getIntroCast();
-    if (!activeCast) return;
+    if (!cast) return;
     const boot = async (): Promise<void> => {
       try {
         const { createIntroScene } = await import("../game/render/introScene");
         if (cancelled || !canvasRef.current) return;
-        handle = createIntroScene(canvasRef.current, activeCast);
+        handle = createIntroScene(canvasRef.current, cast);
         handleRef.current = handle;
         handle.setPaused(true);
       } catch (error) {
@@ -81,7 +72,7 @@ function IntroCanvas({ cast, elapsed, holding, paused }: IntroCanvasProps) {
       handle?.dispose();
       handle = null;
     };
-  }, [castKey]);
+  }, [cast]);
 
   useEffect(() => {
     handleRef.current?.setPaused(holding || paused);

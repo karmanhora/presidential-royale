@@ -69,8 +69,3 @@ export function pickFeatured(cast: IntroCast, politicianId: string): IntroCastMe
   if (ally) return ally;
   return cast.members.find((m) => m.politicianId === politicianId) ?? null;
 }
-
-/** Team side of a member's squad for intro formations. */
-export function isPlayerSide(cast: IntroCast, member: IntroCastMember): boolean {
-  return member.team === cast.playerTeam;
-}
