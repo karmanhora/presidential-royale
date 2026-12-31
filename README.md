@@ -1198,7 +1198,7 @@ Verification (headless Chrome, dev-server modules for the sweep, preview build f
 
 **What changed (`src/game/bot.ts`).**
 
-- **Flag runners keep running.** In Capture the Flag an `attack` or `escort` bot keeps its flag goal and only fights an enemy within `flagFightRange` 3 m (a head-on pass or a defender on the flag). An enemy in sight farther away no longer pulls it off the run. A runner does not return fire while on the run: a bot shot from 6–19 m keeps running. That is the trade the tuning shows, because a fight range of 4–5 m or more stopped the runs. Defenders (`defend`) keep the normal fight rules and shoot back at range. The `escort` uses the same 3 m rule: with an ally carrier it runs 2.4 m ahead of the carrier, otherwise it runs to the flag as a second flag taker; it cannot screen a carrier against enemies farther away.
+- **Flag runners keep running.** In Capture the Flag an `attack` or `escort` bot keeps its flag goal and only fights an enemy within `flagFightRange` 3 m (a head-on pass or a defender on the flag). An enemy in sight farther away no longer pulls it off the run. A runner does not return fire while on the run: a bot shot from 6–19 m keeps running. That is the trade the tuning shows, because a fight range of 4–5 m or more stopped the runs. *(Superseded by Run 2.20: runners and carriers now fire at enemies in weapon range while they keep running.)* Defenders (`defend`) keep the normal fight rules and shoot back at range. The `escort` uses the same 3 m rule: with an ally carrier it runs 2.4 m ahead of the carrier, otherwise it runs to the flag as a second flag taker; it cannot screen a carrier against enemies farther away.
 - **Carriers run home.** A bot carrying the enemy flag stays in the run state: it does not enter attack, chase or retreat, ignores the pickup break-off and pickup goals (it still collects a pickup it walks over), and sprints home with the carrier penalty (7.2 × 0.82 = 5.9 m/s). It scores at the 4.8 m HQ radius.
 - **Unchanged:** the roles (3 attack, 1 defend, 1 escort per team), the flag rules (pickup radius 1.6 m, return time 15 s, target 3 captures), the carrier speed penalty, and all skirmish behaviour (the new rules apply only when `sim.ctf` is set).
 
@@ -1216,6 +1216,33 @@ Verification (headless Chrome, dev-server modules for the sweep, preview build f
 - **Maple Heights skirmish, 40 s, final tree:** all 9 bots sprinted (7.2 m/s), all 9 jumped (4–8 hops), 2 pickups, score 26 : 26, 0 logs — skirmish behaviour is unchanged.
 - **Frames per second, 12 camera spots on the three maps, final tree:** 60 fps and 16.6–16.7 ms on every spot; texture files 12 / 8 / 8; 0 logs.
 - **Not checked:** no human played this build; CTF exists only on Maple Heights, so no other map was probed in CTF; the tuning numbers come from single live runs with random seeds, and capture counts vary between runs (blue 3 : red 0, red 2 : blue 3, red 1 : blue 2 and, at the 0 m probe, red 3 : blue 2 were all seen).
+
+## Run 2.20: Capture the Flag runners fire on the run
+
+**What changed (`src/game/bot.ts`).** In Run 2.19 a bot on a Capture the Flag goal (attacker, escort or carrier) never fired while it ran: it only stopped for an enemy within `flagFightRange` 3 m, so it ignored shots from 6–19 m. Now a bot on its CTF goal (`ctfGoal` set and no pickup goal) aims and fires at any enemy it sees, that is targetable and in weapon range (`min(fireRange 30, weapon.range)`), while it keeps its route and sprint speed: the run never stops and never strafes for the fight. Only the aim turns toward the enemy; when the enemy leaves sight or range the bot faces its travel direction again. The attack branch and the runners share one firing routine (`fireBurst()`), which did not change attack behaviour.
+- **Suppressive fire on the run.** To keep the runs from turning into a stand-up duel, a sprinting bot fires short bursts of 1–2 rounds with a 0.9–1.5 s pause (`runBurstMin` / `runBurstMax` / `runPauseMin` / `runPauseMax`) and its shots carry extra aim error `runFireError` 0.06 rad (`fireBotShot()`); `bot.sprinting` is the signal for "on the run". Defenders and bots that stop to aim keep their full bursts and full accuracy.
+- **Why:** the first version fired full aimed bursts (no extra spread). A 190 s probe stayed at 0 : 0 (3 flag pickups, 3 drops) and a 300 s probe ended on the 5:00 timer at blue 2 : red 0 (13 pickups, 10 drops): runners at the enemy HQ spawn shot carriers down 1–3 s after the pickup. With the extra spread but full bursts, one of two 300 s probes still ended on the timer (0 : 2 at 299.4 s) and the other on the capture target (1 : 3 at 142.3 s). With the short on-run bursts both 300 s probes ended on the capture target (see Verification).
+
+**Probe history on Maple Heights (each a live single run, limit 5:00 match time).**
+
+| Rule tried | Probe | Result | Flag pickups / drops |
+| --- | --- | --- | --- |
+| Full bursts, no extra spread | 190 s | 0 : 0 at cutoff | 3 / 3 |
+| Full bursts, no extra spread | 190 s | blue 2 : red 0 at cutoff | 9 / 6 |
+| Full bursts, `runFireError` 0.06 | 190 s | blue 2 : red 0 at cutoff | 8 / 5 |
+| Full bursts, `runFireError` 0.06 | 300 s limit | match over 299.4 s on the timer, blue 2 : red 0 | 13 / 10 |
+| Full bursts, `runFireError` 0.06 | 300 s limit | match over 142.3 s, blue 3 : red 1 | 6 / 2 |
+| Short bursts, `runFireError` 0.06 (final) | 300 s limit | match over 148.6 s, blue 3 : red 0 | 10 / 6 |
+| Short bursts, `runFireError` 0.06 (final) | 300 s limit | match over 249.9 s, red 3 : blue 2 | 11 / 5 |
+
+**Tests (`src/game/__tests__/bots.test.ts`, 15 tests; 2 new, real fixed-step CTF simulation on Maple Heights).**
+- A flag runner on the corridor to the blue flag, facing west, with a stunned rival 10 m ahead and 6 m off the route (in view and weapon range, never within the 3 m fight range): the runner spends ammo and the rival loses health and shield, the runner aims while in the run state, never enters attack or chase, keeps moving and gets closer to the flag.
+- A flag carrier with the enemy flag in hand does the same on the way home: fires, aims while running, never enters attack, chase or retreat, moves east toward home, and still carries the flag at the end.
+
+**Verification (headless Chrome, ANGLE Metal, 1366×768, preview build of the final tree).** `tsc --noEmit` clean, `npm run build` passed, `npm test` 60 of 60 passed (58 before, 2 new).
+- **Maple Heights CTF live probes, final rule (5:00 timer limit):** both matches ended on the capture target before the timer: blue 3 : red 0 at 148.6 s (10 flag pickups, 6 drops) and red 3 : blue 2 at 249.9 s (11 pickups, 5 drops); 0 NaN, 0 console errors or warnings, bots sprinting at 7.2 m/s (73.7 s and 89.3 s airborne).
+- **Maple Heights skirmish, 40 s, final tree:** all 9 bots sprinted (7.2 m/s), all 9 jumped (5–8 hops), 2 shield pickups, score 26 : 26, 0 logs — attack-mode fire and skirmish behaviour are unchanged.
+- **Not checked:** no human played this build; CTF exists only on Maple Heights; the player was idle in the probes; the probes are single live runs with random seeds, so capture counts vary (one earlier full-burst run ended on the timer); the 3 m fight range from Run 2.19 is unchanged, so a runner still stops to fight only an enemy almost touching it.
 
 ## License
 

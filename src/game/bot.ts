@@ -47,6 +47,14 @@ const BOT_CONFIG = {
   aimErrorBase: 0.045,
   aimErrorPerMeter: 0.0022,
   aimErrorPerMoveSpeed: 0.011,
+  /** Extra aim error (radians) on shots fired while sprinting: Capture the Flag runners and carriers fire on the run, less accurately than a bot that stops to aim. */
+  runFireError: 0.06,
+  /** Rounds per burst when firing on the run (a short burst, not the full aimed burst of an attack). */
+  runBurstMin: 1,
+  runBurstMax: 2,
+  /** Pause between on-the-run bursts (s). */
+  runPauseMin: 0.9,
+  runPauseMax: 1.5,
   /** Distance at which the bot stops chasing and starts fighting (m). */
   attackEnterRange: 19,
   /** While attacking: back off below attackMinRange, advance above attackMaxRange (m). */
@@ -834,7 +842,8 @@ function fireBotShot(sim: SimulationState, bot: BotState, target: BotState | "pl
   const tz = tp.z - eyeZ;
   const range = Math.hypot(tx, ty, tz) || 1;
   const moveSpeed = Math.hypot(tp.vx, tp.vz);
-  const err = (cfg.aimErrorBase * ai.aimScale + cfg.aimErrorPerMeter * range + cfg.aimErrorPerMoveSpeed * moveSpeed);
+  const runErr = bot.sprinting ? cfg.runFireError : 0;
+  const err = (cfg.aimErrorBase * ai.aimScale + cfg.aimErrorPerMeter * range + cfg.aimErrorPerMoveSpeed * moveSpeed + runErr);
   const baseYaw = Math.atan2(-tx, -tz);
   const basePitch = Math.atan2(ty, Math.hypot(tx, tz));
   const yaw = baseYaw + (ctx.rand() * 2 - 1) * err;
@@ -1036,6 +1045,51 @@ function ctfBotGoal(sim: SimulationState, bot: BotState): BotGoal | null {
 
 /* ------------------------------ fixed-step update ------------------------------ */
 
+/**
+ * Aimed burst fire at the current target: when the bot sees the target, it is targetable and in
+ * weapon range (`fireRange` cap), fire a burst with the attack branch's pause rules once the bot
+ * faces the target (within `fireFacingAngle`). The caller owns the aim (desiredYaw/aiming). Shared
+ * by the attack branch and by Capture the Flag runners and carriers, which fire on the run.
+ */
+function fireBurst(
+  sim: SimulationState,
+  bot: BotState,
+  ctx: BotContext,
+  target: BotState | "player" | null,
+  targetable: boolean,
+  sees: boolean,
+  tp: TargetPoint | null,
+  dist: number,
+  weapon: WeaponDef,
+  aimYaw: number,
+): void {
+  if (!sees || !targetable || !tp || bot.reactionTimer > 0 || bot.reloading || dist > Math.min(BOT_CONFIG.fireRange, weapon.range)) {
+    return;
+  }
+  const ai = WEAPON_AI[weapon.id] ?? WEAPON_AI.rifle;
+  // A sprinting bot fires on the run: short bursts with longer pauses (see runFireError in
+  // fireBotShot for the extra spread). Attack-mode bots strafe and keep their full aimed bursts.
+  const burstMin = bot.sprinting ? BOT_CONFIG.runBurstMin : ai.burstMin;
+  const burstMax = bot.sprinting ? BOT_CONFIG.runBurstMax : ai.burstMax;
+  const pauseMin = bot.sprinting ? BOT_CONFIG.runPauseMin : ai.pauseMin;
+  const pauseMax = bot.sprinting ? BOT_CONFIG.runPauseMax : ai.pauseMax;
+  const facingErr = Math.abs(wrapAngle(aimYaw - bot.yaw));
+  if (bot.burstLeft <= 0 && bot.burstPauseTimer <= 0 && facingErr <= BOT_CONFIG.fireFacingAngle) {
+    if (bot.ammo <= 0) startReload(bot, ctx);
+    else bot.burstLeft = burstMin + Math.floor(ctx.rand() * (burstMax - burstMin + 1));
+  }
+  if (bot.burstLeft > 0 && bot.fireCooldown <= 0 && facingErr <= BOT_CONFIG.fireFacingAngle) {
+    if (bot.ammo <= 0) {
+      startReload(bot, ctx);
+    } else {
+      fireBotShot(sim, bot, target as BotState | "player", ctx);
+      if (bot.burstLeft <= 0) {
+        bot.burstPauseTimer = pauseMin + ctx.rand() * (pauseMax - pauseMin);
+      }
+    }
+  }
+}
+
 /** Step every bot in the match, in id order. */
 export function stepBots(sim: SimulationState, dt: number, ctx: BotContext): void {
   for (const bot of sim.bots) stepBot(sim, bot, dt, ctx);
@@ -1225,7 +1279,6 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
   const toX = tp && dist > 1e-4 ? (tp.x - bot.x) / dist : 1;
   const toZ = tp && dist > 1e-4 ? (tp.z - bot.z) / dist : 0;
   const weapon = weaponById(bot.weaponId);
-  const ai = WEAPON_AI[weapon.id] ?? WEAPON_AI.rifle;
 
   // --- State choice.
   // Run 2.18: a bot with no ammo left anywhere (magazine and reserve empty) does not stand
@@ -1315,23 +1368,7 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
     wishZ = dirZ / dl;
     speed = cfg.strafeSpeed;
 
-    if (sees && targetable && tp && bot.reactionTimer <= 0 && !bot.reloading && dist <= Math.min(cfg.fireRange, weapon.range)) {
-      const facingErr = Math.abs(wrapAngle(aimYaw - bot.yaw));
-      if (bot.burstLeft <= 0 && bot.burstPauseTimer <= 0 && facingErr <= cfg.fireFacingAngle) {
-        if (bot.ammo <= 0) startReload(bot, ctx);
-        else bot.burstLeft = ai.burstMin + Math.floor(ctx.rand() * (ai.burstMax - ai.burstMin + 1));
-      }
-      if (bot.burstLeft > 0 && bot.fireCooldown <= 0 && facingErr <= cfg.fireFacingAngle) {
-        if (bot.ammo <= 0) {
-          startReload(bot, ctx);
-        } else {
-          fireBotShot(sim, bot, target as BotState | "player", ctx);
-          if (bot.burstLeft <= 0) {
-            bot.burstPauseTimer = ai.pauseMin + ctx.rand() * (ai.pauseMax - ai.pauseMin);
-          }
-        }
-      }
-    }
+    fireBurst(sim, bot, ctx, target, targetable, sees, tp, dist, weapon, aimYaw);
   } else if (bot.mode === "chase") {
     const seenPoint = sees ? tp : null;
     // Run 2.18: no ammo at all (magazine and reserve empty): run for the needed pickup, which for
@@ -1406,6 +1443,15 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
         if (Math.hypot(mx, mz) > 0.1) desiredYaw = Math.atan2(-mx, -mz);
       }
       if (!bot.reloading && bot.ammo < weapon.magSize * 0.5 && bot.reserve > 0) startReload(bot, ctx);
+      // Run 2.20: Capture the Flag runners and carriers fire at an enemy they see in weapon range
+      // while they keep running their flag goal. Only the aim turns to the target; the route and
+      // sprint speed stay (the run never stops or strafes for the fight).
+      if (sim.ctf && ctfGoal && pickup === null && sees && targetable && tp && dist <= Math.min(cfg.fireRange, weapon.range)) {
+        const aimYaw = Math.atan2(-toX, -toZ);
+        desiredYaw = aimYaw;
+        aiming = true;
+        fireBurst(sim, bot, ctx, target, targetable, sees, tp, dist, weapon, aimYaw);
+      }
     } else {
       // Patrol between districts along the waypoint graph, spread across the squad.
       const route = sim.map.nav.patrolRoute;

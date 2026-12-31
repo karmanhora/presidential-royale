@@ -500,6 +500,70 @@ describe("Capture the Flag bots", () => {
     expect(flag.carrier).toBe(bot.id);
   });
 
+  it("a flag runner fires at an enemy in weapon range while it keeps running for the flag", () => {
+    const { sim, bot } = ctfSetup();
+    const flag = enemyFlag(sim, bot);
+    // On the corridor that leads to the blue flag (z = -16), facing west toward it. The route
+    // runs straight west; a stunned rival stands 10 m ahead and 6 m to the side: inside the view
+    // cone and weapon range, but off the route (it never comes within the 3 m fight range).
+    placeBot(bot, 0, -16, Math.PI / 2);
+    const foe = rival(sim);
+    placeBot(foe, -8, -22);
+    foe.stunTimer = 1e9;
+    const startGap = Math.hypot(flag.x - bot.x, flag.z - bot.z);
+    const startX = bot.x;
+    let aimedWhileRunning = false;
+    let fired = false;
+    let fought = false;
+    for (let i = 0; i < 150; i++) {
+      const ammoBefore = bot.ammo;
+      stepSimulation(sim, EMPTY_INPUT, DT);
+      if (bot.ammo < ammoBefore) fired = true;
+      if (bot.aiming && bot.mode === "patrol") aimedWhileRunning = true;
+      if (bot.mode === "attack" || bot.mode === "chase") fought = true;
+    }
+    expect(fired).toBe(true); // it shot while on the run
+    expect(foe.hp + foe.shield).toBeLessThan(200); // and the rival took fire
+    expect(aimedWhileRunning).toBe(true); // aimed at the rival while in the run state
+    expect(fought).toBe(false); // never stopped to fight
+    expect(Math.abs(bot.x - startX)).toBeGreaterThan(4); // kept running, not standing
+    expect(Math.hypot(flag.x - bot.x, flag.z - bot.z)).toBeLessThan(startGap);
+  });
+
+  it("a flag carrier fires at an enemy in weapon range while it keeps running home", () => {
+    const { sim, bot } = ctfSetup();
+    const flag = enemyFlag(sim, bot);
+    const home = sim.ctf!.home[bot.team];
+    // Mid-corridor with the enemy flag in hand, facing east toward home. The route runs straight
+    // east; a stunned rival stands 10 m ahead and 6 m off the route, in view and in weapon range
+    // but never within the 3 m fight range.
+    placeBot(bot, 0, -16, -Math.PI / 2);
+    handFlag(bot, flag);
+    const foe = rival(sim);
+    placeBot(foe, 8, -22);
+    foe.stunTimer = 1e9;
+    const startGap = Math.hypot(home.x - bot.x, home.z - bot.z);
+    const startX = bot.x;
+    let aimedWhileRunning = false;
+    let fired = false;
+    let stopped = false;
+    for (let i = 0; i < 150; i++) {
+      const ammoBefore = bot.ammo;
+      stepSimulation(sim, EMPTY_INPUT, DT);
+      if (bot.ammo < ammoBefore) fired = true;
+      if (bot.aiming && bot.mode === "patrol") aimedWhileRunning = true;
+      if (bot.mode === "attack" || bot.mode === "chase" || bot.mode === "retreat") stopped = true;
+    }
+    expect(fired).toBe(true);
+    expect(foe.hp + foe.shield).toBeLessThan(200);
+    expect(aimedWhileRunning).toBe(true);
+    expect(stopped).toBe(false);
+    expect(bot.x - startX).toBeGreaterThan(3); // kept running home (carrier speed 5.9 m/s)
+    expect(Math.hypot(home.x - bot.x, home.z - bot.z)).toBeLessThan(startGap);
+    expect(flag.state).toBe("carried");
+    expect(flag.carrier).toBe(bot.id);
+  });
+
   it("a defender keeps the normal rules and attacks an enemy 10 m away", () => {
     const sim = quietSim(MAPLE_MAP, "ctf");
     const defender = sim.bots.find((b) => b.team === sim.team && b.slot === 1);
