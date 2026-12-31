@@ -380,6 +380,12 @@ export interface BotState extends DummyState {
   strafeDir: 1 | -1;
   strafeTimer: number;
   stuckTimer: number;
+  /** Run 2.18: true while the bot moves at sprint speed (chase, fallback, pickup or flag run). */
+  sprinting: boolean;
+  /** Seconds until the next evasive hop while fighting. */
+  hopTimer: number;
+  /** Seconds blocked while trying to move; a grounded bot hops past a low obstacle at hopBlockedTime. */
+  blockedTimer: number;
   /** Waypoint indices still to walk (index 0 is where the path started). */
   path: number[];
   pathIndex: number;

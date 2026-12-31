@@ -25,7 +25,7 @@ describe("Fab texture pack", () => {
 
   it("each map loads only the materials it uses, derived from the target tables", () => {
     expect(packMaterialsFor("maple-heights")).toEqual(["asphalt", "concrete", "red_brick"]);
-    expect(packMaterialsFor("capitol-hill")).toEqual(["concrete"]);
+    expect(packMaterialsFor("capitol-hill")).toEqual(["concrete", "red_brick"]);
     expect(packMaterialsFor("redacted-island")).toEqual(["sand", "concrete"]);
     for (const id of ["maple-heights", "capitol-hill", "redacted-island"] as const) {
       for (const material of packMaterialsFor(id)) expect(MATERIALS).toContain(material);

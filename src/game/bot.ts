@@ -21,8 +21,6 @@ const BOT_CONFIG = {
   patrolSpeed: 3.4,
   /** Run speed while chasing (m/s). */
   chaseSpeed: 5.0,
-  /** Run speed while falling back to cover (m/s). */
-  retreatSpeed: 5.4,
   /** Strafe speed while attacking (m/s). */
   strafeSpeed: 3.6,
   /** Acceleration toward the wish velocity (m/s^2). */
@@ -83,8 +81,23 @@ const BOT_CONFIG = {
   shieldRegenDelay: 5,
   /** Bot shield regeneration rate per second (matches SHIELD_REGEN_RATE). */
   shieldRegenRate: 20,
-  /** Capture the Flag: run speed with a flag or toward a flag goal (m/s). */
-  ctfRunSpeed: 4.6,
+  /** Run 2.18: sprint speed (m/s) when chasing, falling back, or running to a pickup or flag goal. The player's sprint is 7.8 m/s. */
+  sprintSpeed: 7.2,
+  /** Jump take-off speed (m/s): the same as the player's JUMP_SPEED and gravity. */
+  jumpSpeed: 6.55,
+  /** Seconds between evasive hops while fighting at close range (s). */
+  hopMinTime: 2.4,
+  hopMaxTime: 4.4,
+  /** Seconds a grounded bot blocked by a low obstacle keeps pushing before it hops to clear it (s). */
+  hopBlockedTime: 0.16,
+  /** Seconds after a vault hop before the bot tries to hop over a blocking obstacle again (s). */
+  hopRetryTime: 1.2,
+  /** A bot in a fight breaks off for a needed pickup within this distance (m): the same reach as the patrol seek. */
+  pickupBreakRange: 24,
+  /** Health below which a bot breaks off a fight for a pickup. */
+  pickupBreakHp: 65,
+  /** Shield below which a bot breaks off a fight for a pickup. */
+  pickupBreakShield: 30,
 } as const;
 
 /** Per-weapon bot tuning: aim error scale, burst size and the pause between bursts. */
@@ -310,6 +323,9 @@ export function createBot(team: Team, map: GameMap, spec: BotSpawnSpec): BotStat
     strafeDir: spec.slot % 2 === 0 ? 1 : -1,
     strafeTimer: 0,
     stuckTimer: 0,
+    sprinting: false,
+    hopTimer: 1 + (spec.slot % 3) * 0.35,
+    blockedTimer: 0,
     path: [],
     pathIndex: 0,
     pathGoal: -1,
@@ -385,6 +401,9 @@ export function resetBot(sim: SimulationState, bot: BotState): void {
   bot.strafeDir = bot.slot % 2 === 0 ? 1 : -1;
   bot.strafeTimer = 0;
   bot.stuckTimer = 0;
+  bot.sprinting = false;
+  bot.hopTimer = 1 + (bot.slot % 3) * 0.35;
+  bot.blockedTimer = 0;
   bot.path = [];
   bot.pathIndex = 0;
   bot.pathGoal = -1;
@@ -507,7 +526,7 @@ function slideBot(sim: SimulationState, bot: BotState, moveX: number, moveZ: num
   }
 }
 
-function moveBot(sim: SimulationState, bot: BotState, wishVX: number, wishVZ: number, dt: number): void {
+function moveBot(sim: SimulationState, bot: BotState, wishVX: number, wishVZ: number, dt: number, jump = false): void {
   const dvx = wishVX - bot.vx;
   const dvz = wishVZ - bot.vz;
   const dvLen = Math.hypot(dvx, dvz);
@@ -561,6 +580,11 @@ function moveBot(sim: SimulationState, bot: BotState, wishVX: number, wishVZ: nu
   bot.z = clamp(out[1], map.bounds.minZ, map.bounds.maxZ);
 
   // Vertical motion and ground snapping (ramps, raised floors, falls).
+  // A jump starts from the ground with the player's take-off speed; gravity brings it back.
+  if (jump && bot.grounded) {
+    bot.vy = BOT_CONFIG.jumpSpeed;
+    bot.grounded = false;
+  }
   if (bot.grounded) {
     const support = map.supportHeightAt(bot.x, bot.z, bot.y);
     const delta = support - bot.y;
@@ -1043,6 +1067,7 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
       bot.emote = null;
       bot.emoteTimer = 0;
     }
+    bot.sprinting = false;
     moveBot(sim, bot, 0, 0, dt);
     bot.speed = Math.hypot(bot.vx, bot.vz);
     syncAnchor(bot);
@@ -1055,6 +1080,7 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
     bot.hasTarget = false;
     bot.burstLeft = 0;
     bot.aiming = false;
+    bot.sprinting = false;
     moveBot(sim, bot, 0, 0, dt);
     bot.speed = Math.hypot(bot.vx, bot.vz);
     syncAnchor(bot);
@@ -1065,6 +1091,7 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
   if (bot.stunTimer > 0) {
     bot.burstLeft = 0;
     bot.aiming = false;
+    bot.sprinting = false;
     moveBot(sim, bot, 0, 0, dt);
     bot.speed = Math.hypot(bot.vx, bot.vz);
     syncAnchor(bot);
@@ -1196,7 +1223,10 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
     bot.burstLeft = 0;
   }
   if (bot.mode !== "retreat") {
-    if (sees && dist <= cfg.attackEnterRange) bot.mode = "attack";
+    // Run 2.18: a bot with no ammo left anywhere (magazine and reserve empty) does not stand
+    // and strafe: it chases, and the chase branch diverts it to an ammo pickup when one is near.
+    const dry = bot.ammo <= 0 && bot.reserve <= 0 && !bot.reloading;
+    if (sees && dist <= cfg.attackEnterRange && !dry) bot.mode = "attack";
     else if (sees || bot.hasTarget) bot.mode = "chase";
     else bot.mode = "patrol";
   }
@@ -1207,12 +1237,39 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
   let speed = 0;
   let desiredYaw: number | null = null;
   let aiming = false;
+  let sprinting = false;
+  let hop = false;
   const slow = bot.slowTimer > 0 ? cfg.slowSpeedMult : 1;
 
-  if (bot.mode === "attack") {
+  // Run 2.18: a bot that is hurt, low on shield or out of ammo breaks off the fight to grab a
+  // needed pickup within reach (it sprints there and picks the fight back up once it has it).
+  const needed = botPickupGoal(sim, bot);
+  const dryAmmo = bot.ammo <= 0 && bot.reserve <= 0 && !bot.reloading;
+  const pickupBreak =
+    needed !== null &&
+    Math.hypot(needed.x - bot.x, needed.z - bot.z) <= cfg.pickupBreakRange &&
+    (bot.hp < cfg.pickupBreakHp || bot.shield < cfg.pickupBreakShield || dryAmmo);
+
+  if (pickupBreak && needed) {
+    const [tx, tz] = steerGoal(sim.map, bot, needed.x, needed.z, needed.y, bot.stuckTimer < 0.3);
+    const dx = tx - bot.x;
+    const dz = tz - bot.z;
+    const dl = Math.hypot(dx, dz) || 1;
+    wishX = dx / dl;
+    wishZ = dz / dl;
+    speed = cfg.sprintSpeed;
+    sprinting = true;
+  } else if (bot.mode === "attack") {
     aiming = true;
     const aimYaw = Math.atan2(-toX, -toZ);
     desiredYaw = aimYaw;
+
+    // Evasive hop: while fighting, a grounded bot jumps on a timer to break the target's aim.
+    bot.hopTimer -= dt;
+    if (bot.hopTimer <= 0) {
+      bot.hopTimer = cfg.hopMinTime + ctx.rand() * (cfg.hopMaxTime - cfg.hopMinTime);
+      if (bot.grounded) hop = true;
+    }
 
     // Strafe while firing: flip direction on a timer or when a wall stops the strafe.
     bot.strafeTimer -= dt;
@@ -1255,16 +1312,20 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
     }
   } else if (bot.mode === "chase") {
     const seenPoint = sees ? tp : null;
-    const gx = seenPoint ? seenPoint.x : bot.lastSeenX;
-    const gz = seenPoint ? seenPoint.z : bot.lastSeenZ;
-    const gy = seenPoint ? seenPoint.y - 1.15 : bot.lastSeenY;
-    const [tx, tz] = steerGoal(sim.map, bot, gx, gz, gy, seenPoint !== null && bot.stuckTimer < 0.3);
+    // Run 2.18: no ammo at all (magazine and reserve empty): run for an ammo pickup if one is near.
+    const dryPickup = bot.ammo <= 0 && bot.reserve <= 0 && !bot.reloading ? botPickupGoal(sim, bot) : null;
+    const gx = dryPickup ? dryPickup.x : seenPoint ? seenPoint.x : bot.lastSeenX;
+    const gz = dryPickup ? dryPickup.z : seenPoint ? seenPoint.z : bot.lastSeenZ;
+    const gy = dryPickup ? dryPickup.y : seenPoint ? seenPoint.y - 1.15 : bot.lastSeenY;
+    const [tx, tz] = steerGoal(sim.map, bot, gx, gz, gy, (dryPickup !== null || seenPoint !== null) && bot.stuckTimer < 0.3);
     const dx = tx - bot.x;
     const dz = tz - bot.z;
     const dl = Math.hypot(dx, dz) || 1;
     wishX = dx / dl;
     wishZ = dz / dl;
-    speed = cfg.chaseSpeed;
+    // Sprint to close the gap or get back to the fight: the bot fires from attack range, not here.
+    speed = cfg.sprintSpeed;
+    sprinting = true;
     if (sees && tp) {
       aiming = true;
       desiredYaw = Math.atan2(-toX, -toZ);
@@ -1285,7 +1346,8 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
       const dl = Math.hypot(dx, dz) || 1;
       wishX = dx / dl;
       wishZ = dz / dl;
-      speed = cfg.retreatSpeed;
+      speed = cfg.sprintSpeed;
+      sprinting = true;
       // Hold the timer until the bot reaches the cover node.
       bot.coverHoldTimer = cfg.coverHoldTime;
     } else {
@@ -1310,7 +1372,7 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
     // Run 2.8: a bot that needs health, shield or ammo makes for the nearest active pickup.
     // In Capture the Flag the squad runs its role goal (attack / defend / escort / carrier home).
     const carrying = sim.ctf !== null && botCarryingFlag(sim, bot);
-    const pickup = botPickupGoal(sim, bot);
+    const pickup = needed;
     const ctfGoal = sim.ctf ? ctfBotGoal(sim, bot) : null;
     const goal = pickup ?? ctfGoal;
     if (goal) {
@@ -1323,8 +1385,11 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
         const dl = Math.hypot(dx, dz) || 1;
         wishX = dx / dl;
         wishZ = dz / dl;
-        // Carrier speed penalty matches the player's: the shared carrier multiplier applies below.
-        speed = carrying || pickup ? cfg.ctfRunSpeed : cfg.patrolSpeed * 1.35;
+        // Sprint to a pickup or a Capture the Flag goal (carrying, attacking, defending, escorting);
+        // idle patrol stops stay at a walk. The carrier penalty applies below, as it does to the player.
+        const urgent = pickup !== null || carrying || ctfGoal !== null;
+        speed = urgent ? cfg.sprintSpeed : cfg.patrolSpeed * 1.35;
+        sprinting = urgent;
       } else if (ctfGoal && bot.ctfRole === "defend" && sim.ctf) {
         // On guard: face the enemy HQ so an incoming carrier is met head-on.
         const eh = sim.ctf.home[bot.team === "red" ? "blue" : "red"];
@@ -1370,14 +1435,24 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
   bot.aiming = aiming;
   bot.pitch = 0;
 
-  moveBot(sim, bot, wishX * speed * slow, wishZ * speed * slow, dt);
+  // Vault hop: blocked by a low obstacle while trying to move (kerb, crate, planter), a grounded
+  // bot jumps so its feet clear the step-up lip and it can carry on. A failed hop waits a moment
+  // before the next try, so a bot never bounces against a wall.
+  if (!hop && bot.mode !== "attack" && bot.grounded && speed > 0.5 && bot.blockedTimer >= cfg.hopBlockedTime) {
+    hop = true;
+    bot.blockedTimer = -cfg.hopRetryTime;
+  }
+
+  moveBot(sim, bot, wishX * speed * slow, wishZ * speed * slow, dt, hop);
   bot.speed = Math.hypot(bot.vx, bot.vz);
+  bot.sprinting = sprinting && bot.grounded;
 
   // Stuck detection: if a full step moved far less than asked, try a new route or strafe side.
   if (speed > 0.1) {
     const moved = Math.hypot(bot.x - startX, bot.z - startZ);
     if (moved < speed * slow * dt * 0.25) {
       bot.stuckTimer += dt;
+      bot.blockedTimer = Math.min(1, bot.blockedTimer + dt);
       if (bot.stuckTimer > 0.5 && bot.mode !== "attack") {
         bot.path = [];
         bot.pathGoal = -1;
@@ -1385,9 +1460,11 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
       }
     } else {
       bot.stuckTimer = Math.max(0, bot.stuckTimer - dt * 2);
+      bot.blockedTimer = Math.min(0, bot.blockedTimer);
     }
   } else {
     bot.stuckTimer = 0;
+    bot.blockedTimer = Math.min(0, bot.blockedTimer);
   }
 
   syncAnchor(bot);
