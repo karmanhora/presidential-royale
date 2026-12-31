@@ -1104,6 +1104,49 @@ Verification (headless Chrome, dev-server modules for the sweep, preview build f
 - **Checked and already fixed before this run:** the first presenter plays `story_plane_talk` even when the model loads late and its `Blaster*` meshes stay hidden; fallback presenters stay hidden outside the suite; the landing shot opens close on the player's squad then cuts wide; camera springs hold still while paused and the grip debug clears on launch; the `.faceoff*` CSS is gone.
 - **Not checked:** no human played this build; the frame rate was sampled with rAF in headless Chrome.
 
+## Run 2.17: Fab texture pack on ground and building surfaces
+
+**UV check first (before any texture was added).**
+
+- **Maple Heights: usable UVs on every textured surface.** `src/game/render/buildArena.ts` paints surfaces into material buckets and gives every textured bucket world-space box-projected UVs (1 UV unit = `UV_SCALE[key]` metres, plus a per-building jitter). The pack targets are three of those buckets: `asphalt` (5 road slabs: main street, two side lanes, two side roads), `concrete` (kerbs, curbs, town hall steps and cornice, planters, column bases, porch slabs, ramp skirt) and `brick` (Red and Blue HQ lower walls, library / diner / town hall bases, house chimneys, the perimeter wall and its pillars).
+- **Capitol Hill Plaza: no usable UVs.** `public/models/arena-capitol.glb` has no `TEXCOORD_0` on any of its 7 materials (49,984 tris, vertex colours only). The ground `Arena_Ground` (`M_matte`, 14,424 vertices, two stacked slabs) gets a world-space box projection at load.
+- **Redacted Island: no usable UVs.** `public/models/arena-redacted.glb` has no `TEXCOORD_0` on any of its 12 materials (16,181 tris, flat material colours only). `Arena_1` and `Backdrop_2` (`M_Sand`, 20 + 192 vertices: island ground and far beach) and `Arena_2` (`M_Stone`, 420 vertices: the east-west lanes, the vault base floor and small stone posts) get a world-space box projection at load.
+
+**What was added.** Only `asphalt`, `concrete`, `red_brick` and `sand` from the pack (`public/textures/`: 17 WebP files, 2,303,014 bytes, plus `README.md` with the pack license note). `terrazzo`, `titanium_hull`, `gold_foil` and `cyan_panel` are not shipped. The unused 528-byte `red_brick/metallic.webp` stays with its folder but is not loaded. New files: `src/game/render/packTextures.ts` (loader: basecolor sRGB, normal/roughness/ao linear, `aoMap` channel 0, RepeatWrapping, anisotropy = renderer maximum (16), one shared texture per material and no texture repeat changed) and `src/game/render/arenaPack.ts` (per-map targets and tints). `loadMap()` awaits `loadPackForMap(id)` and attaches the set to `GameMap.pack`; the loadout preload fetches it, so the intro and the match use the same textures. A missing or broken file leaves that surface on its canvas or flat colour.
+
+| Map | Pack material | Surface | Tile | normalScale |
+| --- | --- | --- | --- | --- |
+| Maple Heights | asphalt | 5 road slabs (`asphalt` bucket) | 7 m | 0.7 |
+| Maple Heights | concrete | kerbs, curbs, steps, cornices, planters, bases (`concrete` bucket) | 5 m | 0.6 |
+| Maple Heights | red_brick | HQ lower walls, library / diner / town hall bases, chimneys, perimeter wall (`brick` bucket) | 1.05 m (course 8.8 cm) | 0.75 |
+| Capitol Hill Plaza | concrete | `Arena_Ground` plaza floor (`M_matte`, both slabs) | 5 m | 0.6 |
+| Redacted Island | sand | `Arena_1` island ground and `Backdrop_2` far beach (`M_Sand`) | 9 m | 0.5 |
+| Redacted Island | concrete | `Arena_2` lanes, vault base floor, stone posts (`M_Stone`) | 5 m | 0.6 |
+
+- **Cartoon look.** Roughness is 1 with the pack roughness map (measured means: asphalt 0.88, concrete 0.83, red_brick 0.81, sand 0.79), metalness 0, normals stay gentle (0.5–0.8). Every surface keeps its old average colour so brightness and palette stay as before: Maple's painted buckets replace the paint colour with a warm tint (old paint × old tile mean / pack mean × warm bias) and keep each paint's relative luminance; Capitol's vertex colours are re-tinted the same way (e.g. 0.27, 0.23, 0.20 becomes 0.59, 0.55, 0.50 linear before the concrete basecolor); Redacted's flat colours get their tint from the old colour (sand is lifted to 1.7 / 1.5 / 1.25 so the ochre stays light under the sunset light). Warm bias per material: asphalt 1.10 / 1.00 / 0.84, concrete 1.06 / 1.00 / 0.88, red_brick 1.05 / 1.00 / 0.90, sand 1.04 / 1.00 / 0.90 (linear RGB).
+- **Decision on Blue HQ.** Maple's `brick` bucket carries both team colours (`redBrick` and `blueBrick`). With the bucket on `red_brick` the Blue HQ lower wall reads as navy-painted brick with mortar lines; the blue trim, roof and banners keep the team identity, and the before/after stills (`05`–`06`) show it reads well, so it stayed. The Red HQ wall (`07`–`08`) reads as dark red brick.
+- **Not applied.** Capitol Hill Plaza buildings stay flat-coloured: that GLB has no brick walls (its buildings are classical cream columns and pediment, marble terraces and dark team-colour banner walls with stars; brick there would replace the classical stone look). Capitol has no separate street mesh either, so its single plaza ground takes concrete and no asphalt is loaded there. Redacted Island has no asphalt or brick surface; Maple's sidewalk slabs keep their canvas slab tile (the joints read better than plain concrete) and its `concrete` bucket is the concrete surface.
+- **No gameplay or collision change.** Only render materials, render UVs/vertex-colour attributes and the map load path changed; solids, bounds, spawns, navigation, damage and impact surfaces are untouched.
+
+**Load-size change (baseline build against the final build, same Vite build).** Shipped static files: +2,304,188 bytes (17 WebP, 2,303,014 bytes, plus the 1,174-byte texture README); `dist/assets` code: +4,326 bytes raw (47 files before and after). `dist` total: 23,603,612 → 25,912,126 bytes. Fetched per map (loadout preload, nothing else requested):
+
+| Map | Files | Bytes | Page transfer before → after |
+| --- | --- | --- | --- |
+| Maple Heights | 12 (asphalt, concrete, red_brick) | 1,768,048 | 16,392,774 → 18,165,866 (+1,773,092) |
+| Capitol Hill Plaza | 4 (concrete) | 847,114 | 20,476,230 → 21,326,822 (+850,592) |
+| Redacted Island | 8 (sand, concrete) | 1,381,552 | 17,401,374 → 18,788,675 (+1,387,301) |
+
+(Page transfer includes headers and all other resources; `transferSize` for the texture files is 1,771,648 / 848,314 / 1,383,952 bytes.)
+
+**Verification (headless Chrome, ANGLE Metal, 1366×768, preview build of the final tree, 0 console errors or warnings).** `tsc --noEmit` clean, `npm run build` passed, `npm test` 31 of 31 passed (5 new tests in `src/game/__tests__/packTextures.test.ts`: only the four materials ship with all four maps, per-map lists, normal/tile bands, Maple bucket map, missing-file fallback).
+
+- **Frames per second, same 13 camera spots before and after:** 60 fps and 16.6–16.7 ms average frame on every spot on all three maps, before and after (rAF sample after a 2 s settle; draw calls and triangles unchanged within scene-state noise). Rival operatives, their team outlines and nameplates stay clearly visible in every after still; no surface made enemies harder to see, so nothing was reverted.
+- **Materials probe (live match):** Maple has `Pack_asphalt`, `Pack_concrete`, `Pack_red_brick` (vertex colours on, normalScale 0.7 / 0.6 / 0.75); Capitol has `Pack_concrete_M_matte` on `Arena_Ground`; Redacted has `Pack_sand_M_Sand` on `Arena_1` and `Backdrop_2` and `Pack_concrete_M_Stone` on `Arena_2`. All: basecolor `srgb`, normal/roughness/ao `NoColorSpace`, aoMap channel 0, wrap Repeat, anisotropy 16, repeat 1×1, roughness 1, metalness 0.
+- **Per-map preload and intro:** after selecting a map the loadout requested exactly 12 / 4 / 8 texture files (lists above) and nothing more during deploy; the intro ran to its natural end (13.0–13.5 s from Deploy) on all three maps at 60 fps with 0 logs. A second `loadMap` for the same map reuses the cached textures.
+- **Screenshots (`screenshots/run217/`, real player camera, 1366×768, before then after):** `01`–`02` Maple Heights street (asphalt road, concrete kerbs, brick wall), `03`–`04` Maple Heights Town Hall and library (asphalt, concrete steps, brick base), `05`–`06` Blue HQ wall (navy-painted brick), `07`–`08` Red HQ wall (red brick), `09`–`10` Capitol Hill Plaza (concrete ground, capitol dome), `11`–`12` Capitol Hill Red HQ spawn, `13`–`14` Redacted Island lane (concrete path, sand), `15`–`16` Redacted Island dock (sand, concrete). Every pair is the same spot, yaw and rival pose.
+- **License:** Fab Standard License, free packs saved in Karman's Epic/Fab library Dec 30, 2026; the note is in `public/textures/README.md`, here, and kept with the assets.
+- **Not checked:** no human played this build; the frame rate was sampled with rAF in headless Chrome.
+
 ## License
 
 Released under the [MIT License](LICENSE). Copyright (c) 2026 Karman Hora.
