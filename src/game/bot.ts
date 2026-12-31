@@ -47,14 +47,10 @@ const BOT_CONFIG = {
   aimErrorBase: 0.045,
   aimErrorPerMeter: 0.0022,
   aimErrorPerMoveSpeed: 0.011,
-  /** Extra aim error (radians) on shots fired while sprinting: Capture the Flag runners and carriers fire on the run, less accurately than a bot that stops to aim. */
+  /** Extra aim error (radians) on shots fired on the run (Capture the Flag runners and carriers): they fire less accurately than a bot that stops to aim. */
   runFireError: 0.06,
-  /** Rounds per burst when firing on the run (a short burst, not the full aimed burst of an attack). */
-  runBurstMin: 1,
-  runBurstMax: 2,
-  /** Pause between on-the-run bursts (s). */
-  runPauseMin: 0.9,
-  runPauseMax: 1.5,
+  /** On-the-run fire uses short bursts of 1-2 rounds (never above the weapon's own burst) and this pause multiplier between bursts. */
+  runPauseMult: 1.5,
   /** Distance at which the bot stops chasing and starts fighting (m). */
   attackEnterRange: 19,
   /** While attacking: back off below attackMinRange, advance above attackMaxRange (m). */
@@ -814,7 +810,7 @@ function targetPoint(sim: SimulationState, target: BotState | "player" | null): 
   };
 }
 
-function fireBotShot(sim: SimulationState, bot: BotState, target: BotState | "player", ctx: BotContext): void {
+function fireBotShot(sim: SimulationState, bot: BotState, target: BotState | "player", ctx: BotContext, onRun = false): void {
   const cfg = BOT_CONFIG;
   const weapon = weaponById(bot.weaponId);
   const ai = WEAPON_AI[weapon.id] ?? WEAPON_AI.rifle;
@@ -842,7 +838,7 @@ function fireBotShot(sim: SimulationState, bot: BotState, target: BotState | "pl
   const tz = tp.z - eyeZ;
   const range = Math.hypot(tx, ty, tz) || 1;
   const moveSpeed = Math.hypot(tp.vx, tp.vz);
-  const runErr = bot.sprinting ? cfg.runFireError : 0;
+  const runErr = onRun ? cfg.runFireError : 0;
   const err = (cfg.aimErrorBase * ai.aimScale + cfg.aimErrorPerMeter * range + cfg.aimErrorPerMoveSpeed * moveSpeed + runErr);
   const baseYaw = Math.atan2(-tx, -tz);
   const basePitch = Math.atan2(ty, Math.hypot(tx, tz));
@@ -1046,10 +1042,13 @@ function ctfBotGoal(sim: SimulationState, bot: BotState): BotGoal | null {
 /* ------------------------------ fixed-step update ------------------------------ */
 
 /**
- * Aimed burst fire at the current target: when the bot sees the target, it is targetable and in
- * weapon range (`fireRange` cap), fire a burst with the attack branch's pause rules once the bot
- * faces the target (within `fireFacingAngle`). The caller owns the aim (desiredYaw/aiming). Shared
- * by the attack branch and by Capture the Flag runners and carriers, which fire on the run.
+ * Aimed burst fire at the current target. Returns true when the target is in sight, targetable
+ * and in weapon range (`fireRange` cap): only then does the bot aim at it and, once its reaction
+ * time and reload allow and it faces the target (within `fireFacingAngle`), fire a burst. The
+ * caller owns what aiming means: the attack branch turns and strafes with `onRun` false (the
+ * weapon's full aimed burst); Capture the Flag runners and carriers pass `onRun` true and keep
+ * running their flag goal while firing (1-2 round bursts, longer pauses, and the extra spread
+ * in `fireBotShot`).
  */
 function fireBurst(
   sim: SimulationState,
@@ -1062,17 +1061,15 @@ function fireBurst(
   dist: number,
   weapon: WeaponDef,
   aimYaw: number,
-): void {
-  if (!sees || !targetable || !tp || bot.reactionTimer > 0 || bot.reloading || dist > Math.min(BOT_CONFIG.fireRange, weapon.range)) {
-    return;
-  }
+  onRun: boolean,
+): boolean {
+  if (!sees || !targetable || !tp || dist > Math.min(BOT_CONFIG.fireRange, weapon.range)) return false;
+  if (bot.reactionTimer > 0 || bot.reloading) return true;
   const ai = WEAPON_AI[weapon.id] ?? WEAPON_AI.rifle;
-  // A sprinting bot fires on the run: short bursts with longer pauses (see runFireError in
-  // fireBotShot for the extra spread). Attack-mode bots strafe and keep their full aimed bursts.
-  const burstMin = bot.sprinting ? BOT_CONFIG.runBurstMin : ai.burstMin;
-  const burstMax = bot.sprinting ? BOT_CONFIG.runBurstMax : ai.burstMax;
-  const pauseMin = bot.sprinting ? BOT_CONFIG.runPauseMin : ai.pauseMin;
-  const pauseMax = bot.sprinting ? BOT_CONFIG.runPauseMax : ai.pauseMax;
+  const burstMin = onRun ? Math.min(ai.burstMin, 1) : ai.burstMin;
+  const burstMax = onRun ? Math.min(ai.burstMax, 2) : ai.burstMax;
+  const pauseMin = onRun ? ai.pauseMin * BOT_CONFIG.runPauseMult : ai.pauseMin;
+  const pauseMax = onRun ? ai.pauseMax * BOT_CONFIG.runPauseMult : ai.pauseMax;
   const facingErr = Math.abs(wrapAngle(aimYaw - bot.yaw));
   if (bot.burstLeft <= 0 && bot.burstPauseTimer <= 0 && facingErr <= BOT_CONFIG.fireFacingAngle) {
     if (bot.ammo <= 0) startReload(bot, ctx);
@@ -1082,12 +1079,13 @@ function fireBurst(
     if (bot.ammo <= 0) {
       startReload(bot, ctx);
     } else {
-      fireBotShot(sim, bot, target as BotState | "player", ctx);
+      fireBotShot(sim, bot, target as BotState | "player", ctx, onRun);
       if (bot.burstLeft <= 0) {
         bot.burstPauseTimer = pauseMin + ctx.rand() * (pauseMax - pauseMin);
       }
     }
   }
+  return true;
 }
 
 /** Step every bot in the match, in id order. */
@@ -1300,10 +1298,11 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
   if (carrying) {
     bot.mode = "patrol";
   } else if (bot.mode !== "retreat") {
-    // Run 2.19: in Capture the Flag an attacker or escort keeps running to the flag and only fights
-    // an enemy within flagFightRange; a runner does not return fire while on the run. Before this,
-    // any enemy in sight pulled the whole squad into a mid-map brawl and no bot ever reached the
-    // enemy flag (0 captures in 40 s and 60 s probes). Outside CTF the roles are "skirmish".
+    // Run 2.19: in Capture the Flag an attacker or escort keeps running to the flag and only stops
+    // to fight an enemy within flagFightRange. Before this, any enemy in sight pulled the whole
+    // squad into a mid-map brawl and no bot ever reached the enemy flag (0 captures in 40 s and
+    // 60 s probes). Run 2.20: runners and carriers also fire on the run (patrol branch). Outside
+    // CTF the roles are "skirmish".
     const runner = bot.ctfRole === "attack" || bot.ctfRole === "escort";
     const fight = !runner || dist <= cfg.flagFightRange;
     if (fight && sees && dist <= cfg.attackEnterRange && !dry) bot.mode = "attack";
@@ -1368,7 +1367,7 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
     wishZ = dirZ / dl;
     speed = cfg.strafeSpeed;
 
-    fireBurst(sim, bot, ctx, target, targetable, sees, tp, dist, weapon, aimYaw);
+    fireBurst(sim, bot, ctx, target, targetable, sees, tp, dist, weapon, aimYaw, false);
   } else if (bot.mode === "chase") {
     const seenPoint = sees ? tp : null;
     // Run 2.18: no ammo at all (magazine and reserve empty): run for the needed pickup, which for
@@ -1444,13 +1443,15 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
       }
       if (!bot.reloading && bot.ammo < weapon.magSize * 0.5 && bot.reserve > 0) startReload(bot, ctx);
       // Run 2.20: Capture the Flag runners and carriers fire at an enemy they see in weapon range
-      // while they keep running their flag goal. Only the aim turns to the target; the route and
-      // sprint speed stay (the run never stops or strafes for the fight).
-      if (sim.ctf && ctfGoal && pickup === null && sees && targetable && tp && dist <= Math.min(cfg.fireRange, weapon.range)) {
-        const aimYaw = Math.atan2(-toX, -toZ);
-        desiredYaw = aimYaw;
-        aiming = true;
-        fireBurst(sim, bot, ctx, target, targetable, sees, tp, dist, weapon, aimYaw);
+      // while they keep running their flag goal (onRun true: short bursts and extra spread). Only
+      // the aim turns to the target; the route and sprint speed stay (the run never stops or
+      // strafes for the fight).
+      if (sim.ctf && ctfGoal && pickup === null) {
+        const runAimYaw = Math.atan2(-toX, -toZ);
+        if (fireBurst(sim, bot, ctx, target, targetable, sees, tp, dist, weapon, runAimYaw, true)) {
+          desiredYaw = runAimYaw;
+          aiming = true;
+        }
       }
     } else {
       // Patrol between districts along the waypoint graph, spread across the squad.

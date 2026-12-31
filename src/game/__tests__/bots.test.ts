@@ -514,15 +514,21 @@ describe("Capture the Flag bots", () => {
     const startX = bot.x;
     let aimedWhileRunning = false;
     let fired = false;
+    let maxBurstLeft = 0;
     let fought = false;
     for (let i = 0; i < 150; i++) {
       const ammoBefore = bot.ammo;
       stepSimulation(sim, EMPTY_INPUT, DT);
-      if (bot.ammo < ammoBefore) fired = true;
+      if (bot.ammo < ammoBefore) {
+        fired = true;
+        maxBurstLeft = Math.max(maxBurstLeft, bot.burstLeft);
+      }
       if (bot.aiming && bot.mode === "patrol") aimedWhileRunning = true;
       if (bot.mode === "attack" || bot.mode === "chase") fought = true;
     }
     expect(fired).toBe(true); // it shot while on the run
+    // On-run fire is a short burst (1-2 rounds): after a shot at most one round is left in it.
+    expect(maxBurstLeft).toBeLessThanOrEqual(1);
     expect(foe.hp + foe.shield).toBeLessThan(200); // and the rival took fire
     expect(aimedWhileRunning).toBe(true); // aimed at the rival while in the run state
     expect(fought).toBe(false); // never stopped to fight
