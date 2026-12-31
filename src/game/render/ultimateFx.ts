@@ -20,7 +20,7 @@ import { loadBannerProp } from "./cinematicAssets";
  */
 
 /** Generic effects the shot fires back through the renderer (confetti burst, shake, rain). */
-export interface UltimateFxHooks {
+interface UltimateFxHooks {
   burst(x: number, y: number, z: number, dirY: number, count: number, knockout: boolean): void;
   shake(): void;
   rain(x: number, y: number, z: number, dt: number): void;

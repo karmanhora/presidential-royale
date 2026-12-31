@@ -237,9 +237,13 @@ export const FEEL = {
   matchSeconds: 300,
 } as const;
 
+// Composed once per kind (identity from specials.ts + the tuning above): a stable object, so
+// the per-frame camera and FX code never allocates a new config.
+const ULTIMATE_BY_KIND: Partial<Record<SpecialKind, UltimateConfig>> = {};
+
 /** The ultimate config for one special kind: identity from specials.ts plus the feel tuning. */
 export function ultimateForKind(kind: SpecialKind): UltimateConfig {
-  return { ...ultimateIdentityForKind(kind), ...FEEL.ultimate.byKind[kind] };
+  return (ULTIMATE_BY_KIND[kind] ??= { ...ultimateIdentityForKind(kind), ...FEEL.ultimate.byKind[kind] });
 }
 
 /** The one lookup from a president id to its ultimate config (unknown ids fall back like specialForPolitician). */

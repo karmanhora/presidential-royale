@@ -1114,41 +1114,53 @@ export function createIntroScene(canvas: HTMLCanvasElement, cast: IntroCast, map
     cam.resolve(dt);
   };
 
+  // True when every non-fallback cast member has its parachute clip loaded (readiness for QA).
+  const castReady = (): boolean => {
+    for (let index = 0; index < entries.length; index++) {
+      const entry = entries[index];
+      if (!entry.fallback && !entry.op?.hasClip("story_parachute")) return false;
+    }
+    return true;
+  };
+
   const render = (): void => {
     // Publish live debug state for QA probes.
     debug.time = r3(time);
     debug.presenterId = presenterShown?.memberId ?? null;
     debug.interiorReady = interiorReady;
-    debug.ready = interiorReady && entries.every((e) => e.fallback || e.op?.hasClip("story_parachute"));
-    debug.ops.forEach((slot, index) => {
+    debug.ready = interiorReady && castReady();
+    // Plain loops and arithmetic rounding: no closures, no toFixed strings per frame.
+    for (let index = 0; index < debug.ops.length; index++) {
+      const slot = debug.ops[index];
       const entry = entries[index];
+      const root = entry?.op?.root;
       const craft = entry?.craft?.debug;
       slot.clip = entry?.op?.clipName ?? null;
-      slot.visible = entry?.op?.root.visible ?? false;
-      slot.t = Number((entry?.op?.currentTime ?? 0).toFixed(2));
-      slot.x = Number((entry?.op?.root.position.x ?? 0).toFixed(2));
-      slot.y = Number((entry?.op?.root.position.y ?? 0).toFixed(2));
-      slot.z = Number((entry?.op?.root.position.z ?? 0).toFixed(2));
-      slot.yaw = Number((entry?.op?.root.rotation.y ?? 0).toFixed(3));
-      slot.grip = Number((craft?.grip ?? 0).toFixed(2));
-      slot.gripErr = Number((craft?.gripErr ?? 0).toFixed(3));
+      slot.visible = root?.visible ?? false;
+      slot.t = r2(entry?.op?.currentTime ?? 0);
+      slot.x = r2(root?.position.x ?? 0);
+      slot.y = r2(root?.position.y ?? 0);
+      slot.z = r2(root?.position.z ?? 0);
+      slot.yaw = r3(root?.rotation.y ?? 0);
+      slot.grip = r2(craft?.grip ?? 0);
+      slot.gripErr = r3(craft?.gripErr ?? 0);
       slot.grounded = craft?.grounded ?? 0;
-      slot.footDrift = Number((craft?.footDrift ?? 0).toFixed(3));
-      slot.lag = Number((craft?.lag ?? 0).toFixed(3));
-      slot.sway = Number((craft?.sway ?? 0).toFixed(3));
-      slot.squash = Number((craft?.squash ?? 0).toFixed(3));
-      slot.chain = Number((craft?.chain ?? 0).toFixed(3));
-      slot.rise = Number((craft?.rise ?? 0).toFixed(3));
-      slot.prep = Number((craft?.prep ?? 0).toFixed(2));
-      slot.footY = Number((craft?.footY ?? 0).toFixed(3));
-      slot.footZ = Number((craft?.footZ ?? 0).toFixed(2));
-      if (entry?.op?.root.visible) {
-        _proj.set(entry.op.root.position.x, entry.op.root.position.y + 1.0, entry.op.root.position.z).project(camera);
+      slot.footDrift = r3(craft?.footDrift ?? 0);
+      slot.lag = r3(craft?.lag ?? 0);
+      slot.sway = r3(craft?.sway ?? 0);
+      slot.squash = r3(craft?.squash ?? 0);
+      slot.chain = r3(craft?.chain ?? 0);
+      slot.rise = r3(craft?.rise ?? 0);
+      slot.prep = r2(craft?.prep ?? 0);
+      slot.footY = r3(craft?.footY ?? 0);
+      slot.footZ = r2(craft?.footZ ?? 0);
+      if (root && root.visible) {
+        _proj.set(root.position.x, root.position.y + 1.0, root.position.z).project(camera);
         slot.sx = Math.round((_proj.x * 0.5 + 0.5) * canvas.clientWidth);
         slot.sy = Math.round((-_proj.y * 0.5 + 0.5) * canvas.clientHeight);
       }
-      slot.normalY = Number((entry ? (spawnGround.get(entry.team)?.normal.y ?? 1) : 1).toFixed(3));
-    });
+      slot.normalY = r3(entry ? (spawnGround.get(entry.team)?.normal.y ?? 1) : 1);
+    }
     debug.camera.x = r2(camera.position.x);
     debug.camera.y = r2(camera.position.y);
     debug.camera.z = r2(camera.position.z);

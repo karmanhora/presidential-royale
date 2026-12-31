@@ -2754,7 +2754,12 @@ function explodeBarrel(sim: SimulationState, x: number, y: number, z: number): v
     const ux = distH > 1e-3 ? dx / hlen : -Math.sin(sim.player.yaw);
     const uz = distH > 1e-3 ? dz / hlen : -Math.cos(sim.player.yaw);
     const push = BARREL.knockback * (1 - 0.55 * clamp(dist / BARREL.radius, 0, 1));
-    const ko = damageDummy(sim, d, dmg, ux, uz, push, 30, { mark: true, burstDy: 0.5, koDist: dist });
+    const ko = damageDummy(sim, d, dmg, ux, uz, push, 30, {
+      mark: true,
+      burstDy: 0.5,
+      // Knockout distance is measured from the player, not from the blast centre.
+      koDist: Math.hypot(d.anchorX - sim.player.x, d.anchorZ - sim.player.z),
+    });
     hitAny = true;
     if (ko) knockoutAny = true;
   }

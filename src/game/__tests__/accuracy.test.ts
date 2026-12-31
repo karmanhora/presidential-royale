@@ -218,6 +218,20 @@ describe("shots land on the crosshair", () => {
     });
   }
 
+  it("a shot aimed clearly over the target misses: one shot fired, no hit", () => {
+    for (const view of ["third", "first"] as const) {
+      const sim = quietSim("rifle");
+      sim.aimFromEye = view === "first";
+      // 3.4 m high at 6 m passes well over the head hitbox (top 1.85 m).
+      aimAt(sim, PLAYER_X - 6, 3.4, LANE_Z, false);
+      const bot = placeRival(sim, 6);
+      fireOnce(sim, false);
+      expect(sim.stats.shotsFired).toBe(1);
+      expect(sim.stats.shotsHit).toBe(0);
+      expect(bot.shield + bot.hp).toBe(200);
+    }
+  });
+
   it("ads and hip agree on the crosshair at the same target point", () => {
     const results: Array<{ hit: number; fired: number }> = [];
     for (const aiming of [false, true]) {
@@ -303,13 +317,19 @@ describe("accuracy counting: shots that hit an enemy / shots actually fired", ()
 
   it("bot fire never counts in the player's accuracy", () => {
     const sim = quietSim("rifle");
-    // Park the rival 8 m in front and let it fight for 3 s while the player holds fire.
+    // Park the rival 8 m in front and let it fight while the player holds fire. placeRival
+    // puts the target to sleep, so wake it here: this test needs the bot to shoot back.
     const bot = placeRival(sim, 8);
+    bot.sleepTimer = 0;
     bot.facing = Math.PI / 2; // looking toward the player (+x -> toward PLAYER_X)
     bot.reactionTimer = 0;
     bot.weaponId = "rifle";
     bot.ammo = 24;
-    run(sim, 180);
+    bot.reserve = 24;
+    const before = sim.player.hp + sim.player.shield;
+    for (let i = 0; i < 300 && sim.player.hp + sim.player.shield >= before; i++) stepSimulation(sim, padInput(), DT);
+    // The rival really did shoot and hit the player; none of it touches the player's stats.
+    expect(sim.player.hp + sim.player.shield).toBeLessThan(before);
     expect(sim.stats.shotsFired).toBe(0);
     expect(sim.stats.shotsHit).toBe(0);
     expect(sim.stats.damageDealt).toBe(0);
@@ -409,6 +429,25 @@ describe("accuracy counting: shots that hit an enemy / shots actually fired", ()
     expect(miss.stats.shotsHit).toBe(0);
   });
 
+  it("Pork Barrel knockout distance is measured from the player, not from the blast centre", () => {
+    const sim = quietSim("rifle");
+    const p = sim.player;
+    p.slot1Weapon = "porkbarrel";
+    p.ammo[0] = 3;
+    aimAt(sim, PLAYER_X - 16, 1.0, LANE_Z, false);
+    const target = placeRival(sim, 16);
+    target.shield = 0;
+    target.hp = 40; // any blast band knocks this rival out
+    fireOnce(sim, false);
+    runPinned(sim, target, 200);
+    expect(target.active).toBe(false);
+    expect(sim.stats.knockouts).toBe(1);
+    // The blast bursts beside the target (under 3 m from it), so a blast-centre distance would
+    // read under 3 m; the player-to-target distance is 16 m.
+    expect(sim.stats.longestKo).toBeGreaterThan(13.5);
+    expect(sim.stats.longestKo).toBeLessThan(20);
+  });
+
   it("melee, projectiles and a headshot all feed knockouts/headshots/longest knockout stats", () => {
     const sim = quietSim("marksman");
     aimAt(sim, PLAYER_X - 22, 1.68, LANE_Z, true); // head height of a bot (1.50-1.85 m)
@@ -421,7 +460,7 @@ describe("accuracy counting: shots that hit an enemy / shots actually fired", ()
     expect(sim.stats.longestKo).toBeLessThan(25);
   });
 
-  it("Play Again starts from zero stats (a fresh simulation carries nothing over)", () => {
+  it("a fresh match (Play Again) starts from zero stats and carries nothing over", () => {
     const first = quietSim("rifle");
     aimAt(first, PLAYER_X - 5, 1.0, LANE_Z, false);
     placeRival(first, 5);

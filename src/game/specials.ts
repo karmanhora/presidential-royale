@@ -1,6 +1,7 @@
 /**
- * Character specials ("Public Opinion" meter) and their tuning. Simulation-only data;
- * the HUD and renderer read it for names, durations, banners and colours.
+ * Character specials ("Public Opinion" meter), their tuning and each president's ultimate
+ * identity. Simulation data; the HUD and renderer read it for names, durations, banners,
+ * colours and the one president-to-ultimate mapping (clip, sting, kicker, title).
  *
  * Balance target: each special is a burst window on a full meter. With a 100-point meter
  * (hit +4, knockout +10, melee hit +6 / blindside +12, meme item use +25) a full bar takes
@@ -11,7 +12,7 @@
 import { getPolitician } from "../data/roster";
 
 export type SpecialKind = "rally" | "banner" | "train" | "orator";
-export type UltimateSting = "ultGrump" | "ultShrub" | "ultByden" | "ultObama";
+type UltimateSting = "ultGrump" | "ultShrub" | "ultByden" | "ultObama";
 
 type SpecialSfx = "specialRally" | "specialBanner" | "specialTrain" | "specialOrator";
 
@@ -97,11 +98,6 @@ export function specialForPolitician(politicianId: string): SpecialDef {
   return SPECIAL_BY_POLITICIAN[politicianId] ?? RALLY;
 }
 
-/** The president that owns a special kind (unknown kinds fall back like specialForPolitician). */
-export function politicianForSpecialKind(kind: SpecialKind): string {
-  return Object.keys(SPECIAL_BY_POLITICIAN).find((id) => SPECIAL_BY_POLITICIAN[id].kind === kind) ?? "ronald-grump";
-}
-
 /** One president's ultimate identity: who owns it, its story clip, synth sting, kicker and title. */
 export interface UltimateIdentity {
   politicianId: string;
@@ -112,23 +108,33 @@ export interface UltimateIdentity {
   title: string;
 }
 
-/** The ultimate identity of a president; unknown ids fall back to the rally owner. */
-export function ultimateIdentityForPolitician(politicianId: string): UltimateIdentity {
-  const def = specialForPolitician(politicianId);
-  const owner = Object.keys(SPECIAL_BY_POLITICIAN).find((id) => SPECIAL_BY_POLITICIAN[id] === def) ?? "ronald-grump";
-  return {
-    politicianId: owner,
+// Built once from the one president-to-special table above: no per-call table scans, template
+// strings or objects while the HUD, camera and renderer read the ultimate identity.
+const ULTIMATE_BY_POLITICIAN: Record<string, UltimateIdentity> = {};
+const ULTIMATE_BY_KIND = {} as Record<SpecialKind, UltimateIdentity>;
+for (const politicianId of Object.keys(SPECIAL_BY_POLITICIAN)) {
+  const def = SPECIAL_BY_POLITICIAN[politicianId];
+  const identity: UltimateIdentity = {
+    politicianId,
     kind: def.kind,
     clip: def.ultimate.clip,
     sting: def.ultimate.sting,
-    kicker: `Public Opinion Special · ${getPolitician(owner).name}`,
+    kicker: `Public Opinion Special · ${getPolitician(politicianId).name}`,
     title: def.name,
   };
+  ULTIMATE_BY_POLITICIAN[politicianId] = identity;
+  if (!ULTIMATE_BY_KIND[def.kind]) ULTIMATE_BY_KIND[def.kind] = identity;
+}
+const RALLY_IDENTITY = ULTIMATE_BY_POLITICIAN["ronald-grump"];
+
+/** The president that owns a special kind (unknown kinds fall back like specialForPolitician). */
+export function politicianForSpecialKind(kind: SpecialKind): string {
+  return (ULTIMATE_BY_KIND[kind] ?? RALLY_IDENTITY).politicianId;
 }
 
-/** The ultimate identity of a special kind (the kind's owning president). */
+/** The ultimate identity of a special kind (the kind's owning president; unknown kinds fall back to the rally owner). */
 export function ultimateIdentityForKind(kind: SpecialKind): UltimateIdentity {
-  return ultimateIdentityForPolitician(politicianForSpecialKind(kind));
+  return ULTIMATE_BY_KIND[kind] ?? RALLY_IDENTITY;
 }
 
 export const OPINION = {
