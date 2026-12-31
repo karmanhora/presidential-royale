@@ -158,8 +158,8 @@ export function boxProject(geo: THREE.BufferGeometry, tile: number): void {
 /**
  * Re-tint a vertex colour attribute for a pack surface: new colour = old colour / pack mean ×
  * warm bias (clamped to 1, because it multiplies the basecolor). Reads through getX/getY/getZ
- * and writes a plain float attribute, so any source component type (float, byte or short,
- * normalised or not) comes out right.
+ * (which normalises normalised 8/16-bit colours) and writes a plain float attribute, so float
+ * colours and normalised byte or short colours come out right.
  */
 export function retintVertexColours(geo: THREE.BufferGeometry, surface: PackMaterial): THREE.BufferAttribute | null {
   const col = geo.getAttribute("color");
@@ -291,18 +291,30 @@ export function applyGltfPack(mapId: MapId, scene: THREE.Object3D, pack: PackSet
     if (matched.length === 0) return;
     const old = mesh.material as THREE.MeshStandardMaterial;
     if (Array.isArray(old) || !old.isMeshStandardMaterial) return;
+    // Whole-primitive targets dress the mesh first. A wall target never shares a primitive with
+    // them: once the mesh takes a pack material, its wall targets stay undone and warn below.
+    let replaced = false;
+    const dress = (sameMaterial: (target: GltfPackTarget) => boolean, wallsOnly: boolean): void => {
+      for (const target of matched) {
+        if (!!target.wallColour !== wallsOnly) continue;
+        if (!sameMaterial(target)) continue;
+        const surface = pack[target.pack];
+        if (!surface) continue;
+        if (texturePrimitive(mesh, surface, old, target)) done.add(targetKey(target));
+      }
+    };
+    dress((target) => old.name === target.material, false);
     for (const target of matched) {
-      if (old.name !== target.material) continue;
-      const surface = pack[target.pack];
-      if (!surface) continue;
-      if (texturePrimitive(mesh, surface, old, target)) done.add(targetKey(target));
+      if (done.has(targetKey(target))) replaced = true;
     }
+    if (!replaced) dress((target) => old.name === target.material, true);
   });
   // A GLB re-export that renames or reorders primitives (or changes a wall colour) drops its
   // texture here; say so instead of silently shipping a flat surface.
   for (const target of targets) {
     if (pack[target.pack] && !done.has(targetKey(target))) {
-      console.warn(`[arenaPack] ${mapId}: primitive ${target.mesh} (${target.material}) not found for ${target.pack}`);
+      const wall = target.wallColour ? ` with wall colour ${target.wallColour.join("/")}` : "";
+      console.warn(`[arenaPack] ${mapId}: primitive ${target.mesh} (${target.material})${wall} not found for ${target.pack}`);
     }
   }
 }

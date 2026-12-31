@@ -2,7 +2,7 @@ import type { CampaignClass, Team } from "../data/roster";
 import type { EmoteId } from "../data/emotes";
 import type { SfxName } from "./audio/synth";
 import { findPath, navDistances, nearestNavNode, straightWalkClear } from "./maps/nav";
-import type { Solid } from "./map";
+import { supportWithSolidTops, type Solid } from "./map";
 import type { GameMap, NavGraph } from "./maps/types";
 import { clamp, lerp, rayAABB, rayCylinder, resolveCircleAgainstSolids } from "./math";
 import type { BotEquipped, BotState, PickupState, SimulationState } from "./types";
@@ -19,8 +19,6 @@ const BOT_CONFIG = {
   maxHp: 100,
   /** Walk speed while patrolling between districts (m/s). */
   patrolSpeed: 3.4,
-  /** Run speed while chasing (m/s). */
-  chaseSpeed: 5.0,
   /** Strafe speed while attacking (m/s). */
   strafeSpeed: 3.6,
   /** Acceleration toward the wish velocity (m/s^2). */
@@ -90,7 +88,7 @@ const BOT_CONFIG = {
   hopMaxTime: 4.4,
   /** Seconds a grounded bot blocked by a low obstacle keeps pushing before it hops to clear it (s). */
   hopBlockedTime: 0.16,
-  /** Seconds after a vault hop before the bot tries to hop over a blocking obstacle again (s). */
+  /** Seconds of being blocked again before the next vault hop (the counter only runs while blocked) (s). */
   hopRetryTime: 1.2,
   /** A bot in a fight breaks off for a needed pickup within this distance (m): the same reach as the patrol seek. */
   pickupBreakRange: 24,
@@ -526,6 +524,22 @@ function slideBot(sim: SimulationState, bot: BotState, moveX: number, moveZ: num
   }
 }
 
+/** One steering step: unit direction toward a goal, straight when allowed and the line is walkable, else along the waypoint graph. */
+function goalDirection(
+  map: GameMap,
+  bot: BotState,
+  gx: number,
+  gz: number,
+  gy: number,
+  allowDirect: boolean,
+): [number, number] {
+  const [tx, tz] = steerGoal(map, bot, gx, gz, gy, allowDirect);
+  const dx = tx - bot.x;
+  const dz = tz - bot.z;
+  const dl = Math.hypot(dx, dz) || 1;
+  return [dx / dl, dz / dl];
+}
+
 function moveBot(sim: SimulationState, bot: BotState, wishVX: number, wishVZ: number, dt: number, jump = false): void {
   const dvx = wishVX - bot.vx;
   const dvz = wishVZ - bot.vz;
@@ -586,7 +600,7 @@ function moveBot(sim: SimulationState, bot: BotState, wishVX: number, wishVZ: nu
     bot.grounded = false;
   }
   if (bot.grounded) {
-    const support = map.supportHeightAt(bot.x, bot.z, bot.y);
+    const support = supportWithSolidTops(map, bot.x, bot.z, bot.y);
     const delta = support - bot.y;
     if (Math.abs(delta) <= BOT_STEP_UP + 0.03) {
       bot.y = support;
@@ -601,7 +615,7 @@ function moveBot(sim: SimulationState, bot: BotState, wishVX: number, wishVZ: nu
     const oldY = bot.y;
     bot.y += bot.vy * dt;
     if (bot.vy <= 0) {
-      const landSupport = map.supportHeightAt(bot.x, bot.z, oldY);
+      const landSupport = supportWithSolidTops(map, bot.x, bot.z, oldY);
       if (bot.y <= landSupport) {
         bot.y = landSupport;
         bot.vy = 0;
@@ -1212,6 +1226,9 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
   const ai = WEAPON_AI[weapon.id] ?? WEAPON_AI.rifle;
 
   // --- State choice.
+  // Run 2.18: a bot with no ammo left anywhere (magazine and reserve empty) does not stand
+  // and strafe: it chases, and the chase branch diverts it to a needed pickup when one is near.
+  const dry = bot.ammo <= 0 && bot.reserve <= 0 && !bot.reloading;
   // Run 2.8: refresh the Capture the Flag role (skirmish maps use "skirmish").
   bot.ctfRole = ctfRoleForSlot(bot.slot, sim.ctf !== null);
   if (bot.mode !== "retreat" && bot.hp < cfg.retreatHp && bot.retreatCooldown <= 0 && bot.hasTarget && tp && targetLive) {
@@ -1223,9 +1240,6 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
     bot.burstLeft = 0;
   }
   if (bot.mode !== "retreat") {
-    // Run 2.18: a bot with no ammo left anywhere (magazine and reserve empty) does not stand
-    // and strafe: it chases, and the chase branch diverts it to an ammo pickup when one is near.
-    const dry = bot.ammo <= 0 && bot.reserve <= 0 && !bot.reloading;
     if (sees && dist <= cfg.attackEnterRange && !dry) bot.mode = "attack";
     else if (sees || bot.hasTarget) bot.mode = "chase";
     else bot.mode = "patrol";
@@ -1244,19 +1258,13 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
   // Run 2.18: a bot that is hurt, low on shield or out of ammo breaks off the fight to grab a
   // needed pickup within reach (it sprints there and picks the fight back up once it has it).
   const needed = botPickupGoal(sim, bot);
-  const dryAmmo = bot.ammo <= 0 && bot.reserve <= 0 && !bot.reloading;
   const pickupBreak =
     needed !== null &&
     Math.hypot(needed.x - bot.x, needed.z - bot.z) <= cfg.pickupBreakRange &&
-    (bot.hp < cfg.pickupBreakHp || bot.shield < cfg.pickupBreakShield || dryAmmo);
+    (bot.hp < cfg.pickupBreakHp || bot.shield < cfg.pickupBreakShield || dry);
 
   if (pickupBreak && needed) {
-    const [tx, tz] = steerGoal(sim.map, bot, needed.x, needed.z, needed.y, bot.stuckTimer < 0.3);
-    const dx = tx - bot.x;
-    const dz = tz - bot.z;
-    const dl = Math.hypot(dx, dz) || 1;
-    wishX = dx / dl;
-    wishZ = dz / dl;
+    [wishX, wishZ] = goalDirection(sim.map, bot, needed.x, needed.z, needed.y, bot.stuckTimer < 0.3);
     speed = cfg.sprintSpeed;
     sprinting = true;
   } else if (bot.mode === "attack") {
@@ -1312,17 +1320,13 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
     }
   } else if (bot.mode === "chase") {
     const seenPoint = sees ? tp : null;
-    // Run 2.18: no ammo at all (magazine and reserve empty): run for an ammo pickup if one is near.
-    const dryPickup = bot.ammo <= 0 && bot.reserve <= 0 && !bot.reloading ? botPickupGoal(sim, bot) : null;
+    // Run 2.18: no ammo at all (magazine and reserve empty): run for the needed pickup, which for
+    // a dry bot is the ammo pickup `botPickupGoal` picked above.
+    const dryPickup = dry ? needed : null;
     const gx = dryPickup ? dryPickup.x : seenPoint ? seenPoint.x : bot.lastSeenX;
     const gz = dryPickup ? dryPickup.z : seenPoint ? seenPoint.z : bot.lastSeenZ;
     const gy = dryPickup ? dryPickup.y : seenPoint ? seenPoint.y - 1.15 : bot.lastSeenY;
-    const [tx, tz] = steerGoal(sim.map, bot, gx, gz, gy, (dryPickup !== null || seenPoint !== null) && bot.stuckTimer < 0.3);
-    const dx = tx - bot.x;
-    const dz = tz - bot.z;
-    const dl = Math.hypot(dx, dz) || 1;
-    wishX = dx / dl;
-    wishZ = dz / dl;
+    [wishX, wishZ] = goalDirection(sim.map, bot, gx, gz, gy, (dryPickup !== null || seenPoint !== null) && bot.stuckTimer < 0.3);
     // Sprint to close the gap or get back to the fight: the bot fires from attack range, not here.
     speed = cfg.sprintSpeed;
     sprinting = true;
@@ -1340,12 +1344,7 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
     const dNode = Math.hypot(node.x - bot.x, node.z - bot.z);
     const atCover = dNode <= 0.8 && Math.abs(node.y - bot.y) <= 1.2;
     if (!atCover && bot.coverHoldTimer > 0) {
-      const [tx, tz] = steerGoal(sim.map, bot, node.x, node.z, node.y, bot.stuckTimer < 0.3);
-      const dx = tx - bot.x;
-      const dz = tz - bot.z;
-      const dl = Math.hypot(dx, dz) || 1;
-      wishX = dx / dl;
-      wishZ = dz / dl;
+      [wishX, wishZ] = goalDirection(sim.map, bot, node.x, node.z, node.y, bot.stuckTimer < 0.3);
       speed = cfg.sprintSpeed;
       sprinting = true;
       // Hold the timer until the bot reaches the cover node.
@@ -1379,12 +1378,7 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
       const holdDist = ctfGoal && !pickup && bot.ctfRole === "defend" ? 2.8 : 1.0;
       const onStation = Math.hypot(goal.x - bot.x, goal.z - bot.z) < holdDist && Math.abs(goal.y - bot.y) < 1.5;
       if (!onStation) {
-        const [tx, tz] = steerGoal(sim.map, bot, goal.x, goal.z, goal.y, (pickup !== null || carrying) && bot.stuckTimer < 0.3);
-        const dx = tx - bot.x;
-        const dz = tz - bot.z;
-        const dl = Math.hypot(dx, dz) || 1;
-        wishX = dx / dl;
-        wishZ = dz / dl;
+        [wishX, wishZ] = goalDirection(sim.map, bot, goal.x, goal.z, goal.y, (pickup !== null || carrying) && bot.stuckTimer < 0.3);
         // Sprint to a pickup or a Capture the Flag goal (carrying, attacking, defending, escorting);
         // idle patrol stops stay at a walk. The carrier penalty applies below, as it does to the player.
         const urgent = pickup !== null || carrying || ctfGoal !== null;
@@ -1413,12 +1407,7 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
       const lateral = 1.1;
       const ox = Math.cos(bot.id * 2.399 + 0.7) * lateral;
       const oz = Math.sin(bot.id * 2.399 + 0.7) * lateral;
-      const [tx, tz] = steerGoal(sim.map, bot, stop.x + ox, stop.z + oz, stop.y, false);
-      const dx = tx - bot.x;
-      const dz = tz - bot.z;
-      const dl = Math.hypot(dx, dz) || 1;
-      wishX = dx / dl;
-      wishZ = dz / dl;
+      [wishX, wishZ] = goalDirection(sim.map, bot, stop.x + ox, stop.z + oz, stop.y, false);
       speed = cfg.patrolSpeed;
       if (!bot.reloading && bot.ammo < weapon.magSize * 0.5 && bot.reserve > 0) startReload(bot, ctx);
     }

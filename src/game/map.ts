@@ -239,6 +239,39 @@ export function supportHeightAt(x: number, z: number, feetY: number): number {
   return height;
 }
 
+/** Step-up reach for standing on a solid top; equals STEP_UP in simulation.ts and nav.ts. */
+const STAND_STEP_UP = 0.55;
+
+/**
+ * Ground height under a body: the map's own support (ground, ramps, raised decks and platforms),
+ * plus on maps with `standOnSolidTops` (Maple Heights) the flat top of any solid the feet are
+ * already close to, so a jump onto a cover block, planter, crate or roof parapet lands on it
+ * instead of dropping inside it. Used by the player and by bots. Navigation keeps the map's
+ * supportHeightAt; Capitol Hill and Redacted Island keep their own platforms only.
+ */
+export function supportWithSolidTops(
+  surface: {
+    supportHeightAt(x: number, z: number, feetY: number): number;
+    standOnSolidTops: boolean;
+    solids: readonly Solid[];
+  },
+  x: number,
+  z: number,
+  feetY: number,
+): number {
+  const height = surface.supportHeightAt(x, z, feetY);
+  if (!surface.standOnSolidTops) return height;
+  let top = height;
+  for (const s of surface.solids) {
+    if (s.maxY <= top + 0.001) continue;
+    if (s.maxY > feetY + STAND_STEP_UP + 0.03) continue;
+    // Stand while the body center is over the top; a small ledge overhang is allowed.
+    if (x < s.minX - 0.12 || x > s.maxX + 0.12 || z < s.minZ - 0.12 || z > s.maxZ + 0.12) continue;
+    top = s.maxY;
+  }
+  return top;
+}
+
 /** Footstep surface: paved roads, plazas and decks are hard; lawns are grass. */
 export function surfaceAt(x: number, y: number, z: number): "grass" | "hard" {
   if (y > 0.25) return "hard";

@@ -1,6 +1,7 @@
 import { getPolitician, type Team } from "../data/roster";
 import { EMOTE_COOLDOWN, emoteById } from "../data/emotes";
 import type { SfxName } from "./audio/synth";
+import { supportWithSolidTops } from "./map";
 import {
   BOT_CAPTURE_EMOTE_CHANCE,
   BOT_EMOTE_COOLDOWN,
@@ -458,24 +459,14 @@ export function currentWeapon(sim: SimulationState): WeaponDef {
 }
 
 /**
- * Ground height under the player: the map's own support (ground, ramps, raised decks and
- * platforms), plus on maps with `standOnSolidTops` (Maple Heights) the flat top of any solid the
- * player's feet are already close to, so a jump onto a cover block, planter, crate or roof
- * parapet lands on it instead of dropping inside it. The map's supportHeightAt is left untouched
- * for bots and navigation, and Capitol Hill keeps its own platforms only (no new perches there).
+ * Ground height under the player, shared with bots (see `supportWithSolidTops` in map.ts): the
+ * map's own support (ground, ramps, decks), plus on maps with `standOnSolidTops` (Maple Heights)
+ * the flat top of any solid the feet are already close to, so a jump onto a cover block, planter,
+ * crate or roof parapet lands on it instead of dropping inside it. Navigation keeps the map's
+ * supportHeightAt, and Capitol Hill keeps its own platforms only (no new perches there).
  */
 function playerSupportAt(sim: SimulationState, x: number, z: number, feetY: number): number {
-  const height = sim.map.supportHeightAt(x, z, feetY);
-  if (!sim.map.standOnSolidTops) return height;
-  let top = height;
-  for (const s of sim.map.solids) {
-    if (s.maxY <= top + 0.001) continue;
-    if (s.maxY > feetY + STEP_UP + 0.03) continue;
-    // Stand while the body center is over the top; a small ledge overhang is allowed.
-    if (x < s.minX - 0.12 || x > s.maxX + 0.12 || z < s.minZ - 0.12 || z > s.maxZ + 0.12) continue;
-    top = s.maxY;
-  }
-  return top;
+  return supportWithSolidTops(sim.map, x, z, feetY);
 }
 
 export function stepSimulation(

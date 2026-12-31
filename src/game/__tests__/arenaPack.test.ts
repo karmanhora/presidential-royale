@@ -269,6 +269,9 @@ describe("applyGltfPack on synthetic scenes", () => {
     ]);
     const redColoursBefore = redGeo.getAttribute("color");
     const red = plainMesh("Arena_RedHQ_1", "M_matte", redGeo, true);
+    // A non-identity node transform: the brick mesh must sit exactly where the source mesh sits.
+    red.position.set(3, 1.5, -2);
+    red.rotation.y = 0.7;
     const blue = plainMesh("Arena_BlueHQ_1", "M_matte", wallGeometry([{ rgb: [0.03, 0.11, 0.55], x: 0 }, { rgb: [0.85, 0.8, 0.69], x: 10 }]), true);
     const ground = plainMesh("Arena_Ground", "M_matte", wallGeometry([{ rgb: [0.59, 0.55, 0.5], x: 0 }]), true);
     scene.add(red, blue, ground);
@@ -289,6 +292,10 @@ describe("applyGltfPack on synthetic scenes", () => {
     expect(redMat.normalScale.x).toBeCloseTo(PACK_NORMAL_SCALE.red_brick, 6);
     expect(redWall?.geometry.getIndex()?.count).toBe(6);
     expect(redWall?.geometry.getAttribute("position")).toBe(redGeo.getAttribute("position"));
+    expect(redWall?.parent).toBe(red.parent);
+    expect(redWall?.position.toArray()).toEqual(red.position.toArray());
+    expect(redWall?.quaternion.toArray()).toEqual(red.quaternion.toArray());
+    expect(redWall?.scale.toArray()).toEqual(red.scale.toArray());
     // UVs are metres over the brick tile (1.05 m): vertical +z face -> u = x / tile, v = y / tile.
     const uv = redWall?.geometry.getAttribute("uv");
     expect(uv).toBeDefined();
@@ -342,8 +349,9 @@ describe("applyGltfPack on synthetic scenes", () => {
     warn.mockClear();
 
     // Wall colour moved outside the match tolerance: the primitive is there, the triangles are not.
+    // The warning names the colour that was looked for, so a re-export is diagnosable.
     applyGltfPack("capitol-hill", build("Arena_RedHQ_1", "M_matte", [0.7, 0.03, 0.04]), PACK);
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Arena_RedHQ_1"));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("Arena_RedHQ_1 (M_matte) with wall colour 0.58/0.03/0.04 not found for red_brick"));
     warn.mockRestore();
   });
 });
@@ -429,6 +437,13 @@ describe("shipped GLB arenas", () => {
     const oldGround: number[][] = [];
     for (let i = 0; i < oldCol.count; i += 53) oldGround.push([i, oldCol.getX(i), oldCol.getY(i), oldCol.getZ(i)]);
     expect(oldCol.array).toBeInstanceOf(Float32Array);
+    // The HQ primitives keep their vertex colours untouched: the wall split only changes an index.
+    const redBeforeMesh = scene.getObjectByName("Arena_RedHQ_1") as THREE.Mesh;
+    const blueBeforeMesh = scene.getObjectByName("Arena_BlueHQ_1") as THREE.Mesh;
+    const redColBefore = redBeforeMesh.geometry.getAttribute("color");
+    const redNorBefore = redBeforeMesh.geometry.getAttribute("normal");
+    const redPosBefore = redBeforeMesh.geometry.getAttribute("position");
+    const blueColBefore = blueBeforeMesh.geometry.getAttribute("color");
 
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     applyGltfPack("capitol-hill", scene, PACK);
@@ -468,7 +483,11 @@ describe("shipped GLB arenas", () => {
     expect(redMat.name).toBe("Pack_red_brick_M_matte");
     expect(redMat.vertexColors).toBe(false);
     expectRgb(redMat.color, packTintFor("red_brick", RED), 3);
-    expect(redWall.geometry.getIndex()?.count).toBeGreaterThan(800 * 3);
+    // Exactly the 916 team-red wall triangles of this GLB: a re-export that drops any of them fails.
+    expect(redWall.geometry.getIndex()?.count).toBe(916 * 3);
+    expect(redWall.geometry.getAttribute("color")).toBe(redColBefore);
+    expect(redWall.geometry.getAttribute("position")).toBe(redPosBefore);
+    expect(redWall.geometry.getAttribute("normal")).toBe(redNorBefore);
     const redUv = expectBoxProjected(redWall, PACK_TILE_METRES.red_brick);
     // Only sideways faces take brick (the red carpet and the wall tops stay flat), so u comes from
     // x (up to 44 m) or z (±27.2 m) and v is height: the wall top is 7.8 m -> 7.4 brick tiles.
@@ -481,21 +500,21 @@ describe("shipped GLB arenas", () => {
     expect((redOld.material as THREE.MeshStandardMaterial).name).toBe("M_matte");
     expect((redOld.material as THREE.MeshStandardMaterial).vertexColors).toBe(true);
     expect(redOld.geometry.getAttribute("uv")).toBeUndefined();
-    expect(redOld.geometry.getIndex()!.count / 3).toBeGreaterThan(4000);
-    // Vertex colours stay float and in range (the old cream, gold and star colours are still there).
-    const rcol = redOld.geometry.getAttribute("color");
-    for (let i = 0; i < rcol.count; i += 137) {
-      expect(rcol.getX(i)).toBeGreaterThanOrEqual(0);
-      expect(rcol.getX(i)).toBeLessThanOrEqual(1);
-      expect(rcol.getY(i)).toBeGreaterThanOrEqual(0);
-      expect(rcol.getY(i)).toBeLessThanOrEqual(1);
-    }
+    // 5608 triangles in the source primitive minus the 916 wall triangles, with the same attribute objects.
+    expect(redOld.geometry.getIndex()!.count / 3).toBe(5608 - 916);
+    expect(redOld.geometry.getAttribute("color")).toBe(redColBefore);
+    // The brick mesh copies the node transform of its building primitive.
+    expect(redWall.parent).toBe(redOld.parent);
+    expect(redWall.position.toArray()).toEqual(redOld.position.toArray());
+    expect(redWall.quaternion.toArray()).toEqual(redOld.quaternion.toArray());
+    expect(redWall.scale.toArray()).toEqual(redOld.scale.toArray());
 
     // Blue HQ wall: same brick, tinted to the team blue.
     const blueWall = scene.getObjectByName("Arena_BlueHQ_1_red_brick") as THREE.Mesh;
     const blueMat = blueWall.material as THREE.MeshStandardMaterial;
     expect(blueMat.name).toBe("Pack_red_brick_M_matte");
     expectRgb(blueMat.color, packTintFor("red_brick", BLUE), 3);
+    expect(blueWall.geometry.getIndex()?.count).toBe(916 * 3);
     expect(blueWall.geometry.getIndex()?.count).toBe(redWall.geometry.getIndex()?.count);
     const blueUv = expectBoxProjected(blueWall, PACK_TILE_METRES.red_brick);
     expect(blueUv.maxU).toBeGreaterThan(20);
@@ -504,6 +523,9 @@ describe("shipped GLB arenas", () => {
     const blueOld = scene.getObjectByName("Arena_BlueHQ_1") as THREE.Mesh;
     expect((blueOld.material as THREE.MeshStandardMaterial).name).toBe("M_matte");
     expect(blueOld.geometry.getAttribute("uv")).toBeUndefined();
+    expect(blueOld.geometry.getAttribute("color")).toBe(blueColBefore);
+    expect(blueWall.position.toArray()).toEqual(blueOld.position.toArray());
+    expect(blueWall.quaternion.toArray()).toEqual(blueOld.quaternion.toArray());
   });
 
   it("Redacted Island: sand and stone primitives take the pack; every other primitive stays flat", async () => {

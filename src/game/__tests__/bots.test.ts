@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { getPolitician } from "../../data/roster";
 import { MAPLE_MAP } from "../maps/maple";
+import type { GameMap } from "../maps/types";
 import { createSimulation, EMPTY_INPUT, stepSimulation } from "../simulation";
 import type { BotState, PoliticianLoadout, SimulationState } from "../types";
 import { weaponById } from "../weapons";
@@ -18,9 +19,9 @@ function makeLoadout(): PoliticianLoadout {
   return { politician: getPolitician("ronald-grump"), classId: "hype", primary: "rifle", melee: "letter-opener", mode: "skirmish" };
 }
 
-/** A skirmish on Maple Heights with every bot and pickup parked and the player far off the lane. */
-function quietSim(): SimulationState {
-  const sim = createSimulation(makeLoadout(), 78, MAPLE_MAP);
+/** A skirmish on Maple Heights (or a test variant of it) with every bot and pickup parked and the player far off the lane. */
+function quietSim(map: GameMap = MAPLE_MAP): SimulationState {
+  const sim = createSimulation(makeLoadout(), 78, map);
   for (const bot of sim.bots) {
     bot.active = false;
     bot.respawnTimer = 1e9;
@@ -292,24 +293,67 @@ describe("bot movement", () => {
     expect(maxY).toBeGreaterThan(0.7);
   });
 
-  it("hops past an obstacle after being blocked for a moment and lands back on the ground", () => {
+  it("hops after it is really blocked (pushing against the map edge) and lands back on the ground", () => {
     const sim = quietSim();
     const bot = ally(sim);
-    placeBot(bot, 12, LANE_Z, -Math.PI / 2);
-    // Simulate 0.2 s of being blocked (over the 0.16 s threshold) while walking a patrol leg.
-    bot.blockedTimer = 0.2;
+    // A hurt bot runs for a health pickup that sits 2.6 m past the east map edge. It sprints
+    // toward it, is stopped by the edge clamp, and must detect the block by itself (no timer
+    // is set here) before the 0.16 s threshold fires the vault hop.
+    placeBot(bot, MAPLE_MAP.bounds.maxX - 3, LANE_Z);
+    bot.hp = 40;
+    const pk = sim.pickups[0];
+    pk.kind = "health";
+    pk.x = MAPLE_MAP.bounds.maxX + 2.6;
+    pk.y = 0;
+    pk.z = LANE_Z;
+    pk.active = true;
+    pk.respawnTimer = 0;
 
     let maxY = 0;
     let maxUpSpeed = 0;
-    for (let i = 0; i < 50; i++) {
+    let hoppedAt = -1;
+    for (let i = 0; i < 90; i++) {
       stepSimulation(sim, EMPTY_INPUT, DT);
+      if (hoppedAt < 0 && bot.vy > 1) hoppedAt = i;
       maxY = Math.max(maxY, bot.y);
       maxUpSpeed = Math.max(maxUpSpeed, bot.vy);
     }
+    // Blocked at the edge within ~0.1 s of reaching it, then the hop takes off at 6.55 m/s.
+    expect(hoppedAt).toBeGreaterThan(0);
+    expect(hoppedAt).toBeLessThan(45);
     expect(maxUpSpeed).toBeGreaterThan(5);
     expect(maxY).toBeGreaterThan(0.7);
     // Gravity (-19.5 m/s^2, the player's) brings the bot back down within a second.
     expect(bot.grounded).toBe(true);
     expect(bot.y).toBe(0);
+    // The hop does not carry it past the edge, and it never reaches the pickup beyond it.
+    expect(bot.x).toBeLessThanOrEqual(MAPLE_MAP.bounds.maxX + 1e-6);
+    expect(pk.active).toBe(true);
+  });
+
+  it("a hop that ends over a low solid lands on its top instead of dropping inside it", () => {
+    // A low pad (0.88 m, like a planter top): bots share the player's solid-top landing on
+    // Maple Heights, so a hop across it ends on the top and the bot walks off, never inside.
+    const pad = { minX: -36, maxX: -30, minY: 0, maxY: 0.88, minZ: 6, maxZ: 11, tag: "test-pad" };
+    const sim = quietSim({ ...MAPLE_MAP, solids: [...MAPLE_MAP.solids, pad] });
+    const bot = ally(sim);
+    placeBot(bot, -33, 8.5, Math.PI / 2);
+    // Airborne over the pad, falling, as at the end of a hop.
+    bot.y = 1.15;
+    bot.prevY = 1.15;
+    bot.vy = 0.5;
+    bot.grounded = false;
+
+    let landedY = -1;
+    let landedOnPad = false;
+    for (let i = 0; i < 90 && landedY < 0; i++) {
+      stepSimulation(sim, EMPTY_INPUT, DT);
+      if (bot.grounded) {
+        landedY = bot.y;
+        landedOnPad = bot.x > pad.minX && bot.x < pad.maxX && bot.z > pad.minZ && bot.z < pad.maxZ;
+      }
+    }
+    expect(landedY).toBeCloseTo(0.88, 2);
+    expect(landedOnPad).toBe(true);
   });
 });
