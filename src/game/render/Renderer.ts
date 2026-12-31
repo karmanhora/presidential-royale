@@ -35,6 +35,7 @@ import { RIFLE } from "../weapons";
 import { ArsenalWorldFx } from "./arsenalFx";
 import { buildMapleArenaVisual } from "./arenaVisual";
 import { createArenaTextures, type ArenaTextures } from "./arenaTextures";
+import { setPackMaxAnisotropy } from "./packTextures";
 import { mapFogDensity, resolveMapLook } from "./mapLook";
 import { buildSky } from "./sky";
 import { MemeWorldFx } from "./memeFx";
@@ -565,6 +566,8 @@ export class Renderer {
       powerPreference: "high-performance",
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    // Pack textures loaded with the map take the renderer's maximum anisotropy (texture unit limit).
+    setPackMaxAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = lighting.exposure ?? EXPOSURE;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -869,7 +872,7 @@ export class Renderer {
 
   /** Maple Heights static arena (shared builder with the match intro) plus signs and zone labels. */
   private addMapleArena(): void {
-    const visual = buildMapleArenaVisual(this.arenaTextures);
+    const visual = buildMapleArenaVisual(this.arenaTextures, this.map.pack);
     this.scene.add(visual.group);
     this.tvMaterial = visual.tvMaterial;
     this.mistMesh = visual.mistMesh;

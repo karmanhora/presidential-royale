@@ -1,5 +1,6 @@
 import type * as THREE from "three";
 import type { Team } from "../../data/roster";
+import type { PackSet } from "../render/packTextures";
 import type { MemeItemId, PadId } from "../meme";
 import type { DistrictZone, Solid } from "../map";
 
@@ -157,6 +158,11 @@ export interface GameMap {
    * Optional so any future arena can fall back to marble.
    */
   impactSurfaceAt?(x: number, y: number, z: number): ImpactSurface;
+  /**
+   * Fab texture pack surfaces loaded for this map (asphalt, concrete, red_brick, sand; only the
+   * materials this map uses). Absent when the files are missing, so every surface falls back.
+   */
+  pack?: PackSet;
   locationAt(x: number, y: number, z: number): string;
   nav: NavGraph;
   lighting: MapLighting;

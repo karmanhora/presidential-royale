@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { CANOPY_COLUMNS, CANOPY_HEIGHT, DECK, RAMPS, ZONES, type DistrictZone } from "../map";
 import { SIGN_ATLAS_COLS, SIGN_ATLAS_ROWS, type ArenaTextureKey } from "./arenaTextures";
+import { MAPLE_PACK_BUCKETS } from "./arenaPack";
+import { PACK_TILE_METRES, type PackSet } from "./packTextures";
 import { SUN_AZIMUTH } from "./sun";
 import { MAPLE_BUSHES, MAPLE_LAMPS, MAPLE_TOWN_HALL_HEDGES, MAPLE_TREES, MAPLE_YARD_SIGNS } from "../maps/mapleDecor";
 
@@ -128,6 +130,8 @@ interface Buckets {
 }
 
 let bk: Buckets;
+// Buckets that take a Fab pack material this build: warm tint, reference luminance and tile size.
+let packBuckets: Partial<Record<ArenaTextureKey, { tint: [number, number, number]; refLuma: number; tile: number }>> = {};
 
 function resetBuckets(): void {
   bk = {
@@ -233,6 +237,19 @@ function paint(
   if (g.getAttribute("uv1")) g.deleteAttribute("uv1");
   if (!g.getAttribute("normal")) g.computeVertexNormals();
   const c = tmpColor.set(color);
+  const packed = TEXTURED.has(key) ? packBuckets[key as ArenaTextureKey] : undefined;
+  // Pack-textured buckets replace the paint colour with a warm tint and keep the paint's relative
+  // brightness (painted surfaces darken or lighten exactly as before); pack basecolor gives the hue.
+  let cr = c.r;
+  let cg = c.g;
+  let cb = c.b;
+  if (packed) {
+    const luma = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    const rel = Math.min(1.4, Math.max(0.6, luma / packed.refLuma));
+    cr = packed.tint[0] * rel;
+    cg = packed.tint[1] * rel;
+    cb = packed.tint[2] * rel;
+  }
   const pos = g.getAttribute("position");
   const nor = g.getAttribute("normal");
   const count = pos.count;
@@ -256,12 +273,12 @@ function paint(
         k *= 1 - 0.32 * side * (1 - hf);
       }
     }
-    colors[i * 3] = c.r * k;
-    colors[i * 3 + 1] = c.g * k;
-    colors[i * 3 + 2] = c.b * k;
+    colors[i * 3] = cr * k;
+    colors[i * 3 + 1] = cg * k;
+    colors[i * 3 + 2] = cb * k;
   }
   g.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  if (TEXTURED.has(key)) projectUV(g, uv ?? UV_SCALE[key as ArenaTextureKey]);
+  if (TEXTURED.has(key)) projectUV(g, packed ? packed.tile : (uv ?? UV_SCALE[key as ArenaTextureKey]));
   bucketFor(key).push(g);
 }
 
@@ -2079,9 +2096,18 @@ function mergeBucket(list: Bucket, label: string): THREE.BufferGeometry | null {
   return merged;
 }
 
-export function buildArenaGeometries(): ArenaGeometrySet {
+export function buildArenaGeometries(pack?: PackSet): ArenaGeometrySet {
   resetBuckets();
   resetTileJitter();
+  packBuckets = {};
+  if (pack) {
+    for (const key of Object.keys(MAPLE_PACK_BUCKETS) as ArenaTextureKey[]) {
+      const bucket = MAPLE_PACK_BUCKETS[key];
+      if (bucket && pack[bucket.pack]) {
+        packBuckets[key] = { tint: bucket.tint, refLuma: bucket.refLuma, tile: PACK_TILE_METRES[bucket.pack] };
+      }
+    }
+  }
   buildGround();
   // One UV scale/offset variant per building so tiles never line up wall to wall.
   setTileJitter(1);

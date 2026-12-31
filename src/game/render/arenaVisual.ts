@@ -1,7 +1,9 @@
 import * as THREE from "three";
 import type { GameMap } from "../maps/types";
 import { buildArenaGeometries } from "./buildArena";
+import { MAPLE_PACK_BUCKETS } from "./arenaPack";
 import { createArenaTextures, type ArenaTextureKey, type ArenaTextures } from "./arenaTextures";
+import { packMaterial, type PackSet } from "./packTextures";
 
 /**
  * Maple Heights static arena visual: one group of merged meshes (opaque, gloss, textured,
@@ -34,7 +36,7 @@ export function createArenaVisual(map: GameMap): ArenaVisual {
     return { group, dispose: () => undefined };
   }
   const textures = createArenaTextures();
-  const maple = buildMapleArenaVisual(textures);
+  const maple = buildMapleArenaVisual(textures, map.pack);
   group.add(maple.group);
   return {
     group,
@@ -51,8 +53,8 @@ export function createArenaVisual(map: GameMap): ArenaVisual {
   };
 }
 
-export function buildMapleArenaVisual(textures: ArenaTextures): MapleArenaVisual {
-  const arena = buildArenaGeometries();
+export function buildMapleArenaVisual(textures: ArenaTextures, pack?: PackSet): MapleArenaVisual {
+  const arena = buildArenaGeometries(pack);
   const group = new THREE.Group();
   group.name = "MapleHeightsArena";
 
@@ -75,23 +77,25 @@ export function buildMapleArenaVisual(textures: ArenaTextures): MapleArenaVisual
     group.add(glossMesh);
   }
 
-  // Textured, vertex-tinted buckets: PBR with canvas colour, normal and roughness maps.
+  // Textured, vertex-tinted buckets: PBR with canvas colour, normal and roughness maps. Buckets
+  // with a loaded Fab pack surface use its basecolor, normal, roughness and AO maps instead.
   for (const key of Object.keys(arena.textured) as ArenaTextureKey[]) {
     const geometry = arena.textured[key];
     if (!geometry) continue;
-    const ns = textures.normalScale[key];
-    const mesh = new THREE.Mesh(
-      geometry,
-      new THREE.MeshStandardMaterial({
-        map: textures.tiles[key],
-        normalMap: textures.normal[key],
-        normalScale: new THREE.Vector2(ns, ns),
-        roughnessMap: textures.rough[key],
-        roughness: 1,
-        metalness: 0,
-        vertexColors: true,
-      }),
-    );
+    const bucket = MAPLE_PACK_BUCKETS[key];
+    const surface = bucket ? pack?.[bucket.pack] : undefined;
+    const material = surface
+      ? packMaterial(surface, { vertexColors: true })
+      : new THREE.MeshStandardMaterial({
+          map: textures.tiles[key],
+          normalMap: textures.normal[key],
+          normalScale: new THREE.Vector2(textures.normalScale[key], textures.normalScale[key]),
+          roughnessMap: textures.rough[key],
+          roughness: 1,
+          metalness: 0,
+          vertexColors: true,
+        });
+    const mesh = new THREE.Mesh(geometry, material);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     mesh.matrixAutoUpdate = false;
