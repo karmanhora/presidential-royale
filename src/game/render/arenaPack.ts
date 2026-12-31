@@ -1,10 +1,12 @@
 import * as THREE from "three";
-import type { MapId } from "../maps/types";
+import type { GameMap, MapId } from "../maps/types";
 import type { ArenaTextureKey } from "./arenaTextures";
-import { PACK_TILE_METRES, packMaterial, type PackMaterial, type PackSet, type PackSurface } from "./packTextures";
+import { PACK_TILE_METRES, loadPackFor, packMaterial, type PackMaterial, type PackSet, type PackSurface } from "./packTextures";
 
 /**
- * Where the Fab texture pack goes (asphalt, concrete, red_brick, sand).
+ * Where the Fab texture pack goes (asphalt, concrete, red_brick, sand). This file is the one
+ * owner of the per-map pack tables: the loader asks it which materials a map uses, and the
+ * surfaces below say which buckets and GLB primitives take them.
  *
  * Maple Heights paints its arena from colour buckets with world-space UVs: a bucket that takes
  * a pack material keeps its painted brightness (each paint keeps its relative luminance) but
@@ -29,6 +31,13 @@ const PACK_WARM: Record<PackMaterial, [number, number, number]> = {
   red_brick: [1.05, 1.0, 0.9],
   sand: [1.04, 1.0, 0.9],
 };
+
+/**
+ * Redacted Island sand tint (linear RGB). The old flat sand (0.815, 0.624, 0.342) is much lighter
+ * than the pack's ochre mean (0.283, 0.153, 0.052); dividing by the mean would blow out the pale
+ * pebbles, so the sand gets a fixed warm lift instead: mean colour becomes (0.48, 0.23, 0.065).
+ */
+const SAND_TINT: [number, number, number] = [1.7, 1.5, 1.25];
 
 interface MaplePackBucket {
   pack: PackMaterial;
@@ -59,12 +68,29 @@ interface GltfPackTarget {
 const GLTF_PACK_TARGETS: Partial<Record<MapId, readonly GltfPackTarget[]>> = {
   "capitol-hill": [{ mesh: "Arena_Ground", material: "M_matte", pack: "concrete" }],
   "redacted-island": [
-    { mesh: "Arena_1", material: "M_Sand", pack: "sand", tint: [1.7, 1.5, 1.25] },
-    { mesh: "Backdrop_2", material: "M_Sand", pack: "sand", tint: [1.7, 1.5, 1.25] },
+    { mesh: "Arena_1", material: "M_Sand", pack: "sand", tint: SAND_TINT },
+    { mesh: "Backdrop_2", material: "M_Sand", pack: "sand", tint: SAND_TINT },
     // Stone terraces and paths: concrete, tinted to their old stone colour (old / pack mean × warm bias).
     { mesh: "Arena_2", material: "M_Stone", pack: "concrete" },
   ],
 };
+
+/** Materials one map loads (derived from the tables above, so a new target cannot drift from the preload). */
+export function packMaterialsFor(mapId: MapId): PackMaterial[] {
+  const list: PackMaterial[] = [];
+  const add = (pack: PackMaterial): void => {
+    if (!list.includes(pack)) list.push(pack);
+  };
+  if (mapId === "maple-heights") {
+    for (const key of Object.keys(MAPLE_PACK_BUCKETS) as ArenaTextureKey[]) {
+      const bucket = MAPLE_PACK_BUCKETS[key];
+      if (bucket) add(bucket.pack);
+    }
+    return list;
+  }
+  for (const target of GLTF_PACK_TARGETS[mapId] ?? []) add(target.pack);
+  return list;
+}
 
 /** World-space box projection: one UV unit covers `tile` metres, so the texture repeat never changes. */
 function boxProject(geo: THREE.BufferGeometry, tile: number): void {
@@ -108,14 +134,17 @@ function texturePrimitive(mesh: THREE.Mesh, surface: PackSurface, old: THREE.Mes
   const color = new THREE.Color();
   if (vertexColors && col) {
     // Keep each region's old average colour: new tint = old colour / pack mean × warm bias.
-    const arr = col.array as Float32Array;
-    const size = col.itemSize;
-    for (let i = 0; i < col.count; i++) {
-      arr[i * size] = Math.min(1, (arr[i * size] / mean[0]) * warm[0]);
-      arr[i * size + 1] = Math.min(1, (arr[i * size + 1] / mean[1]) * warm[1]);
-      arr[i * size + 2] = Math.min(1, (arr[i * size + 2] / mean[2]) * warm[2]);
+    // Read through getX/getY/getZ and write a plain float attribute, so any source colour type
+    // (float, byte or short, normalised or not) comes out right.
+    const scale = !col.normalized ? 1 : col.array instanceof Uint8Array ? 1 / 255 : col.array instanceof Uint16Array ? 1 / 65535 : 1;
+    const count = col.count;
+    const out = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      out[i * 3] = Math.min(1, ((col.getX(i) * scale) / mean[0]) * warm[0]);
+      out[i * 3 + 1] = Math.min(1, ((col.getY(i) * scale) / mean[1]) * warm[1]);
+      out[i * 3 + 2] = Math.min(1, ((col.getZ(i) * scale) / mean[2]) * warm[2]);
     }
-    col.needsUpdate = true;
+    geo.setAttribute("color", new THREE.BufferAttribute(out, 3));
   } else if (tintRgb) {
     color.setRGB(tintRgb[0], tintRgb[1], tintRgb[2]);
   } else {
@@ -130,9 +159,10 @@ function texturePrimitive(mesh: THREE.Mesh, surface: PackSurface, old: THREE.Mes
 }
 
 /** Apply the loaded pack materials to a GLB arena scene (called once, before the scene is shared by intro and match). */
-export function applyGltfPack(mapId: MapId, scene: THREE.Object3D, pack: PackSet): void {
+function applyGltfPack(mapId: MapId, scene: THREE.Object3D, pack: PackSet): void {
   const targets = GLTF_PACK_TARGETS[mapId];
   if (!targets) return;
+  const done = new Set<string>();
   scene.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
@@ -141,6 +171,26 @@ export function applyGltfPack(mapId: MapId, scene: THREE.Object3D, pack: PackSet
     const old = mesh.material as THREE.MeshStandardMaterial;
     if (Array.isArray(old) || !old.isMeshStandardMaterial || old.name !== target.material) return;
     const surface = pack[target.pack];
-    if (surface) texturePrimitive(mesh, surface, old, target.tint);
+    if (!surface) return;
+    texturePrimitive(mesh, surface, old, target.tint);
+    done.add(`${target.mesh}|${target.pack}`);
   });
+  // A GLB re-export that renames or reorders primitives drops its texture here; say so instead of
+  // silently shipping a flat surface.
+  for (const target of targets) {
+    if (pack[target.pack] && !done.has(`${target.mesh}|${target.pack}`)) {
+      console.warn(`[arenaPack] ${mapId}: primitive ${target.mesh} (${target.material}) not found for ${target.pack}`);
+    }
+  }
+}
+
+/**
+ * Load the map's pack materials (only those `packMaterialsFor` lists), apply the GLB decoration
+ * and return the map with its `pack` set. Missing files leave the map as it was (canvas or flat).
+ */
+export async function loadMapPack(mapId: MapId, base: GameMap): Promise<GameMap> {
+  const pack = await loadPackFor(packMaterialsFor(mapId));
+  if (Object.keys(pack).length === 0) return base;
+  if (base.world.kind === "gltf") applyGltfPack(mapId, base.world.scene, pack);
+  return { ...base, pack };
 }

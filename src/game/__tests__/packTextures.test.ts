@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import packReadme from "../../../public/textures/README.md?raw";
-import { MAPLE_PACK_BUCKETS } from "../render/arenaPack";
-import { PACK_BY_MAP, PACK_NORMAL_SCALE, PACK_TILE_METRES, loadPackForMap } from "../render/packTextures";
+import { MAPLE_PACK_BUCKETS, loadMapPack, packMaterialsFor } from "../render/arenaPack";
+import { MAPLE_MAP } from "../maps/maple";
+import { PACK_NORMAL_SCALE, PACK_TILE_METRES } from "../render/packTextures";
 
 const MATERIALS = ["asphalt", "concrete", "red_brick", "sand"] as const;
 // Only these four pack materials ship (terrazzo, titanium_hull, gold_foil, cyan_panel are not used).
@@ -22,12 +23,12 @@ describe("Fab texture pack", () => {
     expect(packReadme).toContain("Fab Standard License");
   });
 
-  it("each map loads only the materials it uses", () => {
-    expect(PACK_BY_MAP["maple-heights"]).toEqual(["asphalt", "concrete", "red_brick"]);
-    expect(PACK_BY_MAP["capitol-hill"]).toEqual(["concrete"]);
-    expect(PACK_BY_MAP["redacted-island"]).toEqual(["sand", "concrete"]);
-    for (const list of Object.values(PACK_BY_MAP)) {
-      for (const material of list) expect(MATERIALS).toContain(material);
+  it("each map loads only the materials it uses, derived from the target tables", () => {
+    expect(packMaterialsFor("maple-heights")).toEqual(["asphalt", "concrete", "red_brick"]);
+    expect(packMaterialsFor("capitol-hill")).toEqual(["concrete"]);
+    expect(packMaterialsFor("redacted-island")).toEqual(["sand", "concrete"]);
+    for (const id of ["maple-heights", "capitol-hill", "redacted-island"] as const) {
+      for (const material of packMaterialsFor(id)) expect(MATERIALS).toContain(material);
     }
   });
 
@@ -55,7 +56,8 @@ describe("Fab texture pack", () => {
   });
 
   it("missing files never fail a map load (the canvas or flat look stays)", async () => {
-    // Node has no DOM image loader, so every texture request fails here: the loader returns {}.
-    await expect(loadPackForMap("maple-heights")).resolves.toEqual({});
+    // Node has no DOM image loader, so every texture request fails here: the map comes back as-is.
+    await expect(loadMapPack("maple-heights", MAPLE_MAP)).resolves.toBe(MAPLE_MAP);
+    await expect(loadMapPack("capitol-hill", MAPLE_MAP)).resolves.toBe(MAPLE_MAP);
   });
 });

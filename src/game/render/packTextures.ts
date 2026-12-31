@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import type { MapId } from "../maps/types";
 
 /**
  * Web-ready Fab texture pack loader (public/textures/, see public/textures/README.md).
@@ -7,7 +6,7 @@ import type { MapId } from "../maps/types";
  * Four materials only: asphalt, concrete, red_brick, sand. Basecolor is sRGB; normal, roughness
  * and ambient occlusion are linear. Textures are shared per material and never cloned: every
  * surface generates its UVs already scaled to metres, so no texture repeat is changed at runtime.
- * Each map loads only the materials it uses (PACK_BY_MAP).
+ * Each material is fetched once per page load; arenaPack.ts decides which maps load which.
  */
 
 export type PackMaterial = "asphalt" | "concrete" | "red_brick" | "sand";
@@ -40,13 +39,6 @@ export const PACK_NORMAL_SCALE: Record<PackMaterial, number> = {
   concrete: 0.6,
   red_brick: 0.75,
   sand: 0.5,
-};
-
-/** Materials each map loads (and nothing else). */
-export const PACK_BY_MAP: Record<MapId, readonly PackMaterial[]> = {
-  "maple-heights": ["asphalt", "concrete", "red_brick"],
-  "capitol-hill": ["concrete"],
-  "redacted-island": ["sand", "concrete"],
 };
 
 const PACK_ROOT = "textures";
@@ -97,22 +89,25 @@ async function loadSurface(material: PackMaterial): Promise<PackSurface | null> 
   }
 }
 
-const sets = new Map<MapId, Promise<PackSet>>();
+const byMaterial = new Map<PackMaterial, Promise<PackSurface | null>>();
 
-/** Load (or reuse) the pack materials for one map: only what PACK_BY_MAP lists for that map. Never rejects. */
-export function loadPackForMap(mapId: MapId): Promise<PackSet> {
-  let pending = sets.get(mapId);
+function surfaceFor(material: PackMaterial): Promise<PackSurface | null> {
+  let pending = byMaterial.get(material);
   if (!pending) {
-    pending = Promise.all(PACK_BY_MAP[mapId].map((m) => loadSurface(m))).then((surfaces) => {
-      const set: PackSet = {};
-      for (const surface of surfaces) {
-        if (surface) set[surface.material] = surface;
-      }
-      return set;
-    });
-    sets.set(mapId, pending);
+    pending = loadSurface(material);
+    byMaterial.set(material, pending);
   }
   return pending;
+}
+
+/** Load (or reuse) the given pack materials: each material is fetched once. Never rejects. */
+export async function loadPackFor(materials: readonly PackMaterial[]): Promise<PackSet> {
+  const surfaces = await Promise.all(materials.map((material) => surfaceFor(material)));
+  const set: PackSet = {};
+  for (const surface of surfaces) {
+    if (surface) set[surface.material] = surface;
+  }
+  return set;
 }
 
 /** Give every loaded pack texture the renderer's maximum anisotropy. Call once the renderer exists. */
