@@ -1248,9 +1248,10 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
     bot.mode = "patrol";
   } else if (bot.mode !== "retreat") {
     // Run 2.19: in Capture the Flag an attacker or escort keeps running to the flag and only fights
-    // an enemy within flagFightRange. Before this, any enemy in sight pulled the whole squad into
-    // a mid-map brawl and no bot ever reached the enemy flag (0 captures in 40 s and 60 s probes).
-    const runner = sim.ctf !== null && (bot.ctfRole === "attack" || bot.ctfRole === "escort");
+    // an enemy within flagFightRange; a runner does not return fire while on the run. Before this,
+    // any enemy in sight pulled the whole squad into a mid-map brawl and no bot ever reached the
+    // enemy flag (0 captures in 40 s and 60 s probes). Outside CTF the roles are "skirmish".
+    const runner = bot.ctfRole === "attack" || bot.ctfRole === "escort";
     const fight = !runner || dist <= cfg.flagFightRange;
     if (fight && sees && dist <= cfg.attackEnterRange && !dry) bot.mode = "attack";
     else if (fight && (sees || bot.hasTarget)) bot.mode = "chase";
@@ -1427,7 +1428,7 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
   }
 
   // Run 2.8: flag carriers move slower (same multiplier as the player's carrier penalty).
-  if (sim.ctf && botCarryingFlag(sim, bot)) speed *= CTF.carrierSpeedMult;
+  if (carrying) speed *= CTF.carrierSpeedMult;
 
   // Facing: the target while fighting or alert, otherwise the direction of travel.
   if (desiredYaw === null && speed > 0.05) desiredYaw = Math.atan2(-wishX, -wishZ);

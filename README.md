@@ -1194,26 +1194,28 @@ Verification (headless Chrome, dev-server modules for the sweep, preview build f
 
 **Problem.** Capture the Flag is Maple Heights only (`simulation.ts`: the match is `ctf` only when the map is `maple-heights`; on the other maps the mode falls back to `skirmish`). After Run 2.18 bots sprinted toward flag goals, but a 40 s live CTF probe still showed both flags `home` for the whole run, 0 flag pickups and 0 captures (the score came from knockouts only). A tracking probe showed why. The blue flag home sits at x = -37 and the red at x = +37 on z = 0, inside each HQ area, and the open route between the HQs is the street at z ≈ -16.5. The whole squad fought the first enemy in sight: red attackers never got past x ≈ 0 (closest to the blue flag 40.8 m), blue attackers reached 14.2 m from the red flag and stopped to duel there, and no bot ran the last metres to the flag.
 
-**Tuning on live CTF probes (fight range for attackers and escorts, Maple Heights).** 14 m: 0 pickups in 40 s; 6 m: 2 pickups, 0 captures in 160 s; 5 m: 0 pickups in 160 s; 4 m: 1 pickup, 0 captures in 160 s; 3 m: 9 pickups, 3 captures (1 : 2 at 160 s); 0 m: match over at 83 s, 3 : 2 (9 pickups). The threshold is sharp because the two runner squads pass each other head-on in the same street: at 5 m and above they stop and brawl, at 3 m they only fight a bot they almost touch.
+**Tuning on live CTF probes (fight range for attackers and escorts, Maple Heights; single runs with random seeds, "flag pickups" counts the flag only).** 14 m: 0 flag pickups in 40 s; 6 m: 2 flag pickups, 0 captures in 160 s; 5 m: 0 flag pickups in 160 s; 4 m: 1 flag pickup, 0 captures in 160 s; 3 m: 9 flag pickups, 3 captures (1 : 2 at 160 s); 0 m: match over at 83 s, 3 : 2 (9 flag pickups). The threshold looks sharp because the two runner squads pass each other head-on in the same street: at 5 m and above they stopped and brawled in those runs, at 3 m they only fight a bot they almost touch. Two fresh runs of the 3 m build ended red 2 : blue 3 (105.0 s and 162.4 s; 10 item pickups in the first).
 
 **What changed (`src/game/bot.ts`).**
 
-- **Flag runners keep running.** In Capture the Flag an `attack` or `escort` bot keeps its flag goal and only fights an enemy within `flagFightRange` 3 m (a head-on pass or a defender on the flag). An enemy in sight farther away no longer pulls it off the run. Defenders (`defend`) keep the normal fight rules and hold their flag.
+- **Flag runners keep running.** In Capture the Flag an `attack` or `escort` bot keeps its flag goal and only fights an enemy within `flagFightRange` 3 m (a head-on pass or a defender on the flag). An enemy in sight farther away no longer pulls it off the run. A runner does not return fire while on the run: a bot shot from 6–19 m keeps running. That is the trade the tuning shows, because a fight range of 4–5 m or more stopped the runs. Defenders (`defend`) keep the normal fight rules and shoot back at range. The `escort` uses the same 3 m rule: with an ally carrier it runs 2.4 m ahead of the carrier, otherwise it runs to the flag as a second flag taker; it cannot screen a carrier against enemies farther away.
 - **Carriers run home.** A bot carrying the enemy flag stays in the run state: it does not enter attack, chase or retreat, ignores the pickup break-off and pickup goals (it still collects a pickup it walks over), and sprints home with the carrier penalty (7.2 × 0.82 = 5.9 m/s). It scores at the 4.8 m HQ radius.
 - **Unchanged:** the roles (3 attack, 1 defend, 1 escort per team), the flag rules (pickup radius 1.6 m, return time 15 s, target 3 captures), the carrier speed penalty, and all skirmish behaviour (the new rules apply only when `sim.ctf` is set).
 
-**Tests (`src/game/__tests__/bots.test.ts`, 11 tests; 3 new, real fixed-step CTF simulation on Maple Heights with the other bots and pickups parked).**
+**Tests (`src/game/__tests__/bots.test.ts`, 13 tests; 5 new, real fixed-step CTF simulation on Maple Heights with the other bots and pickups parked).**
 
 - An attacker 8 m from the enemy flag takes it and carries it home: one capture, flag back home.
 - A runner facing a rival 9 m away (in view, no ammo) never enters chase or attack before the pickup, and still captures.
 - A hurt carrier mid-lane with a rival 3 m ahead and a health pickup 6 m behind scores within 20 s, never enters attack, chase or retreat, and leaves the pickup alone.
+- A runner facing a rival 2 m ahead attacks it; when the rival is knocked out the bot goes back to the flag run and takes the flag (the other side of the 3 m rule).
+- A defender-slot bot facing a rival 10 m along the lane enters the fight (attack or chase); a runner would ignore it.
 
-**Verification (headless Chrome, ANGLE Metal, 1366×768, preview build of the final tree).** `tsc --noEmit` clean, `npm run build` passed, `npm test` 56 of 56 passed (53 before, 3 new).
+**Verification (headless Chrome, ANGLE Metal, 1366×768, preview build of the final tree).** `tsc --noEmit` clean, `npm run build` passed, `npm test` 58 of 58 passed (53 before, 5 new).
 
-- **Maple Heights CTF live probes at the final 3 m rule:** one 160 s run ended red 1 : blue 2 at the 160 s cutoff with 9 flag pickups, 6 drops and 3 captures; a second run ended the match at 118.6 s, blue 3 : red 0, with 8 pickups, 3 drops, 0 NaN, 0 console errors or warnings, bots sprinting (max 7.2 m/s) and 44.7 s airborne.
+- **Maple Heights CTF live probes at the final 3 m rule:** one 160 s run ended red 1 : blue 2 at the 160 s cutoff with 9 flag pickups, 6 drops and 3 captures; runs that played to the capture target ended at 118.6 s (blue 3 : red 0), 105.0 s and 162.4 s (both red 2 : blue 3). Flag pickups, drops, returns and captures all happen; 0 NaN, 0 console errors or warnings; bots sprinting at 7.2 m/s (44.7 s airborne in the 118.6 s run). One more 130 s run on the final commit ended red 1 : blue 2 (5 flag pickups, 0 drops, 0 NaN, 0 logs).
 - **Maple Heights skirmish, 40 s, final tree:** all 9 bots sprinted (7.2 m/s), all 9 jumped (4–8 hops), 2 pickups, score 26 : 26, 0 logs — skirmish behaviour is unchanged.
 - **Frames per second, 12 camera spots on the three maps, final tree:** 60 fps and 16.6–16.7 ms on every spot; texture files 12 / 8 / 8; 0 logs.
-- **Not checked:** no human played this build; CTF exists only on Maple Heights, so no other map was probed in CTF; the tuning numbers come from single live runs with random seeds, and capture counts vary between runs (blue 3 : red 0, red 1 : blue 2 and red 3 : blue 2 were all seen at the final rule or the 0 m probe).
+- **Not checked:** no human played this build; CTF exists only on Maple Heights, so no other map was probed in CTF; the tuning numbers come from single live runs with random seeds, and capture counts vary between runs (blue 3 : red 0, red 2 : blue 3, red 1 : blue 2 and, at the 0 m probe, red 3 : blue 2 were all seen).
 
 ## License
 

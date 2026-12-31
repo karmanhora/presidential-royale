@@ -369,11 +369,27 @@ describe("Capture the Flag bots", () => {
     return { sim, bot: ally(sim) };
   }
 
+  type CtfFlag = NonNullable<SimulationState["ctf"]>["flags"]["red"];
+
+  /** The enemy flag for a team's bot (the ally bot is slot 0, an attacker). */
+  function enemyFlag(sim: SimulationState, bot: BotState): CtfFlag {
+    return sim.ctf!.flags[bot.team === "red" ? "blue" : "red"];
+  }
+
+  /** Put the enemy flag in a bot's hands mid-match. */
+  function handFlag(bot: BotState, flag: CtfFlag): void {
+    flag.state = "carried";
+    flag.carrier = bot.id;
+    flag.returnTimer = 0;
+    flag.x = bot.x;
+    flag.y = bot.y;
+    flag.z = bot.z;
+  }
+
   it("an attacker runs to the enemy flag, takes it and carries it home to score", () => {
     const { sim, bot } = ctfSetup();
     const ctf = sim.ctf!;
-    const enemy = bot.team === "red" ? "blue" : "red";
-    const flag = ctf.flags[enemy];
+    const flag = enemyFlag(sim, bot);
     expect(Math.abs(flag.x)).toBe(37); // home flag on z = 0
     // 8 m from the enemy flag, on the open plaza in front of the enemy HQ.
     placeBot(bot, flag.x + Math.sign(flag.x) * -8, 0);
@@ -392,8 +408,7 @@ describe("Capture the Flag bots", () => {
   it("a flag runner ignores a distant enemy and keeps running for the flag", () => {
     const { sim, bot } = ctfSetup();
     const ctf = sim.ctf!;
-    const enemy = bot.team === "red" ? "blue" : "red";
-    const flag = ctf.flags[enemy];
+    const flag = enemyFlag(sim, bot);
     // Runner 8 m in front of the enemy flag, facing a rival 9 m away (in view, but beyond the
     // 3 m flag-run fight range) with no ammo. The runner must not stop to chase or fight it.
     const sign = Math.sign(flag.x);
@@ -422,19 +437,13 @@ describe("Capture the Flag bots", () => {
   it("a flag carrier keeps running home past an enemy and ignores a needed pickup", () => {
     const { sim, bot } = ctfSetup();
     const ctf = sim.ctf!;
-    const enemy = bot.team === "red" ? "blue" : "red";
-    const flag = ctf.flags[enemy];
+    const flag = enemyFlag(sim, bot);
     // Mid-map in the open lane, hurt, carrying the enemy flag, with a health pickup behind it
     // and a rival 3 m ahead (no ammo). It must run home, score, never stop to fight, and never
     // turn back for the pickup.
     placeBot(bot, 0, LANE_Z);
     bot.hp = 50;
-    flag.state = "carried";
-    flag.carrier = bot.id;
-    flag.returnTimer = 0;
-    flag.x = bot.x;
-    flag.y = bot.y;
-    flag.z = bot.z;
+    handFlag(bot, flag);
     const pk = sim.pickups[0];
     pk.kind = "health";
     pk.x = -6;
@@ -462,5 +471,50 @@ describe("Capture the Flag bots", () => {
     expect(sawEnemyClose).toBe(true);
     expect(stopped).toBe(false);
     expect(pk.active).toBe(true);
+  });
+
+  it("a runner fights an enemy within 3 m and goes back to the flag run once it is gone", () => {
+    const { sim, bot } = ctfSetup();
+    const flag = enemyFlag(sim, bot);
+    // On the open lane, facing a rival 2 m ahead (no ammo): inside the 3 m fight range.
+    placeBot(bot, 12, LANE_Z, Math.PI);
+    const foe = rival(sim);
+    placeBot(foe, 12, LANE_Z + 2);
+    foe.ammo = 0;
+    foe.reserve = 0;
+    foe.reloading = false;
+    for (let i = 0; i < 3; i++) stepSimulation(sim, EMPTY_INPUT, DT);
+    expect(bot.hasTarget).toBe(true);
+    expect(bot.mode).toBe("attack");
+    // The rival is knocked out: the bot drops the fight, runs the flag and takes it.
+    foe.active = false;
+    foe.respawnTimer = 1e9;
+    stepSimulation(sim, EMPTY_INPUT, DT);
+    expect(bot.mode).toBe("patrol");
+    let steps = 0;
+    while (!(flag.state === "carried" && flag.carrier === bot.id) && steps < 60 * 20) {
+      stepSimulation(sim, EMPTY_INPUT, DT);
+      steps++;
+    }
+    expect(flag.state).toBe("carried");
+    expect(flag.carrier).toBe(bot.id);
+  });
+
+  it("a defender keeps the normal rules and attacks an enemy 10 m away", () => {
+    const sim = quietSim(MAPLE_MAP, "ctf");
+    const defender = sim.bots.find((b) => b.team === sim.team && b.slot === 1);
+    if (!defender) throw new Error("no defender bot");
+    // Facing a rival 10 m along the lane (no ammo): a runner ignores it (beyond 3 m), a defender
+    // enters the fight.
+    placeBot(defender, 12, LANE_Z, -Math.PI / 2);
+    const foe = rival(sim);
+    placeBot(foe, 22, LANE_Z);
+    foe.ammo = 0;
+    foe.reserve = 0;
+    foe.reloading = false;
+    for (let i = 0; i < 3; i++) stepSimulation(sim, EMPTY_INPUT, DT);
+    expect(defender.ctfRole).toBe("defend");
+    expect(defender.hasTarget).toBe(true);
+    expect(defender.mode === "attack" || defender.mode === "chase").toBe(true);
   });
 });
