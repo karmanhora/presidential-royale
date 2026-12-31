@@ -52,6 +52,8 @@ const BOT_CONFIG = {
   /** While attacking: back off below attackMinRange, advance above attackMaxRange (m). */
   attackMinRange: 5.5,
   attackMaxRange: 17,
+  /** Capture the Flag: an attacker or escort only stops its flag run to fight an enemy within this distance (m). */
+  flagFightRange: 3,
   /** Strafe direction switch interval (s). */
   strafeMinTime: 0.7,
   strafeMaxTime: 1.4,
@@ -1229,9 +1231,12 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
   // Run 2.18: a bot with no ammo left anywhere (magazine and reserve empty) does not stand
   // and strafe: it chases, and the chase branch diverts it to a needed pickup when one is near.
   const dry = bot.ammo <= 0 && bot.reserve <= 0 && !bot.reloading;
+  // Run 2.19: a flag carrier runs straight home (the patrol branch steers its Capture the Flag goal)
+  // and never stops to fight or take cover.
+  const carrying = sim.ctf !== null && botCarryingFlag(sim, bot);
   // Run 2.8: refresh the Capture the Flag role (skirmish maps use "skirmish").
   bot.ctfRole = ctfRoleForSlot(bot.slot, sim.ctf !== null);
-  if (bot.mode !== "retreat" && bot.hp < cfg.retreatHp && bot.retreatCooldown <= 0 && bot.hasTarget && tp && targetLive) {
+  if (!carrying && bot.mode !== "retreat" && bot.hp < cfg.retreatHp && bot.retreatCooldown <= 0 && bot.hasTarget && tp && targetLive) {
     bot.mode = "retreat";
     bot.retreatNode = pickCoverNode(sim, bot, tp.x, tp.y, tp.z, targetLive);
     bot.coverHoldTimer = cfg.coverHoldTime;
@@ -1239,9 +1244,16 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
     bot.pathGoal = -1;
     bot.burstLeft = 0;
   }
-  if (bot.mode !== "retreat") {
-    if (sees && dist <= cfg.attackEnterRange && !dry) bot.mode = "attack";
-    else if (sees || bot.hasTarget) bot.mode = "chase";
+  if (carrying) {
+    bot.mode = "patrol";
+  } else if (bot.mode !== "retreat") {
+    // Run 2.19: in Capture the Flag an attacker or escort keeps running to the flag and only fights
+    // an enemy within flagFightRange. Before this, any enemy in sight pulled the whole squad into
+    // a mid-map brawl and no bot ever reached the enemy flag (0 captures in 40 s and 60 s probes).
+    const runner = sim.ctf !== null && (bot.ctfRole === "attack" || bot.ctfRole === "escort");
+    const fight = !runner || dist <= cfg.flagFightRange;
+    if (fight && sees && dist <= cfg.attackEnterRange && !dry) bot.mode = "attack";
+    else if (fight && (sees || bot.hasTarget)) bot.mode = "chase";
     else bot.mode = "patrol";
   }
 
@@ -1259,6 +1271,7 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
   // needed pickup within reach (it sprints there and picks the fight back up once it has it).
   const needed = botPickupGoal(sim, bot);
   const pickupBreak =
+    !carrying &&
     needed !== null &&
     Math.hypot(needed.x - bot.x, needed.z - bot.z) <= cfg.pickupBreakRange &&
     (bot.hp < cfg.pickupBreakHp || bot.shield < cfg.pickupBreakShield || dry);
@@ -1370,8 +1383,8 @@ function stepBot(sim: SimulationState, bot: BotState, dt: number, ctx: BotContex
   } else {
     // Run 2.8: a bot that needs health, shield or ammo makes for the nearest active pickup.
     // In Capture the Flag the squad runs its role goal (attack / defend / escort / carrier home).
-    const carrying = sim.ctf !== null && botCarryingFlag(sim, bot);
-    const pickup = needed;
+    // Run 2.19: a flag carrier ignores pickups and keeps running home until it scores.
+    const pickup = carrying ? null : needed;
     const ctfGoal = sim.ctf ? ctfBotGoal(sim, bot) : null;
     const goal = pickup ?? ctfGoal;
     if (goal) {

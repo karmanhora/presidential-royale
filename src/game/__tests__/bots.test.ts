@@ -15,13 +15,13 @@ import { weaponById } from "../weapons";
 const DT = 1 / 60;
 const LANE_Z = 22;
 
-function makeLoadout(): PoliticianLoadout {
-  return { politician: getPolitician("ronald-grump"), classId: "hype", primary: "rifle", melee: "letter-opener", mode: "skirmish" };
+function makeLoadout(mode: "skirmish" | "ctf" = "skirmish"): PoliticianLoadout {
+  return { politician: getPolitician("ronald-grump"), classId: "hype", primary: "rifle", melee: "letter-opener", mode };
 }
 
-/** A skirmish on Maple Heights (or a test variant of it) with every bot and pickup parked and the player far off the lane. */
-function quietSim(map: GameMap = MAPLE_MAP): SimulationState {
-  const sim = createSimulation(makeLoadout(), 78, map);
+/** A match on Maple Heights (or a test variant of it) with every bot and pickup parked and the player far off the lane. */
+function quietSim(map: GameMap = MAPLE_MAP, mode: "skirmish" | "ctf" = "skirmish"): SimulationState {
+  const sim = createSimulation(makeLoadout(mode), 78, map);
   for (const bot of sim.bots) {
     bot.active = false;
     bot.respawnTimer = 1e9;
@@ -355,5 +355,112 @@ describe("bot movement", () => {
     }
     expect(landedY).toBeCloseTo(0.88, 2);
     expect(landedOnPad).toBe(true);
+  });
+});
+
+/**
+ * Run 2.19: bots play Capture the Flag. On Maple Heights the red home is at x = +37 and the blue
+ * home at x = -37 on z = 0. Before this run the whole squad fought the first enemy in sight, flags
+ * stayed home and no capture happened in 40 s and 60 s live probes.
+ */
+describe("Capture the Flag bots", () => {
+  function ctfSetup(mode: "ctf" = "ctf"): { sim: SimulationState; bot: BotState } {
+    const sim = quietSim(MAPLE_MAP, mode);
+    return { sim, bot: ally(sim) };
+  }
+
+  it("an attacker runs to the enemy flag, takes it and carries it home to score", () => {
+    const { sim, bot } = ctfSetup();
+    const ctf = sim.ctf!;
+    const enemy = bot.team === "red" ? "blue" : "red";
+    const flag = ctf.flags[enemy];
+    expect(Math.abs(flag.x)).toBe(37); // home flag on z = 0
+    // 8 m from the enemy flag, on the open plaza in front of the enemy HQ.
+    placeBot(bot, flag.x + Math.sign(flag.x) * -8, 0);
+    let carried = false;
+    let steps = 0;
+    while (ctf.captures[bot.team] < 1 && steps < 60 * 35) {
+      stepSimulation(sim, EMPTY_INPUT, DT);
+      if (flag.state === "carried" && flag.carrier === bot.id) carried = true;
+      steps++;
+    }
+    expect(carried).toBe(true);
+    expect(ctf.captures[bot.team]).toBe(1);
+    expect(flag.state).toBe("home");
+  });
+
+  it("a flag runner ignores a distant enemy and keeps running for the flag", () => {
+    const { sim, bot } = ctfSetup();
+    const ctf = sim.ctf!;
+    const enemy = bot.team === "red" ? "blue" : "red";
+    const flag = ctf.flags[enemy];
+    // Runner 8 m in front of the enemy flag, facing a rival 9 m away (in view, but beyond the
+    // 3 m flag-run fight range) with no ammo. The runner must not stop to chase or fight it.
+    const sign = Math.sign(flag.x);
+    placeBot(bot, flag.x - sign * 8, 0, (sign * Math.PI) / 2);
+    const foe = rival(sim);
+    placeBot(foe, flag.x - sign * 17, 0);
+    foe.ammo = 0;
+    foe.reserve = 0;
+    foe.reloading = false;
+    let sawEnemy = false;
+    let fought = false;
+    let steps = 0;
+    while (ctf.captures[bot.team] < 1 && steps < 60 * 35) {
+      stepSimulation(sim, EMPTY_INPUT, DT);
+      if (flag.state === "home") {
+        if (bot.hasTarget) sawEnemy = true;
+        if (bot.mode === "attack" || bot.mode === "chase") fought = true;
+      }
+      steps++;
+    }
+    expect(sawEnemy).toBe(true);
+    expect(fought).toBe(false);
+    expect(ctf.captures[bot.team]).toBe(1);
+  });
+
+  it("a flag carrier keeps running home past an enemy and ignores a needed pickup", () => {
+    const { sim, bot } = ctfSetup();
+    const ctf = sim.ctf!;
+    const enemy = bot.team === "red" ? "blue" : "red";
+    const flag = ctf.flags[enemy];
+    // Mid-map in the open lane, hurt, carrying the enemy flag, with a health pickup behind it
+    // and a rival 3 m ahead (no ammo). It must run home, score, never stop to fight, and never
+    // turn back for the pickup.
+    placeBot(bot, 0, LANE_Z);
+    bot.hp = 50;
+    flag.state = "carried";
+    flag.carrier = bot.id;
+    flag.returnTimer = 0;
+    flag.x = bot.x;
+    flag.y = bot.y;
+    flag.z = bot.z;
+    const pk = sim.pickups[0];
+    pk.kind = "health";
+    pk.x = -6;
+    pk.y = 0;
+    pk.z = LANE_Z;
+    pk.active = true;
+    pk.respawnTimer = 0;
+    const foe = rival(sim);
+    placeBot(foe, 3, LANE_Z);
+    foe.ammo = 0;
+    foe.reserve = 0;
+    foe.reloading = false;
+    let sawEnemyClose = false;
+    let stopped = false;
+    let steps = 0;
+    while (ctf.captures[bot.team] < 1 && steps < 60 * 20) {
+      stepSimulation(sim, EMPTY_INPUT, DT);
+      if (ctf.captures[bot.team] < 1) {
+        if (bot.hasTarget && Math.hypot(foe.x - bot.x, foe.z - bot.z) < 6) sawEnemyClose = true;
+        if (bot.mode === "attack" || bot.mode === "chase" || bot.mode === "retreat") stopped = true;
+      }
+      steps++;
+    }
+    expect(ctf.captures[bot.team]).toBe(1);
+    expect(sawEnemyClose).toBe(true);
+    expect(stopped).toBe(false);
+    expect(pk.active).toBe(true);
   });
 });
