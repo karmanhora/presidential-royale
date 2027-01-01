@@ -566,7 +566,7 @@ describe("Capture the Flag bots", () => {
     const startVital = p.hp + p.shield;
     let aimedWhileRunning = false;
     let fired = false;
-    let sawPlayer = false;
+    let shotAtPlayerOnRun = false;
     let hurtWhileRunning = false;
     let fought = false;
     let lastVital = startVital;
@@ -574,16 +574,19 @@ describe("Capture the Flag bots", () => {
       const ammoBefore = runner.ammo;
       stepSimulation(sim, EMPTY_INPUT, DT);
       const vital = p.hp + p.shield;
-      if (runner.ammo < ammoBefore) fired = true;
-      if (runner.seesPlayer || runner.targetPlayer) sawPlayer = true;
+      if (runner.ammo < ammoBefore) {
+        fired = true;
+        // Every shot leaves the barrel in a sprinting step, aimed at the player, on the flag goal.
+        if (runner.sprinting && runner.aiming && runner.targetPlayer && runner.mode === "patrol") shotAtPlayerOnRun = true;
+      }
       if (runner.aiming && runner.mode === "patrol") aimedWhileRunning = true;
       if (vital < lastVital && runner.mode === "patrol" && runner.aiming && runner.targetPlayer) hurtWhileRunning = true;
-      if (runner.mode === "attack" || runner.mode === "chase") fought = true;
+      if (runner.mode === "attack" || runner.mode === "chase" || runner.mode === "retreat") fought = true;
       lastVital = vital;
     }
     expect(runner.ctfRole).toBe("attack"); // a flag runner, not a defender
     expect(fired).toBe(true); // it shot while on the run
-    expect(sawPlayer).toBe(true); // at the player
+    expect(shotAtPlayerOnRun).toBe(true); // a shot left the barrel sprinting, aimed at the player, in the run state
     expect(p.hp + p.shield).toBeLessThan(startVital); // the player took fire
     expect(hurtWhileRunning).toBe(true); // and the hit landed while the runner was still in the run state
     expect(aimedWhileRunning).toBe(true); // aimed at the player while in the run state
