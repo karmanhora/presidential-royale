@@ -536,6 +536,62 @@ describe("Capture the Flag bots", () => {
     expect(Math.hypot(flag.x - bot.x, flag.z - bot.z)).toBeLessThan(startGap);
   });
 
+  it("a flag runner shoots the player while it keeps running for the flag", () => {
+    const sim = quietSim(MAPLE_MAP, "ctf");
+    const runner = rival(sim); // blue slot 0, an attacker: the player is its enemy
+    const p = sim.player;
+    const flag = enemyFlag(sim, runner);
+    // The player is red, so the player is an enemy only for blue bots. The blue runner (rival,
+    // slot 0, attacker) stands on the corridor (z = -16) facing east toward the red flag. The
+    // player stands in the open 10 m away, 6 m off the route: in view and weapon range, never
+    // within the 3 m fight range, and idle.
+    placeBot(runner, 0, -16, -Math.PI / 2);
+    p.x = 8;
+    p.y = 0;
+    p.z = -22;
+    p.vx = 0;
+    p.vy = 0;
+    p.vz = 0;
+    p.grounded = true;
+    p.crouching = false;
+    p.crouchBlend = 0;
+    p.hp = 100;
+    p.shield = 100;
+    p.dead = false;
+    p.spawnProtect = 0;
+    p.redactedTimer = 0;
+    p.shieldTimer = 0;
+    const startGap = Math.hypot(flag.x - runner.x, flag.z - runner.z);
+    const startX = runner.x;
+    const startVital = p.hp + p.shield;
+    let aimedWhileRunning = false;
+    let fired = false;
+    let sawPlayer = false;
+    let hurtWhileRunning = false;
+    let fought = false;
+    let lastVital = startVital;
+    for (let i = 0; i < 150; i++) {
+      const ammoBefore = runner.ammo;
+      stepSimulation(sim, EMPTY_INPUT, DT);
+      const vital = p.hp + p.shield;
+      if (runner.ammo < ammoBefore) fired = true;
+      if (runner.seesPlayer || runner.targetPlayer) sawPlayer = true;
+      if (runner.aiming && runner.mode === "patrol") aimedWhileRunning = true;
+      if (vital < lastVital && runner.mode === "patrol" && runner.aiming && runner.targetPlayer) hurtWhileRunning = true;
+      if (runner.mode === "attack" || runner.mode === "chase") fought = true;
+      lastVital = vital;
+    }
+    expect(runner.ctfRole).toBe("attack"); // a flag runner, not a defender
+    expect(fired).toBe(true); // it shot while on the run
+    expect(sawPlayer).toBe(true); // at the player
+    expect(p.hp + p.shield).toBeLessThan(startVital); // the player took fire
+    expect(hurtWhileRunning).toBe(true); // and the hit landed while the runner was still in the run state
+    expect(aimedWhileRunning).toBe(true); // aimed at the player while in the run state
+    expect(fought).toBe(false); // never stopped to fight
+    expect(runner.x - startX).toBeGreaterThan(4); // kept running east, not standing
+    expect(Math.hypot(flag.x - runner.x, flag.z - runner.z)).toBeLessThan(startGap);
+  });
+
   it("a flag carrier fires at an enemy in weapon range while it keeps running home", () => {
     const { sim, bot } = ctfSetup();
     const flag = enemyFlag(sim, bot);

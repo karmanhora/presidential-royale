@@ -1237,14 +1237,15 @@ Verification (headless Chrome, dev-server modules for the sweep, preview build f
 | Short bursts, `runFireError` 0.06 (audit probe of `da1c2f6`) | 300 s limit | match over 111.3 s, blue 3 : red 1 | 8 / 4 |
 | Short bursts, `runFireError` 0.06 (audit-fix build, final) | 300 s limit | match over 130.0 s, blue 3 : red 2 | 11 / 6 |
 
-**Tests (`src/game/__tests__/bots.test.ts`, 15 tests; 2 new, real fixed-step CTF simulation on Maple Heights).**
+**Tests (`src/game/__tests__/bots.test.ts`, 16 tests; 3 new, real fixed-step CTF simulation on Maple Heights).**
 - A flag runner on the corridor to the blue flag, facing west, with a stunned rival 10 m ahead and 6 m off the route (in view and weapon range, never within the 3 m fight range): the runner spends ammo and the rival loses health and shield, the runner aims while in the run state, never enters attack or chase, keeps moving and gets closer to the flag. The test also checks that after each on-run shot at most one round is left in the burst, which pins the 1–2 round cap (a full aimed burst would leave 2 or more).
 - A flag carrier with the enemy flag in hand does the same on the way home: fires, aims while running, never enters attack, chase or retreat, moves east toward home, and still carries the flag at the end.
+- A blue flag runner (the player's rival, slot 0, attacker) on the corridor to the red flag, facing east, with the idle player in the open 10 m away and 6 m off the route: the runner fires at the player while it stays in the run state and never enters attack or chase; the player's shield plus health total drops, and the hit lands in a step where the runner is in the run state and aiming at the player; the runner keeps moving east and gets closer to the flag. The live probes had the player idle at spawn, so this test is the only check of a runner shooting the player.
 
-**Verification (headless Chrome, ANGLE Metal, 1366×768, preview build of the final tree).** `tsc --noEmit` clean, `npm run build` passed, `npm test` 60 of 60 passed (58 before, 2 new).
+**Verification (headless Chrome, ANGLE Metal, 1366×768, preview build of the final tree).** `tsc --noEmit` clean, `npm run build` passed, `npm test` 61 of 61 passed (58 before, 3 new).
 - **Maple Heights CTF live probes, final rule (5:00 timer limit):** all four matches ended on the capture target before the timer: blue 3 : red 0 at 148.6 s (10 flag pickups, 6 drops), blue 3 : red 1 at 111.3 s (8 pickups, 4 drops), red 3 : blue 2 at 249.9 s (11 pickups, 5 drops), and on the audit-fix build (explicit `onRun`, burst and pause derived from the weapon AI) blue 3 : red 2 at 130.0 s (11 pickups, 6 drops); 0 NaN, 0 console errors or warnings, bots sprinting at 7.2 m/s (44.1–89.3 s airborne).
 - **Maple Heights skirmish, 40 s, final tree:** all 9 bots sprinted (7.2 m/s), all 9 jumped (5–8 hops), 2 shield pickups, score 26 : 26, 0 logs — attack-mode fire and skirmish behaviour are unchanged.
-- **Not checked:** no human played this build; CTF exists only on Maple Heights; the player was idle in the probes; the probes are single live runs with random seeds, so capture counts vary (one earlier full-burst run ended on the timer); the 3 m fight range from Run 2.19 is unchanged, so a runner still stops to fight only an enemy almost touching it.
+- **Not checked:** no human played this build; CTF exists only on Maple Heights; the player was idle in the probes, so a runner shooting the player is shown only by the unit test, not live; the probes are single live runs with random seeds, so capture counts vary (one earlier full-burst run ended on the timer); the 3 m fight range from Run 2.19 is unchanged, so a runner still stops to fight only an enemy almost touching it.
 
 ## License
 
